@@ -6,10 +6,14 @@ import {
   BadRequestException,
   ForbiddenException,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { assertProviderTxMatches } from './provider-verification.util';
+import {
+  assertProviderTxMatches,
+  toMinorUnits,
+} from './provider-verification.util';
 import { FlutterwaveService } from './flutterwave.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrdersService } from '../orders/orders.service';
@@ -31,6 +35,8 @@ import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
+
   constructor(
     private prisma: PrismaService,
     private flutterwaveService: FlutterwaveService,
@@ -334,81 +340,79 @@ export class PaymentsService {
     // 1. Find the order based on the externalId sent by MTN
     const order = await this.prisma.order.findUnique({
       where: { id: data.externalId },
-      include: { patient: true },
+      include: { patient: true, payment: true },
     });
 
-    if (!order) {
-      console.error(`Webhook Error: Order ${data.externalId} not found`);
+    if (!order || !order.payment) {
       throw new NotFoundException('Order not found');
     }
+    const payment = order.payment;
 
     // --- IDEMPOTENCY CHECK ---
-    // If the order is already marked as PAID, return success immediately
-    // so we don't trigger handlePaymentSuccess() a second time.
-    if (order.paymentStatus === 'COMPLETED') {
-      console.log(
-        `Webhook received for already completed Order ${order.id}. Skipping processing.`,
-      );
+    // Already settled: acknowledge without re-running side effects.
+    if (order.paymentStatus === 'COMPLETED' || payment.status === 'COMPLETED') {
       return { status: 'success', message: 'Order already processed' };
     }
 
-    // --- FINANCIAL INTEGRITY CHECK ---
-    const receivedAmount = Number(data.amount);
-    const expectedAmount = Number(order.total);
-
-    if (receivedAmount < expectedAmount) {
-      console.error(
-        `SECURITY ALERT: Underpayment detected for Order ${order.id}. Expected ${expectedAmount}, received ${receivedAmount}`,
-      );
-
+    if (data.status !== 'SUCCESSFUL') {
+      // Handle Failure (FAILED, REJECTED, or TIMEOUT). Only an open payment
+      // can be failed; a COMPLETED row is never overwritten.
       await this.prisma.payment.updateMany({
-        where: { orderId: order.id },
+        where: { id: payment.id, status: 'PENDING' },
         data: { status: 'FAILED' },
       });
-
-      return { status: 'failed', message: 'Amount mismatch' };
+      return { status: 'failed', message: 'Order marked as FAILED' };
     }
 
+    // --- FINANCIAL INTEGRITY CHECK ---
+    // Compare to what THIS payment was created for (patientPayment, i.e. after
+    // insurance), exactly, in integer minor units. Missing/invalid = mismatch.
+    const received = toMinorUnits(data.amount);
+    const expected = toMinorUnits(payment.amount);
+    if (received === null || expected === null || received !== expected) {
+      this.logger.error(
+        `SECURITY ALERT: amount mismatch on MTN callback for payment ${payment.id}`,
+      );
+      return { status: 'failed', message: 'Amount mismatch' };
+    }
     if (data.currency !== 'RWF') {
       return { status: 'failed', message: 'Invalid currency' };
     }
 
-    // 2. Logic: What happened with the payment?
-    if (data.status === 'SUCCESSFUL') {
-      // Update the Payment record
-      await this.prisma.payment.updateMany({
-        where: { orderId: order.id },
+    // Single conditional transition: replays and concurrent callbacks settle
+    // (and fulfil) once.
+    let count: number;
+    try {
+      ({ count } = await this.prisma.payment.updateMany({
+        where: { id: payment.id, status: { in: ['PENDING', 'FAILED'] } },
         data: {
           status: 'COMPLETED',
           transactionId: data.financialTransactionId,
         },
-      });
-
-      // Update Order status and handle stock
-      await this.ordersService.handlePaymentSuccess(order.id);
-
-      // Notify the patient
-      await this.notificationsService.create({
-        patientId: order.patientId,
-        orderId: order.id,
-        type: 'ORDER_PLACED',
-        title: 'Payment Received',
-        message: `Your payment of ${data.amount} ${data.currency} was successful!`,
-      });
-
-      return { status: 'success', message: 'Order marked as PAID' };
-    } else {
-      // Handle Failure (FAILED, REJECTED, or TIMEOUT)
-      await this.prisma.payment.updateMany({
-        where: { orderId: order.id },
-        data: { status: 'FAILED' },
-      });
-
-      console.warn(
-        `Payment failed for Order ${order.id}. Reason: ${data.reason || 'Unknown'}`,
-      );
-      return { status: 'failed', message: 'Order marked as FAILED' };
+      }));
+    } catch (e: any) {
+      if (e?.code === 'P2002') {
+        return { status: 'failed', message: 'Transaction already used' };
+      }
+      throw e;
     }
+    if (count !== 1) {
+      return { status: 'success', message: 'Order already processed' };
+    }
+
+    // Update Order status and handle stock
+    await this.ordersService.handlePaymentSuccess(order.id);
+
+    // Notify the patient
+    await this.notificationsService.create({
+      patientId: order.patientId,
+      orderId: order.id,
+      type: 'ORDER_PLACED',
+      title: 'Payment Received',
+      message: `Your payment of ${data.amount} ${data.currency} was successful!`,
+    });
+
+    return { status: 'success', message: 'Order marked as PAID' };
   }
 
   // ========================================
