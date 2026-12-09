@@ -1,3 +1,4 @@
+import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
@@ -55,8 +56,10 @@ export class InsuranceDispatchService {
     this.logger.debug(`Serialized Claim Payload to ${invoice.patient.insuranceProvider}: ${JSON.stringify(serializedPayload)}`);
 
     // Calculate claim amount based on patient's specific coverage percentage
-    const coveragePercentage = invoice.patient.insuranceCoverage || 0;
-    const claimAmount = (Number(invoice.totalAmount) * coveragePercentage) / 100;
+    const claimAmount = splitInsuredAmount(
+      Number(invoice.totalAmount),
+      invoice.patient.insuranceCoverage,
+    ).covered;
 
     // Save InsuranceClaim record representing the submission
     await this.prisma.insuranceClaim.create({
