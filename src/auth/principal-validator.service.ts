@@ -7,8 +7,8 @@ import { PrismaService } from '../prisma/prisma.service';
  * strategy, the refresh-token strategy and refreshTokens(), so a deactivated
  * account cannot keep, or mint, sessions.
  *
- * Mirrors the hard blocks login() already enforces (active user, ACTIVE staff
- * on an APPROVED branch, ACTIVE hospital staff), and adds a tokenVersion check
+ * Mirrors the hard blocks login() already enforces (active user, ACTIVE staff,
+ * ACTIVE hospital staff; a REJECTED branch ends live sessions), and adds a tokenVersion check
  * so a bump revokes every outstanding token even if the account is later
  * reactivated.
  */
@@ -43,10 +43,13 @@ export class PrincipalValidator {
       throw new UnauthorizedException();
     }
 
+    // Branch status: login() requires APPROVED for NEW sessions. For LIVE
+    // sessions only a REJECTED branch ends them; a branch that drops to
+    // PENDING (e.g. licence re-upload) must not lock out staff mid-shift.
     if (
       user.staff &&
       (user.staff.status !== 'ACTIVE' ||
-        user.staff.branch.branchStatus !== 'APPROVED')
+        user.staff.branch.branchStatus === 'REJECTED')
     ) {
       throw new UnauthorizedException();
     }

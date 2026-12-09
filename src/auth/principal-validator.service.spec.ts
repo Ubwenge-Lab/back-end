@@ -58,7 +58,7 @@ describe('principal validation (Daybreak H)', () => {
           (user.staff = { status: 'INACTIVE', branch: { branchStatus: 'APPROVED' } }),
       ],
       [
-        'staff on an unapproved branch',
+        'staff on a REJECTED branch',
         () =>
           (user.staff = { status: 'ACTIVE', branch: { branchStatus: 'REJECTED' } }),
       ],
@@ -80,6 +80,14 @@ describe('principal validation (Daybreak H)', () => {
       user.hospitalStaff = { status: 'ACTIVE' };
       await expect(validator.validate('u1', 0)).resolves.toBeDefined();
     });
+
+    it.each(['PENDING', 'INVITED', 'APPROVED'])(
+      'live staff sessions survive a branch in %s (only REJECTED ends them)',
+      async (branchStatus) => {
+        user.staff = { status: 'ACTIVE', branch: { branchStatus } };
+        await expect(validator.validate('u1', 0)).resolves.toBeDefined();
+      },
+    );
 
     it('rejects a missing user id', async () => {
       await expect(validator.validate(undefined, 0)).rejects.toBeInstanceOf(
