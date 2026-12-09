@@ -20,6 +20,7 @@ model User {
   createdAt              DateTime        @default(now())
   updatedAt              DateTime        @updatedAt
   isActive               Boolean         @default(true)
+  tokenVersion           Int             @default(0)
   firstName              String?
   lastName               String?
   managedBranch          Branch?         @relation("BranchManager")
@@ -320,6 +321,7 @@ model Branch {
   transfersFrom      StockTransfer[] @relation("FromBranch")
   transfersTo        StockTransfer[] @relation("ToBranch")
   posSales           PosSale[]
+  staffLeaves        StaffLeave[]
 
   @@index([pharmacyId])
   @@map("branches")
@@ -345,6 +347,7 @@ model Staff {
   clockInApprover    Attendance[]      @relation("ClockInApprover")
   clockOutApprover   Attendance[]      @relation("ClockOutApprover")
   attendances        Attendance[]
+  leaves             StaffLeave[]
   branch             Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
   user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   permissions        StaffPermissions?
@@ -687,6 +690,7 @@ model Payment {
   status                PaymentStatus @default(PENDING)
   transactionId         String?       @unique
   flutterwaveRef        String?       @unique
+  txRef                 String?       @unique
   insuranceProvider     String?
   insurancePolicyNumber String?
   insuranceCoverage     Float?
@@ -784,6 +788,7 @@ model StockTransfer {
   fromBranchId    String
   toBranchId      String
   status          TransferStatus      @default(PENDING)
+  stockDeducted   Boolean             @default(false) // Sender stock moved at SHIPPED (fix: no deduction at create)
   notes           String?
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
@@ -955,6 +960,7 @@ model MedicalRecordLog {
 
 enum UserRole {
   SUPER_ADMIN
+  SYSTEM_ADMIN
   PHARMACY
   PATIENT
   BRANCH_MANAGER
@@ -1053,6 +1059,7 @@ enum TransferStatus {
   REJECTED
   SHIPPED
   COMPLETED
+  CANCELLED
 }
 
 enum StaffStatus {
@@ -1542,6 +1549,16 @@ model SupplyConsumption {
   @@map("supply_consumptions")
 }
 
+model PlatformSettings {
+  id           String   @id @default("singleton")
+  supportEmail String?
+  supportPhone String?
+  supportName  String?  // e.g. "Customer Care"
+  updatedAt    DateTime @updatedAt
+
+  @@map("platform_settings")
+}
+
 model AuditLog {
   id         String  @id @default(uuid())
   actorId    String?
@@ -1658,6 +1675,36 @@ model DisposalLog {
   @@index([itemId])
   @@index([itemType])
   @@map("disposal_logs")
+}
+
+model StaffLeave {
+  id         String     @id @default(uuid())
+  staffId    String
+  branchId   String
+  type       LeaveType  @default(ANNUAL)
+  startDate  DateTime
+  endDate    DateTime
+  reason     String?
+  status     LeaveStatus @default(PENDING)
+  reviewedBy String?    // staff id of the manager who reviewed
+  reviewNote String?
+  reviewedAt DateTime?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id])
+
+  @@index([branchId])
+  @@index([staffId])
+  @@index([status])
+  @@map("staff_leaves")
+}
+
+enum LeaveType {
+  ANNUAL
+  SICK
+  UNPAID
 }
 
 model PosSale {

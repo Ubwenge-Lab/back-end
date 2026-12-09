@@ -1,5 +1,6 @@
 // backend/src/common/filters/http-exception.filter.ts
 
+import { safeRequestLabel } from './safe-path';
 import {
   ExceptionFilter,
   Catch,
@@ -34,7 +35,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // Log unhandled (non-HTTP) exceptions as errors
     if (!(exception instanceof HttpException) || status >= 500) {
       this.logger.error(
-        `[${correlationId}] ${request.method} ${request.url} → ${status}`,
+        `[${correlationId}] ${safeRequestLabel(request)} → ${status}`,
         exception instanceof Error ? exception.stack : String(exception),
       );
     }

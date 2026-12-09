@@ -11,34 +11,11 @@ import {
 import { Observable, tap } from 'rxjs';
 import { Request, Response } from 'express';
 
-// Fields to strip from logged request bodies
-const SENSITIVE_FIELDS = new Set([
-  'password',
-  'confirmPassword',
-  'newPassword',
-  'currentPassword',
-  'tempPassword',
-  'refreshToken',
-]);
-
-function sanitizeBody(body: any): any {
-  if (!body || typeof body !== 'object') return body;
-
-  const sanitized: Record<string, any> = {};
-  for (const [key, value] of Object.entries(body)) {
-    if (SENSITIVE_FIELDS.has(key)) {
-      sanitized[key] = '[REDACTED]';
-    } else if (
-      typeof value === 'object' &&
-      value !== null &&
-      !Array.isArray(value)
-    ) {
-      sanitized[key] = sanitizeBody(value);
-    } else {
-      sanitized[key] = value;
-    }
-  }
-  return sanitized;
+// Only allowlisted metadata is ever logged. Request bodies, query strings, raw
+// URLs (ids/queries can carry PII), headers and error messages are NEVER logged.
+function routeTemplate(req: Request): string {
+  const path = req.route?.path;
+  return typeof path === 'string' ? `${req.baseUrl || ''}${path}` : 'unmatched';
 }
 
 @Injectable()
@@ -52,40 +29,34 @@ export class LoggingInterceptor implements NestInterceptor {
 
     const req = context.switchToHttp().getRequest<Request>();
     const res = context.switchToHttp().getResponse<Response>();
-    const { method, originalUrl } = req;
+    const { method } = req;
+    const route = routeTemplate(req);
     const correlationId = req.correlationId || 'N/A';
-    const userId = (req as any).user?.sub || 'anonymous';
+    const user = (req as any).user;
+    const userId = user?.sub || 'anonymous';
+    const role = user?.role || 'n/a';
+    const tenant = user?.hospitalId || 'n/a';
+    const actor = `user=${userId} | role=${role} | tenant=${tenant}`;
     const startTime = Date.now();
 
-    // Log the incoming request
-    const sanitizedBody =
-      req.body && Object.keys(req.body).length > 0
-        ? sanitizeBody(req.body)
-        : undefined;
-
-    this.logger.log(
-      `[REQ ${correlationId}] ${method} ${originalUrl}` +
-        ` | user=${userId}` +
-        (sanitizedBody ? ` | body=${JSON.stringify(sanitizedBody)}` : ''),
-    );
+    this.logger.log(`[REQ ${correlationId}] ${method} ${route} | ${actor}`);
 
     return next.handle().pipe(
       tap({
         next: () => {
-          const duration = Date.now() - startTime;
+          const durationMs = Date.now() - startTime;
           this.logger.log(
-            `[RES ${correlationId}] ${method} ${originalUrl}` +
-              ` → ${res.statusCode} (${duration}ms)`,
+            `[RES ${correlationId}] ${method} ${route}` +
+              ` | status=${res.statusCode} | durationMs=${durationMs} | ${actor}`,
           );
         },
         error: (error) => {
-          const duration = Date.now() - startTime;
+          const durationMs = Date.now() - startTime;
           const status = error?.status || error?.statusCode || 500;
           this.logger.error(
-            `[RES ${correlationId}] ${method} ${originalUrl}` +
-              ` → ${status} (${duration}ms)` +
-              ` | ${error.message || error}`,
-            error.stack,
+            `[RES ${correlationId}] ${method} ${route}` +
+              ` | status=${status} | durationMs=${durationMs} | ${actor}` +
+              ` | error=${error?.name || 'Error'}`,
           );
         },
       }),
