@@ -20,8 +20,16 @@ model User {
   createdAt              DateTime        @default(now())
   updatedAt              DateTime        @updatedAt
   isActive               Boolean         @default(true)
+  tokenVersion           Int             @default(0)
+  contactChangeTarget    String?
+  contactChangeCodeHash  String?
+  contactChangeExpiry    DateTime?
+  contactChangeAttempts  Int             @default(0)
   firstName              String?
   lastName               String?
+  phone                  String?
+  country                String?
+  locale                 String?
   managedBranch          Branch?         @relation("BranchManager")
   doctor                 Doctor?
   hospitalStaff          HospitalStaff?
@@ -673,6 +681,7 @@ model Payment {
   status                PaymentStatus @default(PENDING)
   transactionId         String?       @unique
   flutterwaveRef        String?       @unique
+  txRef                 String?       @unique
   insuranceProvider     String?
   insurancePolicyNumber String?
   insuranceCoverage     Float?

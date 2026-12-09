@@ -9,7 +9,8 @@ const SENSITIVE_DETERMINISTIC_FIELDS = ['phone', 'nationalId', 'mrn'];
 const SENSITIVE_NON_DETERMINISTIC_FIELDS = ['diagnosisSummary', 'notes', 'nurseNotes', 'reason', 'dischargeNotes'];
 const CLINICAL_MODELS = [
   'Patient', 'Appointment', 'TriageVitals', 'MARLog', 
-  'InpatientVitals', 'MedicalHistoryAccess', 'MedicalRecordLog', 'InpatientAdmission', 'BedTransfer'
+  'InpatientVitals', 'MedicalHistoryAccess', 'MedicalRecordLog', 'InpatientAdmission', 'BedTransfer',
+  'HospitalInvoice', 'HospitalPayment'
 ];
 
 function encryptArgs(args: any) {

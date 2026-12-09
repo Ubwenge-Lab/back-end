@@ -27,22 +27,22 @@ export class NotificationsController {
   @ApiOperation({ summary: 'Get user notifications' })
   getNotifications(
     @Req() req: any,
-    @Query('userType') userType: 'patient' | 'pharmacy',
+    @Query('userType') userType: 'patient' | 'pharmacy' | 'doctor' | 'hospital_admin' | 'nurse' | 'receptionist',
   ) {
     return this.notificationsService.findByUser(req.user.sub, userType);
   }
 
   @Put(':id/read')
   @ApiOperation({ summary: 'Mark notification as read' })
-  markAsRead(@Param('id') id: string) {
-    return this.notificationsService.markAsRead(id);
+  markAsRead(@Param('id') id: string, @Req() req: any) {
+    return this.notificationsService.markAsRead(id, req.user.sub);
   }
 
   @Put('read-all')
   @ApiOperation({ summary: 'Mark all notifications as read' })
   markAllAsRead(
     @Req() req: any,
-    @Query('userType') userType: 'patient' | 'pharmacy',
+    @Query('userType') userType: 'patient' | 'pharmacy' | 'doctor' | 'hospital_admin' | 'nurse' | 'receptionist',
   ) {
     return this.notificationsService.markAllAsRead(req.user.sub, userType);
   }
