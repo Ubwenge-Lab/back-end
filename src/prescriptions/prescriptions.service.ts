@@ -1496,12 +1496,54 @@ Do not include any explanation, only the JSON array.`,
   // PATIENT PRESCRIPTIONS BY PATIENT UUID (E-2)
   // ========================================
 
-  async findByPatientId(patientId: string) {
-    const patient = await this.prisma.patient.findUnique({ where: { id: patientId } });
-    if (!patient) throw new NotFoundException(`Patient ${patientId} not found`);
+  /**
+   * Resolve the caller's hospital from server-side records (doctor, staff or
+   * hospital owner) -- never from client input.
+   */
+  private async resolveCallerHospitalId(userId: string): Promise<string | null> {
+    const doctor = await this.prisma.doctor.findFirst({
+      where: { userId },
+      select: { hospitalId: true },
+    });
+    if (doctor?.hospitalId) return doctor.hospitalId;
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId },
+      select: { hospitalId: true },
+    });
+    if (staff?.hospitalId) return staff.hospitalId;
+    const hospital = await this.prisma.hospital.findFirst({
+      where: { userId },
+      select: { id: true },
+    });
+    return hospital?.id ?? null;
+  }
+
+  async findByPatientId(patientId: string, callerUserId: string) {
+    // Out-of-scope and missing are deliberately indistinguishable (404).
+    const notFound = () =>
+      new NotFoundException(`Patient ${patientId} not found`);
+
+    const hospitalId = await this.resolveCallerHospitalId(callerUserId);
+    if (!hospitalId) throw notFound();
+
+    const [registration, appointment, admission] = await Promise.all([
+      this.prisma.hospitalPatientRegistration.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.appointment.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.inpatientAdmission.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+    ]);
+    if (!registration && !appointment && !admission) throw notFound();
 
     return this.prisma.prescription.findMany({
-      where: { patientId },
+      where: { patientId, hospitalId },
       orderBy: { createdAt: 'desc' },
       include: {
         prescriptionMedications: {

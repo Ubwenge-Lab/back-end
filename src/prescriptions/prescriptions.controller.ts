@@ -78,8 +78,11 @@ export class PrescriptionsController {
   @ApiOperation({
     summary: 'Get all prescriptions for a patient by their UUID (E-2 — Doctor / Admin / Nurse)',
   })
-  findByPatientId(@Param('patientId') patientId: string) {
-    return this.prescriptionsService.findByPatientId(patientId);
+  findByPatientId(
+    @Req() req: RequestWithUser,
+    @Param('patientId') patientId: string,
+  ) {
+    return this.prescriptionsService.findByPatientId(patientId, req.user.sub);
   }
 
   @Get(':id')
