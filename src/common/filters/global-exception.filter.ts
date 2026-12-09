@@ -1,3 +1,4 @@
+import { safeRequestLabel } from './safe-path';
 import {
   Catch,
   ArgumentsHost,
@@ -10,6 +11,7 @@ import { Response, Request } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { ConfigService } from '@nestjs/config';
 import { EmailService } from '../../notifications/email.service';
+import { AuditService } from '../../audit/audit.service';
 import * as Sentry from '@sentry/nestjs';
 
 @Catch()
@@ -19,6 +21,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
   constructor(
     private readonly configService: ConfigService,
     private readonly emailService: EmailService,
+    private readonly auditService: AuditService,
   ) {
     super();
   }
@@ -62,7 +65,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
       exception instanceof Error ? exception.message : String(exception);
 
     this.logger.error(
-      `[Error-Trace] Correlation ID: ${correlationId} | Path: ${request.method} ${request.url}\n` +
+      `[Error-Trace] Correlation ID: ${correlationId} | Path: ${safeRequestLabel(request)}\n` +
       `Message: ${errorMessage}\n` +
       `Stack: ${errorStack}`,
     );
@@ -71,14 +74,28 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
       // Sending to Sentry
       Sentry.withScope((scope) => {
         scope.setTag('correlationId', correlationId)
-        scope.setExtra('path', `${request.method} ${request.url}`);
+        scope.setExtra('path', safeRequestLabel(request));
         Sentry.captureException(exception)
       })
 
+      // Local audit trail (System Admin "God's eye" tab)
+      this.auditService
+        .log({
+          action: 'HTTP_500',
+          targetType: 'Request',
+          targetId: correlationId,
+          outcome: 'FAILURE',
+          metadata: {
+            path: safeRequestLabel(request),
+            message: errorMessage,
+            stack: errorStack ? String(errorStack).slice(0, 2000) : undefined,
+          },
+        })
+        .catch(() => undefined);
 
       this.sendEmailAlert({
         correlationId,
-        path: `${request.method} ${request.url}`,
+        path: safeRequestLabel(request),
         message: errorMessage,
         stack: errorStack || 'No stack trace available.',
       }).catch((err) => {
