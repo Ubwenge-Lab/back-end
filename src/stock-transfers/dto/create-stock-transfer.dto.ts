@@ -4,7 +4,9 @@ import {
   IsArray,
   ValidateNested,
   IsOptional,
-  IsNumber,
+  IsInt,
+  Min,
+  ArrayMinSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
@@ -16,8 +18,8 @@ class StockTransferItemDto {
   medicationId: string;
 
   @ApiProperty()
-  @IsNumber()
-  @IsNotEmpty()
+  @IsInt()
+  @Min(1)
   quantity: number;
 }
 
@@ -34,6 +36,7 @@ export class CreateStockTransferDto {
 
   @ApiProperty({ type: [StockTransferItemDto] })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => StockTransferItemDto)
   items: StockTransferItemDto[];

@@ -6,6 +6,7 @@ import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
 import { PrismaModule } from '../prisma/prisma.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { PrincipalValidator } from '../auth/principal-validator.service';
 
 @Module({
   imports: [
@@ -20,7 +21,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     NotificationsModule,
   ],
   controllers: [ChatController],
-  providers: [ChatService, ChatGateway],
+  providers: [ChatService, ChatGateway, PrincipalValidator],
   exports: [ChatService],
 })
 export class ChatModule {}
