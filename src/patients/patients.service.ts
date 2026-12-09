@@ -1,5 +1,6 @@
 // backend/src/patients/patients.service.ts
 
+import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import {
   Injectable,
   NotFoundException,
@@ -218,9 +219,15 @@ You must return a JSON object with this exact structure:
   ) {
     const patient = await this.findByUserId(userId);
 
+    // Defense in depth: coverage is server-derived, never outside 0..100.
+    const data = { ...insuranceData };
+    if (data.insuranceCoverage !== undefined) {
+      data.insuranceCoverage = normalizeCoveragePct(data.insuranceCoverage);
+    }
+
     return this.prisma.patient.update({
       where: { id: patient.id },
-      data: insuranceData,
+      data,
     });
   }
 

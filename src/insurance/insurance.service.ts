@@ -1,5 +1,6 @@
 // backend/src/insurance/insurance.service.ts
 
+import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PatientsService } from '../patients/patients.service';
@@ -68,14 +69,13 @@ export class InsuranceService {
   // ========================================
 
   calculateCoPay(subtotal: number, coveragePercentage: number) {
-    const insuranceCoverage = (subtotal * coveragePercentage) / 100;
-    const patientPayment = subtotal - insuranceCoverage;
+    const split = splitInsuredAmount(subtotal, coveragePercentage);
 
     return {
       subtotal,
-      insuranceCoverage,
-      patientPayment,
-      coveragePercentage,
+      insuranceCoverage: split.covered,
+      patientPayment: split.patientShare,
+      coveragePercentage: split.pct,
     };
   }
 
