@@ -1,3 +1,4 @@
+import { PrincipalValidator } from './principal-validator.service';
 import { generateMRN } from '../utils/hospital';
 import {
   Injectable,
@@ -53,6 +54,7 @@ export class AuthService {
     private pharmaciesService: PharmaciesService,
     private notificationsService: NotificationsService,
     private auditService: AuditService,
+    private principalValidator: PrincipalValidator,
   ) { }
 
   // ========================================
@@ -810,7 +812,11 @@ export class AuthService {
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: user.id },
-        data: { password: hashedPassword, refreshToken: null },
+        data: {
+          password: hashedPassword,
+          refreshToken: null,
+          tokenVersion: { increment: 1 },
+        },
       }),
       this.prisma.hospitalStaff.update({
         where: { id: hospitalStaff.id },
@@ -1007,6 +1013,8 @@ export class AuthService {
         verificationCode: null,
         verificationCodeExpiry: null,
         refreshToken: null,
+        // A password reset must kill every session, including stolen ones.
+        tokenVersion: { increment: 1 },
       },
     });
 
@@ -1109,6 +1117,11 @@ export class AuthService {
   // ========================================
 
   async refreshTokens(userId: string, refreshToken: string) {
+    // Deactivated / revoked principals cannot mint new sessions (Daybreak H).
+    // tokenVersion was already checked by the refresh strategy.
+    await this.principalValidator.validate(userId, undefined, {
+      checkVersion: false,
+    });
     const user = await this.usersService.findById(userId);
     if (!user || !user.refreshToken) {
       throw new UnauthorizedException('Access denied');
@@ -1201,6 +1214,12 @@ export class AuthService {
     specialization?: string,
   ) {
     const payload: Record<string, any> = { sub: userId, email, role };
+    // Version the session was issued under; bumping it revokes it (Daybreak H).
+    const versionRow = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { tokenVersion: true },
+    });
+    payload.tv = versionRow?.tokenVersion ?? 0;
     if (status !== undefined) payload.status = status;
     if (hospitalId) payload.hospitalId = hospitalId;
     if (specialization) payload.specialization = specialization;
