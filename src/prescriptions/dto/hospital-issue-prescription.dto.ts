@@ -39,15 +39,27 @@ class HospitalMedicationItemDto {
 }
 
 export class HospitalIssuePrescriptionDto {
-  @ApiProperty({ example: 'patient-uuid-here' })
+  @ApiPropertyOptional({
+    example: 'patient-uuid-here',
+    deprecated: true,
+    description:
+      'Deprecated. Derived from the appointment; if sent it must match it.',
+  })
   @IsString()
   @IsNotEmpty()
-  patientId: string;
+  @IsOptional()
+  patientId?: string;
 
-  @ApiProperty({ example: 'hospital-uuid-here' })
+  @ApiPropertyOptional({
+    example: 'hospital-uuid-here',
+    deprecated: true,
+    description:
+      'Deprecated. Derived from the appointment; if sent it must match it.',
+  })
   @IsString()
   @IsNotEmpty()
-  hospitalId: string;
+  @IsOptional()
+  hospitalId?: string;
 
   @ApiProperty({ example: 'appointment-uuid-here' })
   @IsString()
