@@ -422,6 +422,21 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
           expect.objectContaining({ where: { hospitalId: 'hospital-1' } }),
         );
       });
+
+      it("stores the doctor's diagnosis from the request when provided", async () => {
+        prismaMock.hospitalDrugStock.findMany.mockResolvedValue([]);
+        prismaMock.prescriptionMedication.create.mockResolvedValue({
+          id: 'pm-4',
+          isHospitalMed: false,
+        });
+        await service.emitHospitalDigitalPrescription(doctorUserId, {
+          ...dto,
+          diagnosis: '  Hypertension ',
+        } as any);
+        expect(prismaMock.prescription.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ diagnosis: 'Hypertension' }),
+        });
+      });
     });
   });
 

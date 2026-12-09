@@ -1093,7 +1093,10 @@ Do not include any explanation, only the JSON array.`,
             doctorId: doctor.id,
             hospitalId: hospitalId,
             appointmentId: dto.appointmentId,
-            diagnosis: appointment.diagnosisSummary || 'Clinical Consultation',
+            diagnosis:
+              dto.diagnosis?.trim() ||
+              appointment.diagnosisSummary ||
+              'Clinical Consultation',
             status: 'APPROVED',
             verificationHash,
             qrCodeUrl,
