@@ -7,7 +7,9 @@ import {
   ForbiddenException,
   ConflictException,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertProviderTxMatches } from './provider-verification.util';
 import { FlutterwaveService } from './flutterwave.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OrdersService } from '../orders/orders.service';
@@ -75,10 +77,15 @@ export class PaymentsService {
       );
     }
 
+    // Daybreak C3: random, server-generated provider reference, persisted
+    // before any charge so a provider transaction can only settle this payment.
+    const txRef = `EVZ-${order.orderNumber}-${randomUUID()}`;
+
     // Create payment record
     const payment = await this.prisma.payment.create({
       data: {
         orderId: order.id,
+        txRef,
         amount: order.patientPayment,
         paymentMethod: order.paymentMethod,
         status: 'PENDING',
@@ -102,6 +109,7 @@ export class PaymentsService {
         }
         paymentResponse = await this.flutterwaveService.chargeMobileMoney({
           orderId: order.orderNumber,
+          txRef,
           amount: order.patientPayment,
           phoneNumber: dto.phoneNumber,
           provider: order.paymentMethod === 'MTN_MOMO' ? 'MTN' : 'AIRTEL',
@@ -113,6 +121,7 @@ export class PaymentsService {
       case 'CARD':
         paymentResponse = await this.flutterwaveService.initializePayment({
           orderId: order.orderNumber,
+          txRef,
           amount: order.patientPayment,
           customerEmail: order.patient.user.email,
           customerName: `${order.patient.firstName} ${order.patient.lastName}`,
@@ -157,20 +166,119 @@ export class PaymentsService {
   // VERIFY PAYMENT
   // ========================================
 
-  async verifyPayment(dto: VerifyPaymentDto) {
+  /**
+   * Daybreak C3: the one place a provider transaction is allowed to settle a
+   * local payment. Used by direct verify, manual verify and OTP.
+   *
+   * 1. every provider field must match the local payment (tx_ref, amount in
+   *    minor units, currency, payer) -- missing fields reject;
+   * 2. the provider transaction id must not have settled another payment;
+   * 3. PENDING/FAILED -> COMPLETED is one conditional write, so a replay or a
+   *    concurrent call cannot settle (or fulfil the order) twice.
+   *
+   * Returns true only for the caller that actually performed the transition.
+   */
+  private async settleFromProvider(
+    payment: {
+      id: string;
+      txRef: string | null;
+      amount: any;
+      order: { patient: { user: { email: string } | null } };
+    },
+    transactionId: string,
+    verification: any,
+  ): Promise<boolean> {
+    assertProviderTxMatches(
+      {
+        txRef: payment.txRef,
+        amount: Number(payment.amount),
+        currency: 'RWF',
+        payerEmail: payment.order.patient.user?.email,
+      },
+      verification,
+      { paymentId: payment.id },
+    );
+
+    const reused = await this.prisma.payment.findFirst({
+      where: { transactionId, id: { not: payment.id } },
+      select: { id: true },
+    });
+    if (reused) {
+      throw new BadRequestException(
+        'Provider transaction does not match this payment',
+      );
+    }
+
+    try {
+      const { count } = await this.prisma.payment.updateMany({
+        where: { id: payment.id, status: { in: ['PENDING', 'FAILED'] } },
+        data: {
+          status: 'COMPLETED',
+          transactionId,
+          paymentResponse: verification,
+        },
+      });
+      return count === 1;
+    } catch (e: any) {
+      if (e?.code === 'P2002') {
+        // transactionId is unique: lost a race with another payment.
+        throw new BadRequestException(
+          'Provider transaction does not match this payment',
+        );
+      }
+      throw e;
+    }
+  }
+
+  private mockEchoFor(payment: {
+    txRef: string | null;
+    amount: any;
+    order: { patient: { user: { email: string } | null } };
+  }) {
+    return {
+      tx_ref: payment.txRef,
+      amount: Number(payment.amount),
+      currency: 'RWF',
+      email: payment.order.patient.user?.email,
+    };
+  }
+
+  private async notifyPaymentSettled(payment: any) {
+    await this.notificationsService.create({
+      patientId: payment.order.patientId,
+      orderId: payment.orderId,
+      type: 'ORDER_PLACED',
+      title: 'Payment Successful',
+      message: `Payment of ${payment.amount} RWF completed for order #${payment.order.orderNumber}`,
+    });
+
+    await this.notificationsService.create({
+      pharmacyId: payment.order.pharmacyId,
+      orderId: payment.orderId,
+      type: 'ORDER_PLACED',
+      title: 'Payment Received',
+      message: `Payment received for order #${payment.order.orderNumber}`,
+    });
+  }
+
+  async verifyPayment(dto: VerifyPaymentDto, callerUserId?: string) {
     const payment = await this.prisma.payment.findUnique({
       where: { id: dto.paymentId },
       include: {
         order: {
           include: {
-            patient: true,
+            patient: { include: { user: true } },
             pharmacy: true,
           },
         },
       },
     });
 
-    if (!payment) {
+    // A patient can only verify their own payment; out-of-scope == missing.
+    if (
+      !payment ||
+      (callerUserId && payment.order.patient.userId !== callerUserId)
+    ) {
       throw new NotFoundException('Payment not found');
     }
 
@@ -180,46 +288,34 @@ export class PaymentsService {
       );
     }
 
+    if (payment.status === 'COMPLETED') {
+      return { success: true, message: 'Payment already verified' };
+    }
+
     // Verify with Flutterwave
     const verification = await this.flutterwaveService.verifyPayment(
       dto.transactionId,
+      this.mockEchoFor(payment),
     );
 
-    if (verification.data.status === 'successful') {
-      // Update payment
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: 'COMPLETED',
-          transactionId: dto.transactionId,
-          paymentResponse: verification,
-        },
-      });
-      // Trigger stock reduction & order status update
-      await this.ordersService.handlePaymentSuccess(payment.orderId);
+    if (verification?.data?.status === 'successful') {
+      const settled = await this.settleFromProvider(
+        payment,
+        dto.transactionId,
+        verification,
+      );
 
-      // Send notifications
-      await this.notificationsService.create({
-        patientId: payment.order.patientId,
-        orderId: payment.orderId,
-        type: 'ORDER_PLACED',
-        title: 'Payment Successful',
-        message: `Payment of ${payment.amount} RWF completed for order #${payment.order.orderNumber}`,
-      });
-
-      await this.notificationsService.create({
-        pharmacyId: payment.order.pharmacyId,
-        orderId: payment.orderId,
-        type: 'ORDER_PLACED',
-        title: 'Payment Received',
-        message: `Payment received for order #${payment.order.orderNumber}`,
-      });
+      if (settled) {
+        // Trigger stock reduction & order status update (exactly once)
+        await this.ordersService.handlePaymentSuccess(payment.orderId);
+        await this.notifyPaymentSettled(payment);
+      }
 
       return { success: true, message: 'Payment verified successfully' };
     } else {
-      // Update payment as failed
-      await this.prisma.payment.update({
-        where: { id: payment.id },
+      // Only a still-open payment can be failed; never overwrite COMPLETED.
+      await this.prisma.payment.updateMany({
+        where: { id: payment.id, status: 'PENDING' },
         data: {
           status: 'FAILED',
           paymentResponse: verification,
@@ -325,7 +421,7 @@ export class PaymentsService {
       include: {
         order: {
           include: {
-            patient: true,
+            patient: { include: { user: true } },
             pharmacy: true,
           },
         },
@@ -368,57 +464,63 @@ export class PaymentsService {
       );
     }
 
+    // 5. Ask Flutterwave for the real-world status. Only the provider call is
+    // wrapped: a binding failure must surface as such, not as "unreachable".
+    let verification: any;
     try {
-      // 5. Ask Flutterwave for the real-world status
-      const verification = await this.flutterwaveService.verifyPayment(
+      verification = await this.flutterwaveService.verifyPayment(
         txIdToVerify.toString(),
+        this.mockEchoFor(payment),
       );
-
-      if (verification?.data?.status === 'successful') {
-        // 6. If Flutterwave says it was successful, update our database!
-        await this.prisma.payment.update({
-          where: { id: payment.id },
-          data: {
-            status: 'COMPLETED',
-            transactionId: txIdToVerify.toString(),
-            paymentResponse: verification,
-          },
-        });
-
-        // 7. Force Database Sync
-        await this.ordersService.handlePaymentSuccess(payment.orderId);
-
-        return {
-          success: true,
-          message: 'Payment manually verified and Order updated successfully!',
-        };
-      } else {
-        return {
-          success: false,
-          message: `Payment is not successful yet. Current status from provider: ${verification?.data?.status || 'Unknown'}`,
-        };
-      }
     } catch (error) {
       throw new BadRequestException(
         'Failed to reach payment provider. It may still be processing.',
       );
     }
+
+    if (verification?.data?.status === 'successful') {
+      // 6. Same binding + single conditional transition as every other path
+      const settled = await this.settleFromProvider(
+        payment,
+        txIdToVerify.toString(),
+        verification,
+      );
+
+      // 7. Force Database Sync (once)
+      if (settled) {
+        await this.ordersService.handlePaymentSuccess(payment.orderId);
+      }
+
+      return {
+        success: true,
+        message: 'Payment manually verified and Order updated successfully!',
+      };
+    }
+
+    return {
+      success: false,
+      message: `Payment is not successful yet. Current status from provider: ${verification?.data?.status || 'Unknown'}`,
+    };
   }
 
-  async validateOTP(paymentId: string, otp: string) {
+  async validateOTP(paymentId: string, otp: string, callerUserId?: string) {
     const payment = await this.prisma.payment.findUnique({
       where: { id: paymentId },
       include: {
         order: {
           include: {
-            patient: true,
+            patient: { include: { user: true } },
             pharmacy: true,
           },
         },
       },
     });
 
-    if (!payment || !payment.flutterwaveRef) {
+    if (
+      !payment ||
+      !payment.flutterwaveRef ||
+      (callerUserId && payment.order.patient.userId !== callerUserId)
+    ) {
       throw new NotFoundException('Payment not found');
     }
 
@@ -428,32 +530,29 @@ export class PaymentsService {
     });
 
     if (validation.data.status === 'successful') {
-      await this.prisma.payment.update({
-        where: { id: paymentId },
-        data: {
-          status: 'COMPLETED',
-          transactionId: validation.data.tx_ref,
-        },
-      });
-      // stock reduction & order status update
-      await this.ordersService.handlePaymentSuccess(payment.orderId);
+      // The OTP response alone is not proof of settlement of THIS payment.
+      // Re-verify the provider transaction and bind it like every other path.
+      const providerTxId = validation.data.id;
+      if (!providerTxId) {
+        throw new BadRequestException(
+          'Provider transaction does not match this payment',
+        );
+      }
+      const verification = await this.flutterwaveService.verifyPayment(
+        String(providerTxId),
+        this.mockEchoFor(payment),
+      );
+      const settled = await this.settleFromProvider(
+        payment,
+        String(providerTxId),
+        verification,
+      );
 
-      // Send notifications
-      await this.notificationsService.create({
-        patientId: payment.order.patientId,
-        orderId: payment.orderId,
-        type: 'ORDER_PLACED',
-        title: 'Payment Successful',
-        message: `Payment of ${payment.amount} RWF completed for order #${payment.order.orderNumber}`,
-      });
-
-      await this.notificationsService.create({
-        pharmacyId: payment.order.pharmacyId,
-        orderId: payment.orderId,
-        type: 'ORDER_PLACED',
-        title: 'Payment Received',
-        message: `Payment received for order #${payment.order.orderNumber}`,
-      });
+      if (settled) {
+        // stock reduction & order status update (exactly once)
+        await this.ordersService.handlePaymentSuccess(payment.orderId);
+        await this.notifyPaymentSettled(payment);
+      }
 
       return { success: true, message: 'OTP validated successfully' };
     } else {

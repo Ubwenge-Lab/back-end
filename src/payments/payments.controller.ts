@@ -46,15 +46,15 @@ export class PaymentsController {
   @Post('verify')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Verify payment' })
-  verifyPayment(@Body() dto: VerifyPaymentDto) {
-    return this.paymentsService.verifyPayment(dto);
+  verifyPayment(@Body() dto: VerifyPaymentDto, @Req() req) {
+    return this.paymentsService.verifyPayment(dto, req.user.sub);
   }
 
   @Post('validate-otp')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Validate mobile money OTP' })
-  validateOTP(@Body() dto: MobileMoneyPaymentDto) {
-    return this.paymentsService.validateOTP(dto.paymentId, dto.otp);
+  validateOTP(@Body() dto: MobileMoneyPaymentDto, @Req() req) {
+    return this.paymentsService.validateOTP(dto.paymentId, dto.otp, req.user.sub);
   }
 
   @Get('verify/:orderId')

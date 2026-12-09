@@ -664,6 +664,7 @@ model Payment {
   status                PaymentStatus @default(PENDING)
   transactionId         String?       @unique
   flutterwaveRef        String?       @unique
+  txRef                 String?       @unique
   insuranceProvider     String?
   insurancePolicyNumber String?
   insuranceCoverage     Float?
