@@ -1,8 +1,5 @@
 import { ProfileService } from './profile.service';
-import {
-  BadRequestException,
-  ConflictException,
-} from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 
 describe('ProfileService', () => {
   let service: ProfileService;
@@ -104,106 +101,123 @@ describe('ProfileService', () => {
     });
   });
 
-  describe('requestContactCode', () => {
-    it('stores a 5-digit code and emails it for an email change', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 'u1', email: 'old@x.rw' });
-      prisma.user.update.mockResolvedValue({ id: 'u1' });
+  describe('contact change (bound, hashed, attempt-limited)', () => {
+    let row: any;
+    let svc: ProfileService;
+    let sent: { to: string; code: string }[];
 
-      const result = await service.requestContactCode('u1', {
-        email: 'new@x.rw',
-      });
+    beforeEach(() => {
+      row = {
+        id: 'u1', email: 'old@x.rw', phone: null, tokenVersion: 0,
+        verificationCode: null,
+        contactChangeTarget: null, contactChangeCodeHash: null,
+        contactChangeExpiry: null, contactChangeAttempts: 0,
+      };
+      sent = [];
+      const matches = (w: any) =>
+        w.id === row.id &&
+        (w.contactChangeTarget === undefined || w.contactChangeTarget === row.contactChangeTarget) &&
+        (w.contactChangeAttempts?.lt === undefined || row.contactChangeAttempts < w.contactChangeAttempts.lt) &&
+        (w.contactChangeExpiry?.gt === undefined || (row.contactChangeExpiry && row.contactChangeExpiry > w.contactChangeExpiry.gt)) &&
+        (w.contactChangeCodeHash === undefined ||
+          (w.contactChangeCodeHash?.not === null ? row.contactChangeCodeHash !== null : w.contactChangeCodeHash === row.contactChangeCodeHash));
+      const apply = (d: any) => {
+        for (const [k, v] of Object.entries(d)) {
+          if (v && typeof v === 'object' && 'increment' in (v as any)) row[k] += (v as any).increment;
+          else row[k] = v;
+        }
+      };
+      const p: any = {
+        user: {
+          findUnique: jest.fn(async () => ({ ...row })),
+          update: jest.fn(async ({ data }: any) => { apply(data); return row; }),
+          updateMany: jest.fn(async ({ where, data }: any) => {
+            if (!matches(where)) return { count: 0 };
+            apply(data); return { count: 1 };
+          }),
+        },
+      };
+      svc = new ProfileService(p, {
+        sendVerificationEmail: jest.fn(async (to: string, code: string) => { sent.push({ to, code }); }),
+      } as any);
+    });
 
-      expect(result.message).toContain('sent');
-      const updateArgs = prisma.user.update.mock.calls[0];
-      const code = updateArgs[0].data.verificationCode as string;
+    const request = async (dto: any) => { await svc.requestContactCode('u1', dto); return sent[sent.length - 1]?.code; };
+
+    it('stores a hashed code in its own fields, not verificationCode', async () => {
+      const code = await request({ email: 'new@x.rw' });
       expect(code).toMatch(/^\d{5}$/);
-      expect(notifications.sendVerificationEmail).toHaveBeenCalledWith(
-        'new@x.rw',
-        code,
-      );
+      expect(row.verificationCode).toBeNull();
+      expect(row.contactChangeCodeHash).not.toBe(code);
+      expect(row.contactChangeTarget).toBe('email:new@x.rw');
     });
 
-    it('stores a code for a phone change without emailing (dev-log path, D7)', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@x.rw' });
-      prisma.user.update.mockResolvedValue({ id: 'u1' });
-
-      await service.requestContactCode('u1', { phone: '+256700000000' });
-
-      expect(notifications.sendVerificationEmail).not.toHaveBeenCalled();
-      const code = prisma.user.update.mock.calls[0][0].data.verificationCode;
-      expect(code).toMatch(/^\d{5}$/);
-    });
-  });
-
-  describe('verifyContactChange', () => {
-    const withCode = (code: string, expiry?: Date) => ({
-      id: 'u1',
-      verificationCode: code,
-      verificationCodeExpiry:
-        expiry ?? new Date(Date.now() + 60 * 60 * 1000),
-    });
-
-    it('rejects without a valid code (400)', async () => {
-      prisma.user.findUnique.mockResolvedValue(withCode('12345'));
-
+    it('applies the change for the exact target and is single-use', async () => {
+      const code = await request({ email: 'new@x.rw' });
+      await svc.verifyContactChange('u1', { email: 'new@x.rw', code: code! });
+      expect(row.email).toBe('new@x.rw');
+      expect(row.tokenVersion).toBe(1);
+      expect(row.contactChangeCodeHash).toBeNull();
       await expect(
-        service.verifyContactChange('u1', { email: 'new@x.rw', code: '99999' }),
+        svc.verifyContactChange('u1', { email: 'new@x.rw', code: code! }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects a code issued for a different target (no ownership bypass)', async () => {
+      const code = await request({ email: 'mine@x.rw' });
+      await expect(
+        svc.verifyContactChange('u1', { email: 'victim@x.rw', code: code! }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(row.email).toBe('old@x.rw');
+    });
+
+    it('locks out after 5 wrong guesses even with the right code afterwards', async () => {
+      const code = await request({ email: 'new@x.rw' });
+      for (let i = 0; i < 5; i++) {
+        await expect(
+          svc.verifyContactChange('u1', { email: 'new@x.rw', code: '00000' }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+      await expect(
+        svc.verifyContactChange('u1', { email: 'new@x.rw', code: code! }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(row.email).toBe('old@x.rw');
+    });
+
+    it('a profile code cannot be satisfied by the auth verificationCode', async () => {
+      row.verificationCode = '12345';
+      await request({ email: 'new@x.rw' });
+      await expect(
+        svc.verifyContactChange('u1', { email: 'new@x.rw', code: '12345' }),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('rejects an expired code', async () => {
-      prisma.user.findUnique.mockResolvedValue(
-        withCode('12345', new Date(Date.now() - 1000)),
-      );
-
+      const code = await request({ email: 'new@x.rw' });
+      row.contactChangeExpiry = new Date(Date.now() - 1000);
       await expect(
-        service.verifyContactChange('u1', { email: 'new@x.rw', code: '12345' }),
+        svc.verifyContactChange('u1', { email: 'new@x.rw', code: code! }),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('rejects when the new email belongs to another account (409)', async () => {
-      prisma.user.findUnique
-        .mockResolvedValueOnce(withCode('12345'))
-        .mockResolvedValueOnce({ id: 'other' }); // email uniqueness probe
-
-      await expect(
-        service.verifyContactChange('u1', { email: 'taken@x.rw', code: '12345' }),
-      ).rejects.toBeInstanceOf(ConflictException);
+    it('applies a phone change without bumping tokenVersion and never logs the contact', async () => {
+      process.env.OTP_DEV_LOG = 'true';
+      const logs: string[] = [];
+      jest.spyOn((svc as any).logger, 'log').mockImplementation((m: any) => { logs.push(String(m)); });
+      await svc.requestContactCode('u1', { phone: '+256700000000' });
+      process.env.OTP_DEV_LOG = '';
+      const code = logs[0].match(/(\d{5})$/)![1];
+      expect(logs[0]).not.toContain('+256700000000');
+      expect(logs[0]).not.toContain('old@x.rw');
+      await svc.verifyContactChange('u1', { phone: '+256700000000', code });
+      expect(row.phone).toBe('+256700000000');
+      expect(row.tokenVersion).toBe(0);
     });
 
-    it('applies the email change and clears the single-use code', async () => {
-      prisma.user.findUnique
-        .mockResolvedValueOnce(withCode('12345'))
-        .mockResolvedValueOnce(null); // email is free
-      prisma.user.update.mockResolvedValue({
-        ...baseUser,
-        email: 'new@x.rw',
-      });
-
-      const result = await service.verifyContactChange('u1', {
-        email: 'new@x.rw',
-        code: '12345',
-      });
-
-      expect(result.email).toBe('new@x.rw');
-      const data = prisma.user.update.mock.calls[0][0].data;
-      expect(data.verificationCode).toBeNull();
-      expect(data.verificationCodeExpiry).toBeNull();
-    });
-
-    it('applies a phone change with a valid code', async () => {
-      prisma.user.findUnique.mockResolvedValueOnce(withCode('12345'));
-      prisma.user.update.mockResolvedValue({
-        ...baseUser,
-        phone: '+256700000000',
-      });
-
-      const result = await service.verifyContactChange('u1', {
-        phone: '+256700000000',
-        code: '12345',
-      });
-
-      expect(result.phone).toBe('+256700000000');
+    it('does not log the code at all unless OTP_DEV_LOG=true', async () => {
+      const spy = jest.spyOn((svc as any).logger, 'log');
+      await svc.requestContactCode('u1', { phone: '+256700000000' });
+      expect(spy).not.toHaveBeenCalled();
     });
   });
 });

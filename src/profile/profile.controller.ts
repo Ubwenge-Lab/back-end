@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Put, Post, Req, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProfileService } from './profile.service';
@@ -26,6 +27,7 @@ export class ProfileController {
   }
 
   @Post('contact-code')
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   @ApiOperation({
     summary: 'Request an OTP code to change email/phone (sent to the new contact)',
   })
@@ -34,6 +36,7 @@ export class ProfileController {
   }
 
   @Put('contact')
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @ApiOperation({ summary: 'Verify the OTP and apply the email/phone change' })
   verifyContactChange(@Req() req: any, @Body() dto: VerifyContactChangeDto) {
     return this.profileService.verifyContactChange(req.user.sub, dto);

@@ -21,6 +21,10 @@ model User {
   updatedAt              DateTime        @updatedAt
   isActive               Boolean         @default(true)
   tokenVersion           Int             @default(0)
+  contactChangeTarget    String?
+  contactChangeCodeHash  String?
+  contactChangeExpiry    DateTime?
+  contactChangeAttempts  Int             @default(0)
   firstName              String?
   lastName               String?
   phone                  String?
