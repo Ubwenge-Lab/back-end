@@ -5,6 +5,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PatientsService } from '../patients/patients.service';
@@ -16,6 +17,8 @@ import { CreateOrderDto, UpdateOrderStatusDto, CancelOrderDto } from './dto';
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     private prisma: PrismaService,
     private patientsService: PatientsService,
@@ -699,16 +702,33 @@ export class OrdersService {
         // Stock was already reserved during order creation (Line 85).
         // No need to reduce it again here.
 
-        // Update order status to PENDING (ready for pharmacy to prepare)
-        const updated = await tx.order.update({
-          where: { id: orderId },
+        // A payment that lands after cancellation must not revive the order:
+        // its stock was already restored, so reviving it would oversell.
+        // Conditional write (not CANCELLED, not already paid) so it also
+        // cannot race a concurrent cancel.
+        const { count } = await tx.order.updateMany({
+          where: {
+            id: orderId,
+            status: { not: 'CANCELLED' },
+            paymentStatus: { not: 'COMPLETED' },
+          },
           data: {
+            // ready for pharmacy to prepare
             status: 'PENDING',
             paymentStatus: 'COMPLETED',
           },
         });
 
-        return updated;
+        const current = await tx.order.findUniqueOrThrow({
+          where: { id: orderId },
+        });
+        if (count === 0 && current.status === 'CANCELLED') {
+          // Money was received for a cancelled order: needs a refund.
+          this.logger.warn(
+            `Payment received for CANCELLED order ${orderId}; order left cancelled, refund required.`,
+          );
+        }
+        return current;
       },
       {
         timeout: 20000, // Increased for remote Supabase latency
