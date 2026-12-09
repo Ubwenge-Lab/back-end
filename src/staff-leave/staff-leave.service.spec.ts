@@ -29,9 +29,11 @@ const auditService = {
   log: jest.fn(async () => undefined),
 };
 
-const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-const inFiveDays = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-const dto = { type: 'ANNUAL' as const, startDate: tomorrow, endDate: inFiveDays, reason: 'Family trip' };
+const futureStartDate = new Date(Date.now() + 86400000 * 5).toISOString().split('T')[0];
+const futureEndDate = new Date(Date.now() + 86400000 * 10).toISOString().split('T')[0];
+const beforeStartDate = new Date(Date.now() + 86400000 * 2).toISOString().split('T')[0];
+
+const dto = { type: 'ANNUAL' as const, startDate: futureStartDate, endDate: futureEndDate, reason: 'Family trip' };
 
 describe('StaffLeaveService', () => {
   const build = (store: any = {}) => {
@@ -57,7 +59,7 @@ describe('StaffLeaveService', () => {
   it('rejects end date before start date', async () => {
     const { service } = build();
     await expect(
-      service.requestLeave('user-1', { ...dto, endDate: '2026-08-20' }),
+      service.requestLeave('user-1', { ...dto, endDate: beforeStartDate }),
     ).rejects.toThrow(BadRequestException);
   });
 
