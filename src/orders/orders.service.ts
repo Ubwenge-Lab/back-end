@@ -1,5 +1,6 @@
 // backend/src/orders/orders.service.ts
 
+import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
 import {
   Injectable,
   NotFoundException,
@@ -172,8 +173,10 @@ export class OrdersService {
             );
           }
 
-          insuranceCoverage = (subtotal * patient.insuranceCoverage) / 100;
-          patientPayment = subtotal - insuranceCoverage + deliveryFee;
+          // Coverage is clamped to [0, 100]; payable can never go negative.
+          const split = splitInsuredAmount(subtotal, patient.insuranceCoverage);
+          insuranceCoverage = split.covered;
+          patientPayment = split.patientShare + deliveryFee;
         }
 
         // Generate unique order number

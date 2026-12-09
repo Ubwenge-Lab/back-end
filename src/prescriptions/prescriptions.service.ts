@@ -25,6 +25,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import {
+  AppointmentStatus,
   DispenseStatus,
   PrescriptionMedication,
   PrescriptionStatus,
@@ -1011,17 +1012,48 @@ Do not include any explanation, only the JSON array.`,
           );
         }
 
-        // Validate appointment
-        const appointment = await tx.appointment.findUnique({
-          where: { id: dto.appointmentId },
+        // Daybreak C1: the encounter is the only source of identity. Load the
+        // appointment through a caller-scoped query so a doctor can only act on
+        // their own encounters, then derive patient and hospital from it.
+        const appointment = await tx.appointment.findFirst({
+          where: { id: dto.appointmentId, doctorId: doctor.id },
         });
         if (!appointment) {
-          throw new NotFoundException('Target encounter record not found');
+          // 403 (not 404) for out-of-scope IDs; never confirm another
+          // tenant's encounter exists.
+          throw new ForbiddenException(
+            'You are not authorized to prescribe for this encounter',
+          );
         }
+        if (appointment.hospitalId !== doctor.hospitalId) {
+          throw new ForbiddenException(
+            'Encounter does not belong to your hospital',
+          );
+        }
+        if (
+          appointment.status === AppointmentStatus.CANCELLED ||
+          appointment.status === AppointmentStatus.NO_SHOW
+        ) {
+          throw new ForbiddenException(
+            `Cannot prescribe for a ${appointment.status} encounter`,
+          );
+        }
+        // patientId/hospitalId in the body are deprecated; if sent they must
+        // agree with the encounter, they are never used as identity.
+        if (
+          (dto.patientId && dto.patientId !== appointment.patientId) ||
+          (dto.hospitalId && dto.hospitalId !== appointment.hospitalId)
+        ) {
+          throw new ForbiddenException(
+            'Patient or hospital does not match the encounter',
+          );
+        }
+        const patientId = appointment.patientId;
+        const hospitalId = appointment.hospitalId;
 
         // Load hospital for coordinates (needed for pharmacy fallback)
         const hospital = await tx.hospital.findUnique({
-          where: { id: dto.hospitalId },
+          where: { id: hospitalId },
         });
         if (!hospital) {
           throw new NotFoundException('Hospital not found');
@@ -1043,7 +1075,7 @@ Do not include any explanation, only the JSON array.`,
         const date = new Date();
         const verificationHash = this.generatePrescriptionHash(
           doctor.licenseNumber,
-          dto.patientId,
+          patientId,
           dto.medications,
           date,
         );
@@ -1057,9 +1089,9 @@ Do not include any explanation, only the JSON array.`,
         const prescription = await tx.prescription.create({
           data: {
             id: prescriptionId,
-            patientId: dto.patientId,
+            patientId: patientId,
             doctorId: doctor.id,
-            hospitalId: dto.hospitalId,
+            hospitalId: hospitalId,
             appointmentId: dto.appointmentId,
             diagnosis: appointment.diagnosisSummary || 'Clinical Consultation',
             status: 'APPROVED',
@@ -1079,8 +1111,8 @@ Do not include any explanation, only the JSON array.`,
           invoice = await tx.hospitalInvoice.create({
             data: {
               appointmentId: dto.appointmentId,
-              patientId: dto.patientId,
-              hospitalId: dto.hospitalId,
+              patientId: patientId,
+              hospitalId: hospitalId,
               totalAmount: 0,
             },
           });
@@ -1092,7 +1124,7 @@ Do not include any explanation, only the JSON array.`,
         // Load hospital inventory once and keep the in-memory quantity aligned
         // with atomic decrements performed during this transaction.
         const stockItems = await tx.hospitalDrugStock.findMany({
-          where: { hospitalId: dto.hospitalId },
+          where: { hospitalId: hospitalId },
           include: { drug: true },
         });
         let nearbyLocations: PharmacyLocationDto[] | undefined;
@@ -1112,7 +1144,7 @@ Do not include any explanation, only the JSON array.`,
               where: {
                 drugId_hospitalId: {
                   drugId: matchedStock.drugId,
-                  hospitalId: dto.hospitalId,
+                  hospitalId: hospitalId,
                 },
                 quantity: { gte: qty }, // Atomic guard
               },
