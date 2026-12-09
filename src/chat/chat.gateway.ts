@@ -13,6 +13,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ChatService } from './chat.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '@prisma/client';
+import { PrincipalValidator } from '../auth/principal-validator.service';
 
 @WebSocketGateway({
   cors: { origin: '*' },
@@ -28,6 +29,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly chatService: ChatService,
     private readonly jwtService: JwtService,
     private readonly notificationsService: NotificationsService,
+    private readonly principalValidator: PrincipalValidator,
   ) {}
 
   /**
@@ -49,12 +51,35 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         secret: process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET 
       });
       
+      // Same live checks as the HTTP strategies: active user, matching
+      // tokenVersion, active staff/branch (Daybreak H). A deactivated or
+      // revoked account must not open or keep a socket.
+      await this.principalValidator.validate(decoded.sub, decoded.tv);
+
       // Attach the userId to the socket client for future requests
       client.data.userId = decoded.sub;
+      client.data.tokenVersion = decoded.tv;
       this.logger.log(`User ${decoded.sub} connected to chat socket`);
     } catch (error) {
       this.logger.error(`WebSocket auth failed: ${error.message}`);
       client.disconnect();
+    }
+  }
+
+  /**
+   * Re-check the principal on every event: sockets are long-lived, so a
+   * connect-time check alone would let a user deactivated mid-session keep
+   * reading and sending. Disconnects the socket on failure.
+   */
+  private async assertPrincipalStillValid(client: Socket) {
+    try {
+      await this.principalValidator.validate(
+        client.data.userId,
+        client.data.tokenVersion,
+      );
+    } catch {
+      client.disconnect();
+      throw new Error('Session is no longer valid');
     }
   }
 
@@ -71,6 +96,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody('appointmentId') appointmentId: string,
   ) {
     try {
+      await this.assertPrincipalStillValid(client);
       const userId = client.data.userId;
       
       // Strict validation: Does this user belong to this valid appointment?
@@ -94,6 +120,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: { appointmentId: string; content: string },
   ) {
     try {
+      await this.assertPrincipalStillValid(client);
       const userId = client.data.userId;
       
       // 1. Validate access and determine the receiver

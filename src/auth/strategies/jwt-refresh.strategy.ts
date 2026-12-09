@@ -5,7 +5,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy, StrategyOptionsWithRequest } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
-import { PrismaService } from '../../prisma/prisma.service';
+import { PrincipalValidator } from '../principal-validator.service';
 
 @Injectable()
 export class JwtRefreshStrategy extends PassportStrategy(
@@ -14,7 +14,7 @@ export class JwtRefreshStrategy extends PassportStrategy(
 ) {
   constructor(
     private configService: ConfigService,
-    private prisma: PrismaService,
+    private principalValidator: PrincipalValidator,
   ) {
     const secret = configService.get<string>('JWT_REFRESH_SECRET');
     if (!secret) throw new Error('JWT_REFRESH_SECRET is not defined');
@@ -32,11 +32,13 @@ export class JwtRefreshStrategy extends PassportStrategy(
 
     const refreshToken = authHeader.replace('Bearer', '').trim();
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub },
-    });
+    // Active user, active staff/branch, and matching tokenVersion (Daybreak H).
+    const user = await this.principalValidator.validate(
+      payload.sub,
+      payload.tv,
+    );
 
-    if (!user || !user.refreshToken) {
+    if (!user.refreshToken) {
       throw new UnauthorizedException();
     }
 
