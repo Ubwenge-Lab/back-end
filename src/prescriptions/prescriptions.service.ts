@@ -967,15 +967,20 @@ Do not include any explanation, only the JSON array.`,
       };
     }
 
-    // D. VALID: Decrement refillsRemaining by 1
-    const updated = await this.prisma.prescription.update({
-      where: { id: prescriptionId },
-      data: {
-        refillsRemaining: {
-          decrement: 1,
-        },
-      },
+    // D. VALID: consume one refill with a conditional, atomic update so that
+    // concurrent scans cannot all observe a positive count and drive
+    // refillsRemaining below zero. Exactly one caller gets count === 1.
+    const consumed = await this.prisma.prescription.updateMany({
+      where: { id: prescription.id, refillsRemaining: { gt: 0 } },
+      data: { refillsRemaining: { decrement: 1 } },
     });
+    if (consumed.count !== 1) {
+      return {
+        status: 'FILLED',
+        prescriptionDetails: { ...details, refillsRemaining: 0 },
+      };
+    }
+    const updated = { refillsRemaining: prescription.refillsRemaining - 1 };
 
     return {
       status: 'VALID',
