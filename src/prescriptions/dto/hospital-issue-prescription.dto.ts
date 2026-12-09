@@ -6,6 +6,7 @@ import {
   IsInt,
   Min,
   IsOptional,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -65,6 +66,16 @@ export class HospitalIssuePrescriptionDto {
   @IsString()
   @IsNotEmpty()
   appointmentId: string;
+
+  @ApiPropertyOptional({
+    example: 'Hypertension',
+    description:
+      "Doctor's diagnosis for this prescription. Falls back to the appointment's diagnosis summary.",
+  })
+  @IsString()
+  @IsOptional()
+  @MaxLength(500)
+  diagnosis?: string;
 
   @ApiProperty({ type: [HospitalMedicationItemDto] })
   @IsArray()
