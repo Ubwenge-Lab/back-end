@@ -1,4 +1,4 @@
-import { Injectable, ForbiddenException } from '@nestjs/common';
+import { Injectable, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsGateway } from './notifications.gateway';
 import { EmailService } from './email.service';
@@ -57,11 +57,14 @@ export class NotificationsService {
     });
   }
 
-  async markAsRead(id: string) {
-    return this.prisma.notification.update({
-      where: { id },
+  async markAsRead(id: string, userId: string) {
+    // Ownership predicate: a user may only mark their own notifications.
+    const res = await this.prisma.notification.updateMany({
+      where: { id, userId },
       data: { isRead: true },
     });
+    if (res.count !== 1) throw new NotFoundException('Notification not found');
+    return this.prisma.notification.findUnique({ where: { id } });
   }
 
   async markAllAsRead(userId: string, userType?: string) {

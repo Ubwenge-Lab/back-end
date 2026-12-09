@@ -19,7 +19,6 @@ import { Role } from '../common/constants/role.enum';
 @ApiTags('Notifications')
 @Controller('notifications')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(Role.PATIENT, Role.PHARMACY, Role.PHARMACIST, Role.DOCTOR, Role.HOSPITAL_ADMIN, Role.NURSE, Role.RECEPTIONIST)
 @ApiBearerAuth()
 export class NotificationsController {
   constructor(private notificationsService: NotificationsService) {}
@@ -35,8 +34,8 @@ export class NotificationsController {
 
   @Put(':id/read')
   @ApiOperation({ summary: 'Mark notification as read' })
-  markAsRead(@Param('id') id: string) {
-    return this.notificationsService.markAsRead(id);
+  markAsRead(@Param('id') id: string, @Req() req: any) {
+    return this.notificationsService.markAsRead(id, req.user.sub);
   }
 
   @Put('read-all')

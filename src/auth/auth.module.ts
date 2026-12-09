@@ -7,6 +7,7 @@ import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
+import { PrincipalValidator } from './principal-validator.service';
 import { JwtRefreshStrategy } from './strategies/jwt-refresh.strategy';
 import { UsersModule } from '../users/users.module';
 import { PatientsModule } from '../patients/patients.module';
@@ -32,7 +33,13 @@ import { Reflector } from '@nestjs/core';
     AuditModule,
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, JwtRefreshStrategy, Reflector],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    JwtRefreshStrategy,
+    PrincipalValidator,
+    Reflector,
+  ],
   exports: [AuthService],
 })
 export class AuthModule { }
