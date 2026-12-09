@@ -14,11 +14,13 @@
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { LeaveStatus, LeaveType, UserRole } from '@prisma/client';
 import {
   CreateLeaveRequestDto,
@@ -39,7 +41,30 @@ interface RequesterContext {
 
 @Injectable()
 export class LeaveService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditService: AuditService,
+  ) {}
+
+  private audit(
+    actorId: string,
+    actorRole: string,
+    action: string,
+    targetId: string,
+    metadata?: Record<string, unknown>,
+  ) {
+    this.auditService
+      .log({
+        actorId,
+        actorRole,
+        action,
+        targetType: 'LeaveRequest',
+        targetId,
+        outcome: 'SUCCESS',
+        metadata,
+      })
+      .catch(() => undefined);
+  }
 
   // ========================================
   // Reference data
@@ -109,7 +134,7 @@ export class LeaveService {
       );
     }
 
-    return this.prisma.leaveRequest.create({
+    const created = await this.prisma.leaveRequest.create({
       data: {
         requesterId: userId,
         requesterRole: requester.role,
@@ -125,6 +150,11 @@ export class LeaveService {
       },
       include: this.requestInclude(),
     });
+    this.audit(userId, requester.role, 'LEAVE_REQUEST', created.id, {
+      leaveType: dto.leaveType,
+      totalDays,
+    });
+    return created;
   }
 
   async getMyLeaveRequests(userId: string) {
@@ -141,15 +171,39 @@ export class LeaveService {
     if (leave.requesterId !== userId) {
       throw new ForbiddenException('You can only cancel your own leave requests');
     }
-    if (leave.status !== LeaveStatus.PENDING) {
-      throw new BadRequestException('Only pending leave requests can be cancelled');
+    if (leave.status !== LeaveStatus.PENDING && leave.status !== LeaveStatus.APPROVED) {
+      throw new BadRequestException('Only pending or approved leave requests can be cancelled');
+    }
+    if (leave.status === LeaveStatus.APPROVED) {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      if (leave.startDate < today) {
+        throw new BadRequestException('Leave that has already started cannot be cancelled');
+      }
     }
 
-    return this.prisma.leaveRequest.update({
-      where: { id: leaveId },
-      data: { status: LeaveStatus.CANCELLED },
-      include: this.requestInclude(),
+    const fromStatus = leave.status;
+    const record = await this.prisma.$transaction(async (tx) => {
+      const claim = await tx.leaveRequest.updateMany({
+        where: { id: leaveId, requesterId: userId, status: fromStatus },
+        data: { status: LeaveStatus.CANCELLED },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException('Leave request status changed; please refresh and retry');
+      }
+      if (fromStatus === LeaveStatus.APPROVED) {
+        await this.restoreBalance(tx, leave);
+      }
+      return tx.leaveRequest.findUnique({
+        where: { id: leaveId },
+        include: this.requestInclude(),
+      });
     });
+
+    this.audit(userId, leave.requesterRole, 'LEAVE_CANCELLED', leaveId, {
+      previousStatus: fromStatus,
+    });
+    return record;
   }
 
   async getMyLeaveBalances(userId: string, year?: number) {
@@ -326,19 +380,29 @@ export class LeaveService {
   // ========================================
 
   async approveLeaveRequest(reviewerUserId: string, leaveId: string, dto: ApproveLeaveRequestDto) {
-    const { leave } = await this.assertCanReview(reviewerUserId, leaveId);
+    const { leave, reviewerRole } = await this.assertCanReview(reviewerUserId, leaveId);
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const record = await tx.leaveRequest.update({
-        where: { id: leaveId },
+      // Atomic claim: only one concurrent approval can move PENDING -> APPROVED,
+      // so the balance is incremented exactly once.
+      const claim = await tx.leaveRequest.updateMany({
+        where: { id: leaveId, status: LeaveStatus.PENDING, pharmacyId: leave.pharmacyId },
         data: {
           status: LeaveStatus.APPROVED,
           reviewerId: reviewerUserId,
           reviewedAt: new Date(),
           rejectionReason: null,
         },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException('Leave request is no longer pending');
+      }
+
+      const record = await tx.leaveRequest.findUnique({
+        where: { id: leaveId },
         include: this.requestInclude(),
       });
+      if (!record) throw new NotFoundException('Leave request not found');
 
       const year = record.startDate.getFullYear();
       await tx.leaveBalance.upsert({
@@ -363,23 +427,46 @@ export class LeaveService {
       return record;
     });
 
-    void dto; // note is accepted for future notification/audit use
+    this.audit(reviewerUserId, reviewerRole, 'LEAVE_APPROVED', leaveId, {
+      requesterId: leave.requesterId,
+      note: dto?.note,
+    });
     return updated;
   }
 
   async rejectLeaveRequest(reviewerUserId: string, leaveId: string, dto: RejectLeaveRequestDto) {
-    await this.assertCanReview(reviewerUserId, leaveId);
+    const { leave, reviewerRole } = await this.assertCanReview(reviewerUserId, leaveId, true);
+    const fromStatus = leave.status;
 
-    return this.prisma.leaveRequest.update({
-      where: { id: leaveId },
-      data: {
-        status: LeaveStatus.REJECTED,
-        reviewerId: reviewerUserId,
-        reviewedAt: new Date(),
-        rejectionReason: dto.rejectionReason,
-      },
-      include: this.requestInclude(),
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const claim = await tx.leaveRequest.updateMany({
+        where: { id: leaveId, status: fromStatus, pharmacyId: leave.pharmacyId },
+        data: {
+          status: LeaveStatus.REJECTED,
+          reviewerId: reviewerUserId,
+          reviewedAt: new Date(),
+          rejectionReason: dto.rejectionReason,
+        },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException('Leave request status changed; please refresh and retry');
+      }
+      // Rejecting a previously approved request gives the days back.
+      if (fromStatus === LeaveStatus.APPROVED) {
+        await this.restoreBalance(tx, leave);
+      }
+      return tx.leaveRequest.findUnique({
+        where: { id: leaveId },
+        include: this.requestInclude(),
+      });
     });
+
+    this.audit(reviewerUserId, reviewerRole, 'LEAVE_REJECTED', leaveId, {
+      requesterId: leave.requesterId,
+      previousStatus: fromStatus,
+      reason: dto.rejectionReason,
+    });
+    return updated;
   }
 
   // ========================================
@@ -431,11 +518,50 @@ export class LeaveService {
     );
   }
 
-  private async assertCanReview(reviewerUserId: string, leaveId: string) {
+  /** Give back the days an APPROVED request consumed (never below zero). */
+  private async restoreBalance(
+    tx: any,
+    leave: { requesterId: string; startDate: Date; leaveType: LeaveType; totalDays: number },
+  ) {
+    const where = {
+      userId: leave.requesterId,
+      year: leave.startDate.getFullYear(),
+      leaveType: leave.leaveType,
+      usedDays: { gte: leave.totalDays },
+    };
+    const res = await tx.leaveBalance.updateMany({
+      where,
+      data: { usedDays: { decrement: leave.totalDays } },
+    });
+    if (res.count !== 1) {
+      // usedDays is smaller than the request (e.g. balance edited): clamp to 0.
+      await tx.leaveBalance.updateMany({
+        where: {
+          userId: leave.requesterId,
+          year: leave.startDate.getFullYear(),
+          leaveType: leave.leaveType,
+        },
+        data: { usedDays: 0 },
+      });
+    }
+  }
+
+  private async assertCanReview(
+    reviewerUserId: string,
+    leaveId: string,
+    allowApproved = false,
+  ) {
     const leave = await this.prisma.leaveRequest.findUnique({ where: { id: leaveId } });
     if (!leave) throw new NotFoundException('Leave request not found');
-    if (leave.status !== LeaveStatus.PENDING) {
-      throw new BadRequestException('Only pending leave requests can be reviewed');
+    const reviewable =
+      leave.status === LeaveStatus.PENDING ||
+      (allowApproved && leave.status === LeaveStatus.APPROVED);
+    if (!reviewable) {
+      throw new BadRequestException(
+        allowApproved
+          ? 'Only pending or approved leave requests can be rejected'
+          : 'Only pending leave requests can be reviewed',
+      );
     }
 
     // Pharmacy owner can review anyone in their pharmacy.
@@ -444,7 +570,7 @@ export class LeaveService {
       if (pharmacy.id !== leave.pharmacyId) {
         throw new ForbiddenException('This leave request does not belong to your pharmacy.');
       }
-      return { leave, pharmacy };
+      return { leave, pharmacy, reviewerRole: 'PHARMACY' };
     }
 
     // Branch manager can only review their own branch's staff — never
@@ -459,7 +585,7 @@ export class LeaveService {
       if (leave.branchId !== branch.id) {
         throw new ForbiddenException('You can only review leave requests from your own branch.');
       }
-      return { leave, branch };
+      return { leave, branch, reviewerRole: 'BRANCH_MANAGER' };
     }
 
     throw new ForbiddenException('You are not authorized to review this leave request.');

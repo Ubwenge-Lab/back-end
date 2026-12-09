@@ -8,6 +8,7 @@ import { AppService } from './app.service';
 import { ConfigModule } from '@nestjs/config';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
+import { OtpModule } from './otp/otp.module';
 import { UsersModule } from './users/users.module';
 import { PatientsModule } from './patients/patients.module';
 import { PharmaciesModule } from './pharmacies/pharmacies.module';
@@ -17,6 +18,7 @@ import { PrescriptionsModule } from './prescriptions/prescriptions.module';
 import { PosModule } from './pos/pos.module';
 import { LeaveModule } from './leave/leave.module';
 import { SystemAdminModule } from './system-admin/system-admin.module';
+import { ProfileModule } from './profile/profile.module';
 import { PaymentsModule } from './payments/payments.module';
 import { InsuranceModule } from './insurance/insurance.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -79,6 +81,7 @@ import { ChatModule } from './chat/chat.module';
     LoggerModule,
     PrismaModule,
     AuthModule,
+    OtpModule,
     UsersModule,
     PatientsModule,
     PharmaciesModule,
@@ -88,6 +91,7 @@ import { ChatModule } from './chat/chat.module';
     PosModule,
     LeaveModule,
     SystemAdminModule,
+    ProfileModule,
     PaymentsModule,
     InsuranceModule,
     NotificationsModule,

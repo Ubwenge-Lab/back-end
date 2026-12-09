@@ -438,9 +438,21 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
   // STAGE 4: BILLING — Hospital invoice is settled
   // ==========================================================
   describe('4. Billing', () => {
+    it('rejects the payment webhook without the webhook secret', async () => {
+      await request(app.getHttpServer())
+        .post('/payments/webhook/hospital')
+        .send({
+          invoiceId: journey.hospitalInvoiceId,
+          status: 'SUCCESSFUL',
+        })
+        .expect(401);
+    });
+
     it('settles the hospital invoice via the payment webhook', async () => {
       const res = await request(app.getHttpServer())
         .post('/payments/webhook/hospital')
+        // Webhooks are authenticated (Daybreak C3); set WEBHOOK_SECRET to run.
+        .set('X-Webhook-Secret', process.env.WEBHOOK_SECRET ?? '')
         .send({
           invoiceId: journey.hospitalInvoiceId,
           status: 'SUCCESSFUL',
