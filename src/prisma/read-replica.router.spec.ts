@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { createReadReplicaRouter, parseReplicaModels } from './read-replica.router';
 
 const client = (tag: string, fail = false) => {
@@ -36,7 +37,7 @@ describe('read replica router', () => {
 
   it('falls back to primary on replica failure without logging the error message', async () => {
     const p = client('primary'), r = client('replica', true);
-    const warn = jest.spyOn(require('@nestjs/common').Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const routed: any = createReadReplicaRouter(p, r, parseReplicaModels());
     expect(await routed.auditLog.findMany()).toEqual(['primary']);
     const logged = warn.mock.calls.map((c) => String(c[0])).join('\n');
