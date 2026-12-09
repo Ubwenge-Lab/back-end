@@ -5,9 +5,15 @@ export class LogDisposalDto {
   @IsNotEmpty()
   itemId: string;
 
+  /** Ignored: the name is taken from the stock record. Kept optional for old clients. */
   @IsString()
-  @IsNotEmpty()
-  itemName: string;
+  @IsOptional()
+  itemName?: string;
+
+  /** Only used by SUPER_ADMIN for "Hospital Drug"; hospital staff are bound to their own hospital. */
+  @IsString()
+  @IsOptional()
+  hospitalId?: string;
 
   @IsString()
   @IsIn(['Hospital Consumable', 'Hospital Drug', 'Pharmacy Medication'])

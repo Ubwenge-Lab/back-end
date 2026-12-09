@@ -25,14 +25,15 @@ export class InventoryController {
   @Patch('consumables/:id/adjust')
   @Roles(
     Role.HOSPITAL_ADMIN,
-    Role.PHARMACY,
-    Role.PHARMACIST,
+    Role.SUPER_ADMIN,
   )
   async adjustConsumableStock(
     @Param('id', ParseUUIDPipe) stockId: string,
     @Body() adjustStockDto: AdjustStockDto,
+    @Req() req: Request & { user: any },
   ) {
     return this.inventoryService.adjustStockManually(
+      req.user,
       stockId,
       adjustStockDto.newQuantity,
       adjustStockDto.reason,
@@ -50,6 +51,6 @@ export class InventoryController {
     @Body() logDisposalDto: LogDisposalDto,
     @Req() req: Request & { user: any },
   ) {
-    return this.inventoryService.logDisposal(logDisposalDto, req.user.sub);
+    return this.inventoryService.logDisposal(logDisposalDto, req.user);
   }
 }
