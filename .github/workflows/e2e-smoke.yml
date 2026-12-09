@@ -37,6 +37,8 @@ jobs:
       FLUTTERWAVE_SECRET_KEY: FLWSECK_TEST-dummy
       FLUTTERWAVE_PUBLIC_KEY: FLWPUBK_TEST-dummy
       FLUTTERWAVE_ENCRYPTION_KEY: FLWENCC_TEST-dummy
+      # Payment/provider webhooks fail closed without this (Daybreak C3).
+      WEBHOOK_SECRET: ci-webhook-secret
 
     steps:
       - uses: actions/checkout@v4
