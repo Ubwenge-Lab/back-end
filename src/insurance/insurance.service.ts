@@ -1,9 +1,12 @@
 // backend/src/insurance/insurance.service.ts
 
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PatientsService } from '../patients/patients.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import { VerifyInsuranceDto } from './dto/verify-insurance.dto';
 
 @Injectable()
@@ -13,6 +16,8 @@ export class InsuranceService {
   constructor(
     private configService: ConfigService,
     private patientsService: PatientsService,
+    private prisma: PrismaService,
+    private auditService: AuditService,
   ) {
     this.insuranceProviders = (
       this.configService.get('INSURANCE_PROVIDERS') ||
@@ -21,47 +26,85 @@ export class InsuranceService {
   }
 
   // ========================================
-  // VERIFY INSURANCE (MVP - Simple Mock)
+  // DECLARE INSURANCE (patient) — does NOT grant coverage
   // ========================================
+  //
+  // Daybreak C4: coverage is an adjudicated value. A patient may only DECLARE
+  // their policy; the percentage stays 0 until an administrator verifies it
+  // (setVerifiedCoverage). Re-declaring resets any previously verified
+  // coverage so a patient cannot keep a percentage after changing policy.
 
   async verifyInsurance(userId: string, dto: VerifyInsuranceDto) {
     const patient = await this.patientsService.findByUserId(userId);
 
-    // Validate provider
     if (!this.insuranceProviders.includes(dto.provider)) {
       throw new BadRequestException(
         `Invalid insurance provider. Supported: ${this.insuranceProviders.join(', ')}`,
       );
     }
 
-    // Mock verification - In production, integrate with actual insurance APIs
-    // For MVP, we'll assume verification is successful if basic data is provided
-    const isValid = this.mockInsuranceVerification(dto);
-
-    if (!isValid) {
-      throw new BadRequestException(
-        'Insurance verification failed. Please check your policy details.',
-      );
-    }
-
-    // Determine coverage percentage based on provider (mock data)
-    const coveragePercentage = this.getCoveragePercentage(dto.provider);
-
-    // Update patient insurance info
-    await this.patientsService.updateInsuranceInfo(userId, {
-      insuranceProvider: dto.provider,
-      insurancePolicy: dto.policyNumber,
-      insuranceMemberId: dto.memberId,
-      insuranceCoverage: coveragePercentage,
+    await this.prisma.patient.update({
+      where: { id: patient.id },
+      data: {
+        insuranceProvider: dto.provider,
+        insurancePolicy: dto.policyNumber,
+        insuranceMemberId: dto.memberId,
+        insuranceCoverage: 0,
+      },
     });
 
     return {
-      verified: true,
+      verified: false,
+      status: 'PENDING_VERIFICATION',
       provider: dto.provider,
       policyNumber: dto.policyNumber,
-      coveragePercentage,
-      message: `Insurance verified. Your coverage is ${coveragePercentage}%`,
+      coveragePercentage: 0,
+      message:
+        'Insurance details received. Coverage applies once an administrator verifies your policy.',
     };
+  }
+
+  // ========================================
+  // VERIFIED COVERAGE (administrator only)
+  // ========================================
+
+  async setVerifiedCoverage(
+    actor: { sub: string; role: string; email?: string },
+    patientId: string,
+    coveragePercentage: number,
+  ) {
+    const pct = normalizeCoveragePct(coveragePercentage);
+    const patient = await this.prisma.patient.findUnique({
+      where: { id: patientId },
+      select: { id: true, insuranceProvider: true, insuranceCoverage: true },
+    });
+    if (!patient) throw new NotFoundException('Patient not found');
+    if (!patient.insuranceProvider) {
+      throw new BadRequestException(
+        'Patient has not declared an insurance provider.',
+      );
+    }
+
+    await this.prisma.patient.update({
+      where: { id: patient.id },
+      data: { insuranceCoverage: pct },
+    });
+
+    await this.auditService.log({
+      actorId: actor.sub,
+      actorRole: actor.role,
+      actorEmail: actor.email,
+      action: 'INSURANCE_COVERAGE_VERIFIED',
+      targetType: 'Patient',
+      targetId: patient.id,
+      metadata: {
+        provider: patient.insuranceProvider,
+        previousCoverage: patient.insuranceCoverage,
+        newCoverage: pct,
+      },
+    });
+
+    return { patientId: patient.id, coveragePercentage: pct };
   }
 
   // ========================================
@@ -87,34 +130,5 @@ export class InsuranceService {
     return {
       providers: this.insuranceProviders,
     };
-  }
-
-  // ========================================
-  // HELPER FUNCTIONS (Mock for MVP)
-  // ========================================
-
-  private mockInsuranceVerification(dto: VerifyInsuranceDto): boolean {
-    // Simple validation - check if all required fields are provided
-    // In production, make actual API calls to insurance providers
-    return !!(
-      dto.provider &&
-      dto.policyNumber &&
-      dto.memberId &&
-      dto.memberName
-    );
-  }
-
-  private getCoveragePercentage(provider: string): number {
-    // Mock coverage percentages - In production, fetch from insurance API
-    const coverageMap: Record<string, number> = {
-      MMI: 80,
-      RSSB: 85,
-      Sanlam: 100,
-      RAMA: 80,
-      Britam: 80,
-      Radiant: 70,
-    };
-
-    return coverageMap[provider] || 0;
   }
 }

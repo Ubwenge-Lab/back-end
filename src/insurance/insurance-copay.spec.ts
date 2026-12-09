@@ -4,6 +4,8 @@ describe('InsuranceService.calculateCoPay (Daybreak C4)', () => {
   const svc = new InsuranceService(
     { get: () => undefined } as any,
     {} as any,
+    {} as any,
+    {} as any,
   );
 
   it('250% coverage on a RWF 1,000 order cannot produce a negative payable', () => {
