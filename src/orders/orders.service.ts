@@ -430,14 +430,31 @@ export class OrdersService {
     // Validate status transition
     this.validateStatusTransition(order.status as any, dto.status as any);
 
-    // Update order
-    const updated = await this.prisma.order.update({
+    // Update order: the status change is a conditional transition (only from
+    // the status we validated) and, for CANCELLED, stock is restored in the
+    // same transaction — so a repeat/concurrent request is rejected and stock
+    // is restored exactly once.
+    await this.prisma.$transaction(async (tx) => {
+      const res = await tx.order.updateMany({
+        where: { id, status: order.status as any },
+        data: {
+          status: dto.status as any,
+          cancellationReason: dto.cancellationReason,
+          cancelledAt: dto.status === 'CANCELLED' ? new Date() : undefined,
+        },
+      });
+      if (res.count !== 1) {
+        throw new BadRequestException(
+          'Order status changed concurrently; reload and retry',
+        );
+      }
+      if (dto.status === 'CANCELLED') {
+        await this.restoreOrderStock(tx, order.orderItems);
+      }
+    });
+
+    const updated = await this.prisma.order.findUniqueOrThrow({
       where: { id },
-      data: {
-        status: dto.status as any,
-        cancellationReason: dto.cancellationReason,
-        cancelledAt: dto.status === 'CANCELLED' ? new Date() : undefined,
-      },
       include: {
         patient: true,
         pharmacy: true,
@@ -448,16 +465,6 @@ export class OrdersService {
         },
       },
     });
-
-    // Restore stock if transitioning to CANCELLED
-    if (dto.status === 'CANCELLED') {
-      for (const item of order.orderItems) {
-        await this.medicationsService.restoreStock(
-          item.medicationId,
-          item.quantity,
-        );
-      }
-    }
 
     // Send notifications based on status
     await this.sendStatusNotification(updated);
@@ -478,39 +485,42 @@ export class OrdersService {
       throw new ForbiddenException('You can only cancel your own orders');
     }
 
-    // Check if cancellation is allowed (only until PREPARING)
-    if (
-      [
-        'PREPARING',
-        'READY',
-        'OUT_FOR_DELIVERY',
-        'READY_FOR_PICKUP',
-        'DELIVERED',
-        'COMPLETED',
-      ].includes(order.status)
-    ) {
+    // Check if cancellation is allowed (only until PREPARING). Anything not
+    // in this list (incl. CANCELLED itself) is rejected.
+    const cancellable = ['PENDING', 'ACCEPTED'];
+    if (!cancellable.includes(order.status)) {
       throw new BadRequestException(
-        'Cannot cancel order at this stage. Please contact the pharmacy.',
+        order.status === 'CANCELLED'
+          ? 'Order is already cancelled'
+          : 'Cannot cancel order at this stage. Please contact the pharmacy.',
       );
     }
 
-    // Cancel order
-    const cancelled = await this.prisma.order.update({
-      where: { id },
-      data: {
-        status: 'CANCELLED',
-        cancellationReason: dto.cancellationReason,
-        cancelledAt: new Date(),
-      },
+    // Cancel atomically: conditional transition + stock restore in one
+    // transaction. Exactly one caller wins; replays get count 0 and are
+    // rejected without touching stock.
+    const cancelled = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.order.updateMany({
+        where: {
+          id,
+          patientId: patient.id,
+          status: { in: cancellable as any },
+        },
+        data: {
+          status: 'CANCELLED',
+          cancellationReason: dto.cancellationReason,
+          cancelledAt: new Date(),
+        },
+      });
+      if (res.count !== 1) {
+        throw new BadRequestException(
+          'Order can no longer be cancelled (already cancelled or in progress)',
+        );
+      }
+      // Restore stock since it was reserved during order creation
+      await this.restoreOrderStock(tx, order.orderItems);
+      return tx.order.findUniqueOrThrow({ where: { id } });
     });
-
-    // Restore stock since it was reserved during order creation
-    for (const item of order.orderItems) {
-      await this.medicationsService.restoreStock(
-        item.medicationId,
-        item.quantity,
-      );
-    }
 
     // Notify pharmacy
     await this.notificationsService.create({
@@ -544,6 +554,18 @@ export class OrdersService {
       .toUpperCase()
       .padStart(4, '0');
     return `ORD-${year}${month}${day}-${suffix}`;
+  }
+
+  private async restoreOrderStock(
+    tx: any,
+    items: { medicationId: string; quantity: number }[],
+  ) {
+    for (const item of items) {
+      await tx.medication.update({
+        where: { id: item.medicationId },
+        data: { quantity: { increment: item.quantity } },
+      });
+    }
   }
 
   private validateStatusTransition(currentStatus: string, newStatus: string) {
