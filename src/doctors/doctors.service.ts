@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { UpdateDoctorMeDto } from './dto/update-doctor-me.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateDoctorDto, DoctorFilterDto } from './dto';
 import { RequestLeaveDto } from './dto/request-leave.dto';
@@ -185,7 +186,7 @@ export class DoctorsService {
 
   async updateDoctorMe(
     userId: string,
-    dto: { phone?: string; bio?: string; specialization?: string },
+    dto: UpdateDoctorMeDto,
   ) {
     const doctor = await this.prisma.doctor.findUnique({ where: { userId } });
     if (!doctor) throw new ForbiddenException('Doctor profile not found');

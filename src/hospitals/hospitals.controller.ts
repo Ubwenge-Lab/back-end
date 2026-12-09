@@ -32,6 +32,17 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../common/constants/role.enum';
 import { LogPostOpReportDto } from './dto/surgery-scheduling.dto';
+import {
+  UpdateReceptionistAppointmentDto,
+  UpdateReceptionistProfileDto,
+  CreateReceptionistLeaveDto,
+  CreateWalkInDto,
+  CreateNurseNoteDto,
+  CreateHospitalFeeDto,
+  UpdateHospitalFeeDto,
+  CreateHospitalAnnouncementDto,
+  SendHospitalMessageDto,
+} from './dto/portal.dto';
 
 @ApiTags('Hospitals')
 @Controller('hospitals')
@@ -397,7 +408,7 @@ export class HospitalsController {
     @Param('id') id: string,
     @Param('appointmentId') appointmentId: string,
     @Req() req: any,
-    @Body() dto: { status?: string; scheduledAt?: string },
+    @Body() dto: UpdateReceptionistAppointmentDto,
   ) {
     return this.hospitalsService.updateReceptionistAppointment(id, req.user.sub, appointmentId, dto);
   }
@@ -421,7 +432,7 @@ export class HospitalsController {
   updateReceptionistProfile(
     @Param('id') id: string,
     @Req() req: any,
-    @Body() dto: { firstName?: string; lastName?: string; phone?: string; department?: string },
+    @Body() dto: UpdateReceptionistProfileDto,
   ) {
     return this.hospitalsService.updateReceptionistProfile(id, req.user.sub, dto);
   }
@@ -445,7 +456,7 @@ export class HospitalsController {
   createReceptionistLeave(
     @Param('id') id: string,
     @Req() req: any,
-    @Body() dto: { leaveType: string; startDate: string; endDate: string; reason?: string; fileName?: string },
+    @Body() dto: CreateReceptionistLeaveDto,
   ) {
     return this.hospitalsService.createReceptionistLeave(id, req.user.sub, dto);
   }
@@ -510,7 +521,7 @@ export class HospitalsController {
   createWalkIn(
     @Param('id') id: string,
     @Req() req: any,
-    @Body() dto: { patientId: string; department?: string; visitReason?: string; insuranceProvider?: string; doctorId?: string },
+    @Body() dto: CreateWalkInDto,
   ) {
     return this.hospitalsService.createWalkIn(id, req.user.sub, dto);
   }
@@ -560,7 +571,7 @@ export class HospitalsController {
   createNurseNote(
     @Param('id') id: string,
     @Req() req: any,
-    @Body() dto: { patientId?: string; observationNotes: string; careActivities?: string; additionalComments?: string; noteDate?: string },
+    @Body() dto: CreateNurseNoteDto,
   ) {
     return this.hospitalsService.createNurseNote(id, req.user.sub, dto);
   }
@@ -608,7 +619,7 @@ export class HospitalsController {
   createHospitalFee(
     @Param('id') id: string,
     @Req() req: any,
-    @Body() dto: { service: string; price: number; status?: string },
+    @Body() dto: CreateHospitalFeeDto,
   ) {
     return this.hospitalsService.createHospitalFee(id, req.user.sub, dto);
   }
@@ -622,7 +633,7 @@ export class HospitalsController {
     @Param('id') id: string,
     @Param('feeId') feeId: string,
     @Req() req: any,
-    @Body() dto: { service?: string; price?: number; status?: string },
+    @Body() dto: UpdateHospitalFeeDto,
   ) {
     return this.hospitalsService.updateHospitalFee(id, req.user.sub, feeId, dto);
   }
@@ -660,7 +671,7 @@ export class HospitalsController {
   createHospitalAnnouncement(
     @Param('id') id: string,
     @Req() req: any,
-    @Body() dto: { title: string; type?: string; message?: string },
+    @Body() dto: CreateHospitalAnnouncementDto,
   ) {
     return this.hospitalsService.createHospitalAnnouncement(id, req.user.sub, dto);
   }
@@ -698,8 +709,8 @@ export class HospitalsController {
   sendHospitalMessage(
     @Param('id') id: string,
     @Req() req: any,
-    @Body('content') content: string,
+    @Body() dto: SendHospitalMessageDto,
   ) {
-    return this.hospitalsService.sendHospitalMessage(id, req.user.sub, content);
+    return this.hospitalsService.sendHospitalMessage(id, req.user.sub, dto.content);
   }
 }

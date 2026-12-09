@@ -15,6 +15,18 @@ import {
 } from '../doctors/dto/update-leave-status.dto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { LogPostOpReportDto } from './dto/surgery-scheduling.dto';
+import {
+  UpdateReceptionistAppointmentDto,
+  CreateReceptionistLeaveDto,
+  RECEPTIONIST_ALLOWED_STATUSES,
+  ReceptionistAppointmentStatus,
+} from './dto/portal.dto';
+
+/** target status -> statuses the appointment may currently be in */
+const RECEPTIONIST_TRANSITIONS: Record<ReceptionistAppointmentStatus, string[]> = {
+  ARRIVED: ['SCHEDULED'],
+  CANCELLED: ['SCHEDULED', 'ARRIVED'],
+};
 import { SurgeryStatus } from '@prisma/client';
 
 @Injectable()
@@ -475,6 +487,40 @@ export class HospitalsService {
     if (doctor || staff) return hospital;
 
     throw new ForbiddenException('You do not have access to this hospital');
+  }
+
+  /**
+   * Tenant check: the patient must be registered at, or have an appointment
+   * or admission at, this hospital. Missing and out-of-scope are
+   * indistinguishable (404).
+   */
+  private async assertPatientInHospital(patientId: string, hospitalId: string) {
+    const [registration, appointment, admission] = await Promise.all([
+      this.prisma.hospitalPatientRegistration.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.appointment.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.inpatientAdmission.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+    ]);
+    if (!registration && !appointment && !admission) {
+      throw new NotFoundException('Patient not found');
+    }
+  }
+
+  private parseDateParam(value: string | undefined, field = 'date'): Date {
+    if (!value) return new Date();
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) {
+      throw new BadRequestException(`Invalid ${field}`);
+    }
+    return d;
   }
 
   async getReceptionistQueue(hospitalId: string, userId: string) {
@@ -1204,7 +1250,7 @@ export class HospitalsService {
   async getNurseVitals(hospitalId: string, userId: string, date?: string) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
 
-    const target = date ? new Date(date) : new Date();
+    const target = this.parseDateParam(date);
     target.setHours(0, 0, 0, 0);
     const next = new Date(target);
     next.setDate(target.getDate() + 1);
@@ -1235,7 +1281,7 @@ export class HospitalsService {
   async getNurseMar(hospitalId: string, userId: string, date?: string) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
 
-    const target = date ? new Date(date) : new Date();
+    const target = this.parseDateParam(date);
     target.setHours(0, 0, 0, 0);
     const next = new Date(target);
     next.setDate(target.getDate() + 1);
@@ -1304,19 +1350,61 @@ export class HospitalsService {
     hospitalId: string,
     userId: string,
     appointmentId: string,
-    dto: { status?: string; scheduledAt?: string },
+    dto: UpdateReceptionistAppointmentDto,
   ) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
 
-    const appt = await this.prisma.appointment.findUnique({ where: { id: appointmentId } });
-    if (!appt) throw new NotFoundException('Appointment not found');
-    if (appt.hospitalId !== hospitalId) throw new ForbiddenException('Appointment belongs to another hospital');
+    if (!dto.status && !dto.scheduledAt) {
+      throw new BadRequestException('Nothing to update');
+    }
+    if (
+      dto.status &&
+      !(RECEPTIONIST_ALLOWED_STATUSES as readonly string[]).includes(dto.status)
+    ) {
+      throw new BadRequestException(
+        `Receptionists may only set status to: ${RECEPTIONIST_ALLOWED_STATUSES.join(', ')}`,
+      );
+    }
 
     const data: Record<string, unknown> = {};
-    if (dto.status)      data.status = dto.status;
-    if (dto.scheduledAt) data.date = new Date(dto.scheduledAt);
+    if (dto.status) data.status = dto.status;
+    if (dto.scheduledAt) {
+      const when = new Date(dto.scheduledAt);
+      if (Number.isNaN(when.getTime())) {
+        throw new BadRequestException('Invalid scheduledAt');
+      }
+      data.date = when;
+    }
 
-    return this.prisma.appointment.update({ where: { id: appointmentId }, data });
+    // Allowed from-states per target transition (a pure reschedule is only
+    // valid while the appointment is still SCHEDULED).
+    const fromStates = dto.status
+      ? RECEPTIONIST_TRANSITIONS[dto.status as ReceptionistAppointmentStatus]
+      : ['SCHEDULED'];
+
+    const existing = await this.prisma.appointment.findFirst({
+      where: { id: appointmentId, hospitalId },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundException('Appointment not found');
+
+    const result = await this.prisma.appointment.updateMany({
+      where: {
+        id: appointmentId,
+        hospitalId,
+        status: { in: fromStates as any },
+      },
+      data,
+    });
+    if (result.count !== 1) {
+      throw new ConflictException(
+        'Appointment is not in a state that allows this change',
+      );
+    }
+
+    return this.prisma.appointment.findFirst({
+      where: { id: appointmentId, hospitalId },
+    });
   }
 
   // ========================================
@@ -1365,10 +1453,15 @@ export class HospitalsService {
   async createReceptionistLeave(
     hospitalId: string,
     userId: string,
-    dto: { leaveType: string; startDate: string; endDate: string; reason?: string; fileName?: string },
+    dto: CreateReceptionistLeaveDto,
   ) {
     const staff = await this.prisma.hospitalStaff.findFirst({ where: { userId, hospitalId } });
     if (!staff) throw new NotFoundException('Staff profile not found');
+    const start = new Date(dto.startDate);
+    const end = new Date(dto.endDate);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
+      throw new BadRequestException('Invalid leave dates');
+    }
     return this.prisma.hospitalStaffLeave.create({
       data: {
         staffId:   staff.id,
@@ -1484,7 +1577,7 @@ export class HospitalsService {
     });
     if (!staff) throw new NotFoundException('Staff profile not found');
 
-    const baseDate = date ? new Date(date) : new Date();
+    const baseDate = this.parseDateParam(date);
     baseDate.setHours(0, 0, 0, 0);
 
     if (view === 'weekly') {
@@ -1606,7 +1699,7 @@ export class HospitalsService {
     if (patientId) where.patientId = patientId;
 
     if (date) {
-      const d = new Date(date);
+      const d = this.parseDateParam(date);
       d.setHours(0, 0, 0, 0);
       const next = new Date(d);
       next.setDate(d.getDate() + 1);
@@ -1655,6 +1748,10 @@ export class HospitalsService {
     });
     if (!staff) throw new NotFoundException('Staff profile not found');
 
+    if (dto.patientId) {
+      await this.assertPatientInHospital(dto.patientId, hospitalId);
+    }
+
     const note = await this.prisma.nursingNote.create({
       data: {
         hospitalId,
@@ -1663,7 +1760,7 @@ export class HospitalsService {
         observationNotes: dto.observationNotes,
         careActivities: dto.careActivities ?? null,
         additionalComments: dto.additionalComments ?? null,
-        noteDate: dto.noteDate ? new Date(dto.noteDate) : new Date(),
+        noteDate: this.parseDateParam(dto.noteDate, 'noteDate'),
       },
       include: {
         staff: { select: { firstName: true, lastName: true } },
@@ -1741,7 +1838,7 @@ export class HospitalsService {
   // ========================================
 
   async getHospitalFees(hospitalId: string, userId: string) {
-    await this.validateHospitalReadAccess(hospitalId, userId);
+    await this.validateHospitalStaffAccess(hospitalId, userId);
     return this.prisma.hospitalFee.findMany({
       where: { hospitalId },
       orderBy: { createdAt: 'asc' },
@@ -1793,7 +1890,7 @@ export class HospitalsService {
   // ========================================
 
   async getHospitalAnnouncements(hospitalId: string, userId: string) {
-    await this.validateHospitalReadAccess(hospitalId, userId);
+    await this.validateHospitalStaffAccess(hospitalId, userId);
     return this.prisma.hospitalAnnouncement.findMany({
       where: { hospitalId },
       orderBy: { createdAt: 'desc' },
@@ -1901,12 +1998,17 @@ export class HospitalsService {
     const hospital = await this.prisma.hospital.findUnique({ where: { id: hospitalId } });
     if (!hospital) throw new NotFoundException('Hospital not found');
 
-    const patient = await this.prisma.patient.findUnique({ where: { id: dto.patientId } });
-    if (!patient) throw new NotFoundException('Patient not found');
+    await this.assertPatientInHospital(dto.patientId, hospitalId);
 
     // Find a doctor in the requested department/specialization, or the first available
     let doctorId = dto.doctorId;
-    if (!doctorId) {
+    if (doctorId) {
+      const doctor = await this.prisma.doctor.findFirst({
+        where: { id: doctorId, hospitalId },
+        select: { id: true },
+      });
+      if (!doctor) throw new NotFoundException('Doctor not found');
+    } else {
       const doctor = await this.prisma.doctor.findFirst({
         where: {
           hospitalId,
