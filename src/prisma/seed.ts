@@ -2494,11 +2494,11 @@ async function main() {
   const nurseSL = 'kk000000-0000-0000-0000-000000000001';
   const nurseStaff = await prisma.hospitalStaff.findFirst({ where: { id: actualNurseStaffId } });
   if (nurseStaff) {
-    const slExists = await prisma.staffLeave.findUnique({ where: { id: nurseSL } });
+    const slExists = await prisma.hospitalStaffLeave.findUnique({ where: { id: nurseSL } });
     if (!slExists) {
       const leaveStart = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
       const leaveEnd   = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
-      await prisma.staffLeave.create({
+      await prisma.hospitalStaffLeave.create({
         data: {
           id: nurseSL,
           staffId: actualNurseStaffId,
@@ -2516,11 +2516,11 @@ async function main() {
   const recSL = 'kk000000-0000-0000-0000-000000000002';
   const recStaff = await prisma.hospitalStaff.findFirst({ where: { id: actualReceptionistStaffId } });
   if (recStaff) {
-    const slExists2 = await prisma.staffLeave.findUnique({ where: { id: recSL } });
+    const slExists2 = await prisma.hospitalStaffLeave.findUnique({ where: { id: recSL } });
     if (!slExists2) {
       const leaveStart2 = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
       const leaveEnd2   = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
-      await prisma.staffLeave.create({
+      await prisma.hospitalStaffLeave.create({
         data: {
           id: recSL,
           staffId: actualReceptionistStaffId,

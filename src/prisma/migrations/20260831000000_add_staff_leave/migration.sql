@@ -1,5 +1,5 @@
 -- CreateTable
-CREATE TABLE "hospital_staff_leaves" (
+CREATE TABLE IF NOT EXISTS "hospital_staff_leaves" (
     "id" TEXT NOT NULL,
     "staffId" TEXT NOT NULL,
     "leaveType" TEXT NOT NULL,
@@ -15,7 +15,10 @@ CREATE TABLE "hospital_staff_leaves" (
 );
 
 -- CreateIndex
-CREATE INDEX "hospital_staff_leaves_staffId_idx" ON "hospital_staff_leaves"("staffId");
+CREATE INDEX IF NOT EXISTS "hospital_staff_leaves_staffId_idx" ON "hospital_staff_leaves"("staffId");
 
 -- AddForeignKey
-ALTER TABLE "hospital_staff_leaves" ADD CONSTRAINT "hospital_staff_leaves_staffId_fkey" FOREIGN KEY ("staffId") REFERENCES "hospital_staff"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "hospital_staff_leaves" ADD CONSTRAINT "hospital_staff_leaves_staffId_fkey" FOREIGN KEY ("staffId") REFERENCES "hospital_staff"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
