@@ -74,6 +74,10 @@ describe('OtpService', () => {
     service = moduleRef.get(OtpService);
   });
 
+  afterEach(() => {
+    delete process.env.OTP_DEV_LOG;
+  });
+
   const base = {
     email: EMAIL,
     phone: PHONE,
@@ -95,6 +99,7 @@ describe('OtpService', () => {
     });
 
     it('issues a 6-digit code', async () => {
+      process.env.OTP_DEV_LOG = 'true';
       const warn = jest
         .spyOn((service as any).logger, 'warn')
         .mockImplementation(() => undefined);
@@ -303,6 +308,12 @@ describe('OtpService', () => {
       return liveOtp({ codeHash: await bcrypt.hash(code, 4), ...overrides });
     }
 
+    beforeEach(() => {
+      // claim of an attempt succeeds by default; consume succeeds too
+      prisma.phoneOtp.updateMany.mockResolvedValue({ count: 1 });
+      prisma.$transaction.mockImplementation(async (fn: any) => fn(prisma));
+    });
+
     it('accepts the right code and records the proven number', async () => {
       prisma.phoneOtp.findFirst.mockResolvedValue(await otpFor('123456'));
 
@@ -314,8 +325,6 @@ describe('OtpService', () => {
       // Consume and record proof atomically: a used code with no proof strands
       // the caller, proof against a reusable code is worse.
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      const ops = prisma.$transaction.mock.calls[0][0];
-      expect(ops).toHaveLength(2);
       expect(prisma.user.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -347,8 +356,12 @@ describe('OtpService', () => {
         service.verifyOtp({ ...base, code: '999999' }),
       ).rejects.toThrow(BadRequestException);
 
-      expect(prisma.phoneOtp.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ attempts: 1 }) }),
+      // the attempt is burned atomically BEFORE the comparison
+      expect(prisma.phoneOtp.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ attempts: { lt: OTP_MAX_ATTEMPTS } }),
+          data: { attempts: { increment: 1 } },
+        }),
       );
       expect(prisma.user.update).not.toHaveBeenCalled();
     });
@@ -372,15 +385,40 @@ describe('OtpService', () => {
 
       // Expiring it here stops an attacker keeping the record alive by
       // pausing between guesses.
-      const { data } = prisma.phoneOtp.update.mock.calls[0][0];
-      expect(data.attempts).toBe(OTP_MAX_ATTEMPTS);
-      expect(data.expiresAt).toBeInstanceOf(Date);
+      const killed = prisma.phoneOtp.updateMany.mock.calls.find(
+        (c: any[]) => c[0].data.expiresAt instanceof Date,
+      );
+      expect(killed).toBeDefined();
+    });
+
+    it('rejects when the attempt claim fails (cap reached or code gone) without comparing', async () => {
+      prisma.phoneOtp.findFirst.mockResolvedValue(await otpFor('123456'));
+      prisma.phoneOtp.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.verifyOtp({ ...base, code: '123456' }),
+      ).rejects.toThrow(/too many incorrect attempts/i);
+
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('a code can be redeemed only once (concurrent redeemer loses)', async () => {
+      prisma.phoneOtp.findFirst.mockResolvedValue(await otpFor('123456'));
+      prisma.phoneOtp.updateMany
+        .mockResolvedValueOnce({ count: 1 }) // attempt claim
+        .mockResolvedValueOnce({ count: 0 }); // consume lost the race
+
+      await expect(
+        service.verifyOtp({ ...base, code: '123456' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
 
     it('refuses a code that already hit the attempt cap', async () => {
       prisma.phoneOtp.findFirst.mockResolvedValue(
         await otpFor('123456', { attempts: OTP_MAX_ATTEMPTS }),
       );
+      prisma.phoneOtp.updateMany.mockResolvedValue({ count: 0 }); // claim refused at the cap
 
       await expect(
         service.verifyOtp({ ...base, code: '123456' }),
@@ -434,7 +472,19 @@ describe('OtpService', () => {
 
   // -------------------------------------------------------------------------
   describe('delivery stub', () => {
-    it('logs the code in a non-production environment', async () => {
+    it('does not log the code merely because NODE_ENV is not production', async () => {
+      const warn = jest
+        .spyOn((service as any).logger, 'warn')
+        .mockImplementation(() => undefined);
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined);
+
+      await service.requestOtp({ ...base });
+
+      expect(warn.mock.calls.some((c) => /\b\d{6}\b/.test(String(c[0])))).toBe(false);
+    });
+
+    it('logs the code only with OTP_DEV_LOG=true outside production', async () => {
+      process.env.OTP_DEV_LOG = 'true';
       const warn = jest
         .spyOn((service as any).logger, 'warn')
         .mockImplementation(() => undefined);

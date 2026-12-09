@@ -4,6 +4,9 @@
 //
 // The security model, stated once:
 //
+//   * `verifiedPhone` is a convenience flag only. It MUST NOT be used as a
+//     login, recovery or authorization factor: these endpoints are
+//     unauthenticated and identify the account by email alone.
 //   * A phone number is NOT an identity here. No phone column in this schema
 //     is unique, and shared handsets are common in RW/UG. The account is
 //     identified by `email` (unique); the code only proves the caller holds
@@ -263,7 +266,19 @@ export class OtpService {
       );
     }
 
-    if (otp.attempts >= OTP_MAX_ATTEMPTS) {
+    // Burn one attempt BEFORE comparing, atomically and only while the code is
+    // still live. A read-then-write counter lets parallel guesses all see
+    // attempts < MAX and beat the cap.
+    const claimed = await this.prisma.phoneOtp.updateMany({
+      where: {
+        id: otp.id,
+        consumedAt: null,
+        attempts: { lt: OTP_MAX_ATTEMPTS },
+        expiresAt: { gt: now },
+      },
+      data: { attempts: { increment: 1 } },
+    });
+    if (claimed.count !== 1) {
       throw new BadRequestException(
         'Too many incorrect attempts. Please request a new code.',
       );
@@ -273,15 +288,13 @@ export class OtpService {
 
     if (!matches) {
       const attempts = otp.attempts + 1;
-      await this.prisma.phoneOtp.update({
-        where: { id: otp.id },
-        data: {
-          attempts,
-          // The last tolerated miss kills the code outright, so an attacker
-          // cannot keep the record alive by pausing between guesses.
-          ...(attempts >= OTP_MAX_ATTEMPTS ? { expiresAt: now } : {}),
-        },
-      });
+      if (attempts >= OTP_MAX_ATTEMPTS) {
+        // The last tolerated miss kills the code outright.
+        await this.prisma.phoneOtp.updateMany({
+          where: { id: otp.id },
+          data: { expiresAt: now },
+        });
+      }
 
       const remaining = OTP_MAX_ATTEMPTS - attempts;
       throw new BadRequestException(
@@ -294,16 +307,20 @@ export class OtpService {
     // Consume and record proof in one transaction: a code marked used with no
     // corresponding proof on the user would strand the caller, and proof
     // written against a code still open to reuse is worse.
-    await this.prisma.$transaction([
-      this.prisma.phoneOtp.update({
-        where: { id: otp.id },
+    await this.prisma.$transaction(async (tx) => {
+      // Single use: only one concurrent redeemer can flip consumedAt.
+      const consumed = await tx.phoneOtp.updateMany({
+        where: { id: otp.id, consumedAt: null },
         data: { consumedAt: now },
-      }),
-      this.prisma.user.update({
+      });
+      if (consumed.count !== 1) {
+        throw new BadRequestException('Invalid code');
+      }
+      await tx.user.update({
         where: { id: user.id },
         data: { verifiedPhone: phone, phoneVerifiedAt: now },
-      }),
-    ]);
+      });
+    });
 
     this.logger.log(
       `Phone verified for user ${user.id} (${maskPhone(phone)})`,
@@ -352,7 +369,11 @@ export class OtpService {
       this.configService.get<string>('NODE_ENV') ?? process.env.NODE_ENV;
     const isProduction = nodeEnv === 'production';
 
-    if (isProduction) {
+    // The plaintext code is only ever logged with an explicit opt-in, never
+    // merely because NODE_ENV != production (staging logs are shared).
+    const devLog = process.env.OTP_DEV_LOG === 'true' && !isProduction;
+
+    if (!devLog) {
       this.logger.error(
         `No SMS provider configured; cannot deliver OTP to ${maskPhone(phone)}`,
       );
