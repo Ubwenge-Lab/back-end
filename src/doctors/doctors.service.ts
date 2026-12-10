@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { UpdateDoctorMeDto } from './dto/update-doctor-me.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateDoctorDto, DoctorFilterDto } from './dto';
 import { RequestLeaveDto } from './dto/request-leave.dto';
@@ -155,10 +156,47 @@ export class DoctorsService {
       totalAppointments:  totalCount,
       appointmentsByStatus: statusCounts,
       weeklyVisits,
-      doctorName:    `${doctor.firstName ?? ''} ${doctor.lastName ?? ''}`.trim() || null,
+      doctorName:     `${doctor.firstName ?? ''} ${doctor.lastName ?? ''}`.trim() || null,
       specialization: doctor.specialization,
       hospitalName:   doctor.hospital?.name ?? null,
+      licenseNumber:  doctor.licenseNumber,
+      workingHours:   null,
     };
+  }
+
+  // ========================================
+  // DOCTOR SELF-SERVICE PROFILE (Gap E-3)
+  // ========================================
+
+  async getDoctorMe(userId: string) {
+    const doctor = await this.prisma.doctor.findUnique({
+      where: { userId },
+      include: {
+        hospital: { select: { id: true, name: true } },
+        user: { select: { email: true } },
+      },
+    });
+    if (!doctor) throw new ForbiddenException('Doctor profile not found');
+    return {
+      ...doctor,
+      email: doctor.user?.email ?? null,
+      hospitalName: doctor.hospital?.name ?? null,
+    };
+  }
+
+  async updateDoctorMe(
+    userId: string,
+    dto: UpdateDoctorMeDto,
+  ) {
+    const doctor = await this.prisma.doctor.findUnique({ where: { userId } });
+    if (!doctor) throw new ForbiddenException('Doctor profile not found');
+
+    const data: Record<string, unknown> = {};
+    if (dto.phone !== undefined)         data.phone         = dto.phone;
+    if (dto.bio !== undefined)           data.bio           = dto.bio;
+    if (dto.specialization !== undefined) data.specialization = dto.specialization;
+
+    return this.prisma.doctor.update({ where: { id: doctor.id }, data });
   }
 
   // ========================================

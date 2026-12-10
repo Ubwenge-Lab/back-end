@@ -25,6 +25,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import {
+  AppointmentStatus,
   DispenseStatus,
   PrescriptionMedication,
   PrescriptionStatus,
@@ -967,15 +968,20 @@ Do not include any explanation, only the JSON array.`,
       };
     }
 
-    // D. VALID: Decrement refillsRemaining by 1
-    const updated = await this.prisma.prescription.update({
-      where: { id: prescriptionId },
-      data: {
-        refillsRemaining: {
-          decrement: 1,
-        },
-      },
+    // D. VALID: consume one refill with a conditional, atomic update so that
+    // concurrent scans cannot all observe a positive count and drive
+    // refillsRemaining below zero. Exactly one caller gets count === 1.
+    const consumed = await this.prisma.prescription.updateMany({
+      where: { id: prescription.id, refillsRemaining: { gt: 0 } },
+      data: { refillsRemaining: { decrement: 1 } },
     });
+    if (consumed.count !== 1) {
+      return {
+        status: 'FILLED',
+        prescriptionDetails: { ...details, refillsRemaining: 0 },
+      };
+    }
+    const updated = { refillsRemaining: prescription.refillsRemaining - 1 };
 
     return {
       status: 'VALID',
@@ -1006,17 +1012,48 @@ Do not include any explanation, only the JSON array.`,
           );
         }
 
-        // Validate appointment
-        const appointment = await tx.appointment.findUnique({
-          where: { id: dto.appointmentId },
+        // Daybreak C1: the encounter is the only source of identity. Load the
+        // appointment through a caller-scoped query so a doctor can only act on
+        // their own encounters, then derive patient and hospital from it.
+        const appointment = await tx.appointment.findFirst({
+          where: { id: dto.appointmentId, doctorId: doctor.id },
         });
         if (!appointment) {
-          throw new NotFoundException('Target encounter record not found');
+          // 403 (not 404) for out-of-scope IDs; never confirm another
+          // tenant's encounter exists.
+          throw new ForbiddenException(
+            'You are not authorized to prescribe for this encounter',
+          );
         }
+        if (appointment.hospitalId !== doctor.hospitalId) {
+          throw new ForbiddenException(
+            'Encounter does not belong to your hospital',
+          );
+        }
+        if (
+          appointment.status === AppointmentStatus.CANCELLED ||
+          appointment.status === AppointmentStatus.NO_SHOW
+        ) {
+          throw new ForbiddenException(
+            `Cannot prescribe for a ${appointment.status} encounter`,
+          );
+        }
+        // patientId/hospitalId in the body are deprecated; if sent they must
+        // agree with the encounter, they are never used as identity.
+        if (
+          (dto.patientId && dto.patientId !== appointment.patientId) ||
+          (dto.hospitalId && dto.hospitalId !== appointment.hospitalId)
+        ) {
+          throw new ForbiddenException(
+            'Patient or hospital does not match the encounter',
+          );
+        }
+        const patientId = appointment.patientId;
+        const hospitalId = appointment.hospitalId;
 
         // Load hospital for coordinates (needed for pharmacy fallback)
         const hospital = await tx.hospital.findUnique({
-          where: { id: dto.hospitalId },
+          where: { id: hospitalId },
         });
         if (!hospital) {
           throw new NotFoundException('Hospital not found');
@@ -1038,7 +1075,7 @@ Do not include any explanation, only the JSON array.`,
         const date = new Date();
         const verificationHash = this.generatePrescriptionHash(
           doctor.licenseNumber,
-          dto.patientId,
+          patientId,
           dto.medications,
           date,
         );
@@ -1052,11 +1089,14 @@ Do not include any explanation, only the JSON array.`,
         const prescription = await tx.prescription.create({
           data: {
             id: prescriptionId,
-            patientId: dto.patientId,
+            patientId: patientId,
             doctorId: doctor.id,
-            hospitalId: dto.hospitalId,
+            hospitalId: hospitalId,
             appointmentId: dto.appointmentId,
-            diagnosis: appointment.diagnosisSummary || 'Clinical Consultation',
+            diagnosis:
+              dto.diagnosis?.trim() ||
+              appointment.diagnosisSummary ||
+              'Clinical Consultation',
             status: 'APPROVED',
             verificationHash,
             qrCodeUrl,
@@ -1074,8 +1114,8 @@ Do not include any explanation, only the JSON array.`,
           invoice = await tx.hospitalInvoice.create({
             data: {
               appointmentId: dto.appointmentId,
-              patientId: dto.patientId,
-              hospitalId: dto.hospitalId,
+              patientId: patientId,
+              hospitalId: hospitalId,
               totalAmount: 0,
             },
           });
@@ -1087,7 +1127,7 @@ Do not include any explanation, only the JSON array.`,
         // Load hospital inventory once and keep the in-memory quantity aligned
         // with atomic decrements performed during this transaction.
         const stockItems = await tx.hospitalDrugStock.findMany({
-          where: { hospitalId: dto.hospitalId },
+          where: { hospitalId: hospitalId },
           include: { drug: true },
         });
         let nearbyLocations: PharmacyLocationDto[] | undefined;
@@ -1107,7 +1147,7 @@ Do not include any explanation, only the JSON array.`,
               where: {
                 drugId_hospitalId: {
                   drugId: matchedStock.drugId,
-                  hospitalId: dto.hospitalId,
+                  hospitalId: hospitalId,
                 },
                 quantity: { gte: qty }, // Atomic guard
               },
@@ -1450,6 +1490,79 @@ Do not include any explanation, only the JSON array.`,
     });
 
     return prescriptions;
+  }
+
+  // ========================================
+  // PATIENT PRESCRIPTIONS BY PATIENT UUID (E-2)
+  // ========================================
+
+  /**
+   * Resolve the caller's hospital from server-side records (doctor, staff or
+   * hospital owner) -- never from client input.
+   */
+  private async resolveCallerHospitalId(userId: string): Promise<string | null> {
+    const doctor = await this.prisma.doctor.findFirst({
+      where: { userId },
+      select: { hospitalId: true },
+    });
+    if (doctor?.hospitalId) return doctor.hospitalId;
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId },
+      select: { hospitalId: true },
+    });
+    if (staff?.hospitalId) return staff.hospitalId;
+    const hospital = await this.prisma.hospital.findFirst({
+      where: { userId },
+      select: { id: true },
+    });
+    return hospital?.id ?? null;
+  }
+
+  async findByPatientId(patientId: string, callerUserId: string) {
+    // Out-of-scope and missing are deliberately indistinguishable (404).
+    const notFound = () =>
+      new NotFoundException(`Patient ${patientId} not found`);
+
+    const hospitalId = await this.resolveCallerHospitalId(callerUserId);
+    if (!hospitalId) throw notFound();
+
+    const [registration, appointment, admission] = await Promise.all([
+      this.prisma.hospitalPatientRegistration.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.appointment.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.inpatientAdmission.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+    ]);
+    if (!registration && !appointment && !admission) throw notFound();
+
+    return this.prisma.prescription.findMany({
+      where: { patientId, hospitalId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        prescriptionMedications: {
+          select: {
+            id: true,
+            medicationName: true,
+            dosage: true,
+            frequency: true,
+            duration: true,
+            quantity: true,
+            isHospitalMed: true,
+            pharmacyId: true,
+            fulfilledAt: true,
+            dispenseStatus: true,
+          },
+        },
+        doctor: { select: { firstName: true, lastName: true, specialization: true } },
+      },
+    });
   }
 
   /**

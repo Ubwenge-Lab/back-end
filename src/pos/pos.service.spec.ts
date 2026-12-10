@@ -3,7 +3,7 @@
 // Mocked persistence layer: no real DB (CTO hard rule).
 
 import { Test } from '@nestjs/testing';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PosService } from './pos.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -207,6 +207,34 @@ describe('PosService', () => {
       expect(summary.totalTransactions).toBe(2);
       expect(summary.totalItemsSold).toBe(4);
       expect(summary.totalRevenue.toString()).toBe('7500');
+    });
+  });
+
+  describe('tenant scope and money guards', () => {
+    it('getSaleById only looks up sales of the caller branch', async () => {
+      prisma.posSale.findFirst = jest.fn().mockResolvedValue(null);
+      await expect(service.getSaleById('u1', 'sale-other')).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(prisma.posSale.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'sale-other', branchId: 'b1' } }),
+      );
+    });
+
+    it('rejects a discount larger than the subtotal', async () => {
+      prisma.$transaction = jest.fn((cb: any) => cb(makeTx()));
+      await expect(
+        service.createSale('u1', { ...dto, discount: 999999 } as any),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects a prescription tagged to another branch', async () => {
+      prisma.prescription.findUnique = jest
+        .fn()
+        .mockResolvedValue({ id: 'rx', status: 'APPROVED', branchId: 'b2' });
+      await expect(
+        service.createSale('u1', { ...dto, prescriptionId: 'rx' } as any),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

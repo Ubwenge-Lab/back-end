@@ -59,6 +59,12 @@ export class PosService {
           'Prescription must be APPROVED before use in a POS sale',
         );
       }
+      // A prescription tagged to another branch cannot be used here.
+      if (rx.branchId && rx.branchId !== branchId) {
+        throw new ForbiddenException(
+          'Prescription does not belong to this branch',
+        );
+      }
     }
 
     // Process inside a transaction: check stock, deduct atomically, create sale
@@ -112,6 +118,11 @@ export class PosService {
       }
 
       const discount = new Prisma.Decimal(dto.discount ?? 0);
+      if (discount.isNeg() || discount.gt(subtotal)) {
+        throw new BadRequestException(
+          'Discount must be between 0 and the sale subtotal',
+        );
+      }
       const total = Prisma.Decimal.max(
         subtotal.sub(discount),
         new Prisma.Decimal(0),
@@ -285,8 +296,8 @@ export class PosService {
           items: { include: { medication: { select: { name: true } } } },
         },
         orderBy: { createdAt: 'desc' },
-        take: filters.limit ?? 50,
-        skip: filters.offset ?? 0,
+        take: Math.min(Math.max(filters.limit ?? 50, 1), 200),
+        skip: Math.max(filters.offset ?? 0, 0),
       }),
       this.prisma.posSale.count({ where }),
     ]);
@@ -297,9 +308,11 @@ export class PosService {
   // ──────────────────────────────────────────
   // Get a single POS sale by ID
   // ──────────────────────────────────────────
-  async getSaleById(id: string) {
-    const sale = await this.prisma.posSale.findUnique({
-      where: { id },
+  async getSaleById(staffUserId: string, id: string) {
+    const branchId = await this.resolveBranchId(staffUserId);
+    // Tenant scope: only sales of the caller's own branch are visible.
+    const sale = await this.prisma.posSale.findFirst({
+      where: { id, branchId },
       include: {
         items: true,
         branch: { select: { name: true, address: true, phone: true } },

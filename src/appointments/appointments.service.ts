@@ -1,3 +1,4 @@
+import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import {
   Injectable,
   NotFoundException,
@@ -366,7 +367,9 @@ export class AppointmentsService {
     }
 
     const totalAmount = lineItems.reduce((sum, item) => sum + item.subtotal, 0);
-    const coveragePct = appointment.patient.insuranceCoverage ?? 0;
+    const coveragePct = normalizeCoveragePct(
+      appointment.patient.insuranceCoverage,
+    );
     const hasInsurance =
       coveragePct > 0 && !!appointment.patient.insuranceProvider;
     const insuranceCoveredAmount = hasInsurance
@@ -817,7 +820,7 @@ export class AppointmentsService {
 }
 
 const appointmentInclude = {
-  patient: { select: { firstName: true, lastName: true, phone: true } },
+  patient: { select: { firstName: true, lastName: true, phone: true, gender: true, dateOfBirth: true } },
   doctor: {
     include: {
       user: {
@@ -828,4 +831,5 @@ const appointmentInclude = {
     },
   },
   hospital: { select: { id: true, name: true, address: true } },
+  triageVitals: true,
 };

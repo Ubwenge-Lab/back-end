@@ -20,8 +20,16 @@ model User {
   createdAt              DateTime        @default(now())
   updatedAt              DateTime        @updatedAt
   isActive               Boolean         @default(true)
+  tokenVersion           Int             @default(0)
+  contactChangeTarget    String?
+  contactChangeCodeHash  String?
+  contactChangeExpiry    DateTime?
+  contactChangeAttempts  Int             @default(0)
   firstName              String?
   lastName               String?
+  phone                  String?
+  country                String?
+  locale                 String?
   managedBranch          Branch?         @relation("BranchManager")
   doctor                 Doctor?
   hospitalStaff          HospitalStaff?
@@ -32,6 +40,19 @@ model User {
   SupportTickets         SupportTicket[]
   sentMessages           ChatMessage[]   @relation("SentMessages")
   receivedMessages       ChatMessage[]   @relation("ReceivedMessages")
+  leaveRequests          LeaveRequest[]  @relation("LeaveRequester")
+  leaveReviews           LeaveRequest[]  @relation("LeaveReviewer")
+  leaveBalances          LeaveBalance[]  @relation("LeaveBalanceOwner")
+  leaveBalancesSet       LeaveBalance[]  @relation("LeaveBalanceSetter")
+  phoneOtps              PhoneOtp[]
+
+  /// The E.164 number this user has proven control of via SMS OTP, and when.
+  /// Deliberately separate from the profile `phone` fields on Patient /
+  /// Pharmacy / Doctor / Staff: those are editable contact details, this is
+  /// evidence. If a user edits their profile phone, the proof does not follow
+  /// it -- compare the two to know whether the current number is verified.
+  verifiedPhone          String?
+  phoneVerifiedAt        DateTime?
 
   @@index([email])
   @@map("users")
@@ -75,6 +96,10 @@ model Hospital {
   wards                       Ward[]
   operatingTheaters           OperatingTheater[]
   surgeryBookings             SurgeryBooking[]
+  nursingNotes                NursingNote[]
+  fees                        HospitalFee[]
+  announcements               HospitalAnnouncement[]
+  staffMessages               HospitalStaffMessage[]
 
   @@index([userId])
   @@map("hospitals")
@@ -165,10 +190,30 @@ model HospitalStaff {
   handoversGiven           NursingHandover[]         @relation("HandoverOutgoing")
   handoversReceived        NursingHandover[]         @relation("HandoverIncoming")
   surgeryAssignments       SurgicalTeamAssignment[]
+  leaves                   HospitalStaffLeave[]
+  nursingNotes             NursingNote[]
+  sentStaffMessages        HospitalStaffMessage[]
 
   @@index([hospitalId])
   @@index([userId])
   @@map("hospital_staff")
+}
+
+model HospitalStaffLeave {
+  id          String      @id @default(uuid())
+  staffId     String
+  leaveType   String
+  startDate   DateTime
+  endDate     DateTime
+  reason      String?
+  fileName    String?
+  status      LeaveStatus @default(PENDING)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  staff       HospitalStaff @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@index([staffId])
+  @@map("hospital_staff_leaves")
 }
 
 model Patient {
@@ -208,6 +253,7 @@ model Patient {
   surgeryBookings        SurgeryBooking[]
   mohSurveillanceLogs    MohSurveillanceLog[]
   posSales               PosSale[]
+  nursingNotes           NursingNote[]
 
   @@index([userId])
   @@map("patients")
@@ -295,7 +341,7 @@ model Branch {
   transfersFrom      StockTransfer[] @relation("FromBranch")
   transfersTo        StockTransfer[] @relation("ToBranch")
   posSales           PosSale[]
-  staffLeaves        StaffLeave[]
+  leaveRequests      LeaveRequest[]
 
   @@index([pharmacyId])
   @@map("branches")
@@ -321,7 +367,6 @@ model Staff {
   clockInApprover    Attendance[]      @relation("ClockInApprover")
   clockOutApprover   Attendance[]      @relation("ClockOutApprover")
   attendances        Attendance[]
-  leaves             StaffLeave[]
   branch             Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
   user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   permissions        StaffPermissions?
@@ -664,6 +709,7 @@ model Payment {
   status                PaymentStatus @default(PENDING)
   transactionId         String?       @unique
   flutterwaveRef        String?       @unique
+  txRef                 String?       @unique
   insuranceProvider     String?
   insurancePolicyNumber String?
   insuranceCoverage     Float?
@@ -931,6 +977,49 @@ model MedicalRecordLog {
   @@map("medical_record_logs")
 }
 
+/// What a phone OTP is being issued for.
+///
+/// Only phone verification today. The column exists so a second purpose
+/// (password reset over SMS, step-up confirmation) can be added without a
+/// second table, and so an unrelated purpose's code can never satisfy this one.
+enum OtpPurpose {
+  PHONE_VERIFICATION
+}
+
+/// A one-time code issued to prove control of a phone number.
+///
+/// Always scoped to a `userId`. Phone numbers are NOT unique in this schema --
+/// shared handsets are common in RW/UG -- so a phone alone cannot identify an
+/// account and this is never a login credential. The caller identifies the
+/// account (by email, which is unique) and the OTP only proves they hold the
+/// number.
+///
+/// `codeHash` is a bcrypt hash: a database dump must not hand over live codes.
+model PhoneOtp {
+  id         String     @id @default(uuid())
+  userId     String
+  /// Normalized E.164, e.g. +250788123456. Validated at the API boundary.
+  phone      String
+  purpose    OtpPurpose
+  codeHash   String
+  expiresAt  DateTime
+  /// Failed verify attempts against this code. Capped, then the code is dead.
+  attempts   Int        @default(0)
+  /// Set when the code is successfully used. A consumed code is never reusable.
+  consumedAt DateTime?
+  /// Drives the resend cooldown.
+  lastSentAt DateTime   @default(now())
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([phone])
+  @@index([expiresAt])
+  @@map("phone_otps")
+}
+
 enum UserRole {
   SUPER_ADMIN
   SYSTEM_ADMIN
@@ -1117,6 +1206,7 @@ enum LeaveStatus {
   PENDING
   APPROVED
   REJECTED
+  CANCELLED
 }
 
 model OperatingTheater {
@@ -1635,7 +1725,7 @@ model BedTransfer {
 }
 
 model DisposalLog {
-  id           String   @id
+  id           String   @id @default(uuid())
   itemId       String
   itemName     String
   itemType     String
@@ -1650,34 +1740,69 @@ model DisposalLog {
   @@map("disposal_logs")
 }
 
-model StaffLeave {
-  id         String     @id @default(uuid())
-  staffId    String
-  branchId   String
-  type       LeaveType  @default(ANNUAL)
-  startDate  DateTime
-  endDate    DateTime
-  reason     String?
-  status     LeaveStatus @default(PENDING)
-  reviewedBy String?    // staff id of the manager who reviewed
-  reviewNote String?
-  reviewedAt DateTime?
-  createdAt  DateTime   @default(now())
-  updatedAt  DateTime   @updatedAt
+// Leave request submitted by a pharmacist, nurse, cashier (Staff, reviewed by
+// their branch's manager) or by a branch manager (reviewed by the pharmacy owner).
+model LeaveRequest {
+  id              String       @id @default(uuid())
+  requesterId     String
+  requesterRole   UserRole
+  branchId        String?
+  pharmacyId      String
+  leaveType       LeaveType
+  startDate       DateTime
+  endDate         DateTime
+  totalDays       Float
+  reason          String
+  attachmentUrl   String?
+  status          LeaveStatus  @default(PENDING)
+  reviewerId      String?
+  reviewedAt      DateTime?
+  rejectionReason String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  requester       User         @relation("LeaveRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  reviewer        User?        @relation("LeaveReviewer", fields: [reviewerId], references: [id])
+  branch          Branch?      @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
-  staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
-  branch Branch @relation(fields: [branchId], references: [id])
-
+  @@index([requesterId])
   @@index([branchId])
-  @@index([staffId])
+  @@index([pharmacyId])
   @@index([status])
-  @@map("staff_leaves")
+  @@map("leave_requests")
 }
 
+// Annual (and other) leave-day allocation per employee per year, configurable
+// by the branch manager (for their own branch staff) or the pharmacy owner
+// (for anyone, including branch managers).
+model LeaveBalance {
+  id            String    @id @default(uuid())
+  userId        String
+  year          Int
+  leaveType     LeaveType @default(ANNUAL)
+  allocatedDays Float
+  usedDays      Float     @default(0)
+  setById       String
+  notes         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  user          User      @relation("LeaveBalanceOwner", fields: [userId], references: [id], onDelete: Cascade)
+  setBy         User      @relation("LeaveBalanceSetter", fields: [setById], references: [id])
+
+  @@unique([userId, year, leaveType])
+  @@index([userId])
+  @@map("leave_balances")
+}
+
+// Leave categories recognised under Rwanda's labour law (Law N° 66/2018 of
+// 30/08/2018 regulating labour in Rwanda, articles 41-52).
 enum LeaveType {
-  ANNUAL
-  SICK
-  UNPAID
+  ANNUAL         // Congé annuel: 1.5 working days per month worked (18 days/year)
+  SICK           // Congé de maladie
+  MATERNITY      // Congé de maternité: 12 weeks
+  PATERNITY      // Congé de paternité: 4 working days
+  CIRCUMSTANTIAL // Congé de circonstance: bereavement / family emergencies
+  MARRIAGE       // Congé de mariage: employee's own marriage
+  UNPAID         // Congé sans solde
 }
 
 model PosSale {
@@ -1725,4 +1850,89 @@ model PosSaleItem {
 
   @@index([saleId])
   @@map("pos_sale_items")
+}
+
+// =============================================
+// NURSING NOTES
+// =============================================
+
+model NursingNote {
+  id                 String    @id @default(uuid())
+  hospitalId         String
+  patientId          String?
+  staffId            String
+  observationNotes   String
+  careActivities     String?
+  additionalComments String?
+  noteDate           DateTime  @default(now())
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  hospital Hospital       @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+  patient  Patient?       @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  staff    HospitalStaff  @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@index([hospitalId])
+  @@index([staffId])
+  @@index([noteDate])
+  @@map("nursing_notes")
+}
+
+// =============================================
+// HOSPITAL FEES
+// =============================================
+
+model HospitalFee {
+  id         String   @id @default(uuid())
+  hospitalId String
+  service    String
+  price      Decimal  @db.Decimal(12, 2)
+  status     String   @default("Active")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  hospital Hospital @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+
+  @@index([hospitalId])
+  @@map("hospital_fees")
+}
+
+// =============================================
+// HOSPITAL ANNOUNCEMENTS
+// =============================================
+
+model HospitalAnnouncement {
+  id         String   @id @default(uuid())
+  hospitalId String
+  title      String
+  type       String   @default("General")
+  message    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  hospital Hospital @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+
+  @@index([hospitalId])
+  @@map("hospital_announcements")
+}
+
+// =============================================
+// HOSPITAL STAFF MESSAGES (internal broadcast)
+// =============================================
+
+model HospitalStaffMessage {
+  id         String   @id @default(uuid())
+  hospitalId String
+  senderId   String
+  content    String   @db.Text
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  hospital Hospital      @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+  sender   HospitalStaff @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([hospitalId])
+  @@index([senderId])
+  @@index([createdAt])
+  @@map("hospital_staff_messages")
 }
