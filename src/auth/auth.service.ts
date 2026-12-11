@@ -1047,7 +1047,15 @@ export class AuthService {
 
     await this.prisma.user.update({
       where: { id: userId },
-      data: { password: hashedPassword, refreshToken: null },
+      data: {
+        password: hashedPassword,
+        refreshToken: null,
+        // Changing a password is usually a response to suspecting compromise, so the
+        // sessions that already exist must end - not just lose their refresh token.
+        // The reset-password path already did this; the authenticated one did not, which
+        // meant other tabs kept working until their access token expired.
+        tokenVersion: { increment: 1 },
+      },
     });
 
     const hospitalStaff = await this.prisma.hospitalStaff.findFirst({
