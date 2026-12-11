@@ -1646,8 +1646,10 @@ async function main() {
   const fakerPatients = [];
   for (let k = 0; k < 50; k++) {
     const patientEmail = `patient${k + 1}@patient.com`;
-    const patientUserId = `00000000-0000-0000-0008-0000000000${k.toString().padStart(2, '0')}`;
-    const patientId = `80000000-0000-0000-0001-0000000000${k.toString().padStart(2, '0')}`;
+    // own namespace: receptionist staff also live in 0008-<i><j>, which collided here
+    const patientUserId = `00000000-0000-0000-0009-0000000000${k.toString().padStart(2, '0')}`;
+    // and its own 8000-0002 segment, for the same reason (staff use 8000-0001)
+    const patientId = `80000000-0000-0000-0002-0000000000${k.toString().padStart(2, '0')}`;
 
     const patientUser = await prisma.user.upsert({
       where: { email: patientEmail },
