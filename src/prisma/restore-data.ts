@@ -414,7 +414,10 @@ async function main() {
         normalizedBackupData.branch.push({
           id: bid,
           pharmacyId,
-          name: `Branch ${bid.slice(0, 8)}`,
+          // Two ids can share their first 8 characters (they were generated from the same
+          // prefix), which produced two branches called "Branch 20000000" - indistinguishable
+          // in every dropdown, chart and report that groups by branch.
+          name: `Branch ${String(bid).slice(0, 4)}-${String(bid).slice(-4)}`,
           address: 'Kigali, Rwanda',
           phone: '+250788000000',
           isActive: true,

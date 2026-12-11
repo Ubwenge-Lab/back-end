@@ -98,6 +98,10 @@ export class PharmaciesService {
     });
 
     // ── Revenue by branch: 1 GROUP BY query replaces N sequential aggregates ──
+    // All-time, matching totalRevenue. It used to be scoped to the current month while
+    // the headline it sits beside was all-time, so a pharmacy with 3,500 RWF lifetime
+    // showed "3,500 all time" next to branches summing to 0 - both labelled as revenue,
+    // measured over different windows. The response now states the window explicitly.
     type BranchRevRow = { branchId: string; revenue: string };
     const branchRevRows = await this.prisma.$queryRaw<BranchRevRow[]>`
       SELECT "branchId",
@@ -105,8 +109,6 @@ export class PharmaciesService {
       FROM   orders
       WHERE  "pharmacyId" = ${pharmacy.id}
         AND  status       = 'COMPLETED'
-        AND  "createdAt" >= ${startOfMonth}
-        AND  "createdAt" <= ${endOfMonth}
       GROUP  BY "branchId"
     `;
     const branchRevMap = new Map(
@@ -116,6 +118,10 @@ export class PharmaciesService {
       name: b.name,
       revenue: branchRevMap.get(b.id) ?? 0,
     }));
+    const revenueScope = {
+      total: 'all-time',
+      monthly: `${startOfMonth.toISOString().slice(0, 10)} to ${endOfMonth.toISOString().slice(0, 10)}`,
+    } as const;
 
     // ── Medication count per branch: 1 GROUP BY query ──
     type BranchMedRow = { branchId: string; value: string };
@@ -192,6 +198,7 @@ export class PharmaciesService {
       totalEmployees,
       monthlyRevenue,
       totalRevenue,
+      revenueScope,
       revenueOverTime,
       revenueByBranch,
       inventoryDistribution,
