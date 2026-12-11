@@ -376,15 +376,18 @@ export class SuperAdminService {
       },
     });
 
-    // Group by date
-    const revenueByDate = payments.reduce((acc: any, payment) => {
+    // Group by date. payment.amount is a Decimal, which arrives as a string: adding it
+    // straight onto an accumulator concatenates ("0" + "200" -> "0200"), which is how this
+    // endpoint used to return one unreadable blob instead of a date -> amount map.
+    const byDate: Record<string, number> = {};
+    for (const payment of payments) {
       const date = payment.createdAt.toISOString().split('T')[0];
-      if (!acc[date]) {
-        acc[date] = 0;
-      }
-      acc[date] += payment.amount;
-      return acc;
-    }, {});
+      byDate[date] = (byDate[date] ?? 0) + Number(payment.amount);
+    }
+    // chronological, so a client can chart it without sorting
+    const revenueByDate = Object.fromEntries(
+      Object.entries(byDate).sort(([a], [b]) => a.localeCompare(b)),
+    );
 
     return {
       totalRevenue: payments.reduce((sum, p) => sum + Number(p.amount), 0),
