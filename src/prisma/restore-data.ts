@@ -78,23 +78,42 @@ async function main() {
     ? await bcrypt.hash(process.env.SUPER_ADMIN_PASSWORD, 10)
     : await bcrypt.hash('Test@1234', 10);
 
+  // The super admin is identified by role, not by a hardcoded id: seed.ts already
+  // creates an admin at 00000000-0000-0000-0000-000000000001 under a different
+  // email, so a blind create collides with P2002 and the restore never runs.
   console.log(`Ensuring Super Admin exists: ${ADMIN_EMAIL}...`);
-  await retryQuery(() => prisma.user.upsert({
-    where: { email: ADMIN_EMAIL },
-    update: {
-      role: 'SUPER_ADMIN',
-      isVerified: true,
-      isActive: true,
-    },
-    create: {
-      id: '00000000-0000-0000-0000-000000000001',
-      email: ADMIN_EMAIL,
+  await retryQuery(async () => {
+    const adminData = {
       password: ADMIN_PASSWORD,
-      role: 'SUPER_ADMIN',
+      role: 'SUPER_ADMIN' as const,
       isVerified: true,
       isActive: true,
+    };
+
+    const byEmail = await prisma.user.findUnique({ where: { email: ADMIN_EMAIL } });
+    if (byEmail) {
+      await prisma.user.update({ where: { id: byEmail.id }, data: adminData });
+      return;
     }
-  }));
+
+    const existingAdmin = await prisma.user.findFirst({ where: { role: 'SUPER_ADMIN' } });
+    if (existingAdmin) {
+      // promote the admin that is already there instead of fighting it for the id
+      await prisma.user.update({
+        where: { id: existingAdmin.id },
+        data: { ...adminData, email: ADMIN_EMAIL },
+      });
+      return;
+    }
+
+    await prisma.user.create({
+      data: {
+        id: '00000000-0000-0000-0000-000000000001',
+        email: ADMIN_EMAIL,
+        ...adminData,
+      },
+    });
+  });
 
   const rawData = fs.readFileSync(inputPath, 'utf-8');
   const backupData: Record<string, any[]> = JSON.parse(rawData);
