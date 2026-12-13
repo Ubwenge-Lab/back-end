@@ -36,6 +36,7 @@ import { HospitalsModule } from './hospitals/hospitals.module';
 import { AppointmentsModule } from './appointments/appointments.module';
 import { DoctorsModule } from './doctors/doctors.module';
 import { AvailabilityModule } from './doctors/availability/availability.module';
+import { AvailabilityModule as StockAvailabilityModule } from './availability/availability.module';
 import { DocumentsModule } from './documents/documents.module';
 import { ClaimsModule } from './claims/claims.module';
 import { AnalyticsModule } from './analytics/analytics.module';
@@ -108,7 +109,8 @@ import { ChatModule } from './chat/chat.module';
     HospitalsModule,
     AppointmentsModule,
     DoctorsModule,
-    AvailabilityModule, // NEW
+    AvailabilityModule, // doctor slots (GET /doctors/:id/slots)
+    StockAvailabilityModule, // stock × geography (patient search)
     ReportsModule,
     DocumentsModule,
     ClaimsModule,

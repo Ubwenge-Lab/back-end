@@ -735,7 +735,26 @@ export class HospitalsService {
     if (!hospital) {
       throw new NotFoundException('Hospital not found');
     }
-    if (hospital.userId !== userId) {
+    if (hospital.userId === userId) {
+      return hospital;
+    }
+
+    // Staff and doctors who work here also have access. The route is already
+    // restricted to HOSPITAL_ADMIN / DOCTOR / NURSE / RECEPTIONIST, but this
+    // check previously only accepted the hospital's owner, so every staff
+    // member got a 403 on the patient directory.
+    const [staff, doctor] = await Promise.all([
+      this.prisma.hospitalStaff.findFirst({
+        where: { hospitalId, userId, status: 'ACTIVE' },
+        select: { id: true },
+      }),
+      this.prisma.doctor.findFirst({
+        where: { hospitalId, userId },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!staff && !doctor) {
       throw new ForbiddenException('You do not have access to this hospital');
     }
     return hospital;

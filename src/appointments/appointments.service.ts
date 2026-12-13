@@ -15,6 +15,7 @@ import {
   ConsultationSessionDto,
 } from './dto';
 import { AppointmentStatus, AppointmentType } from '@prisma/client';
+import { format, startOfDay, endOfDay } from 'date-fns';
 import { TriageVitalsDto } from './dto/triage-vitals.dto';
 
 @Injectable()
@@ -54,6 +55,52 @@ export class AppointmentsService {
       },
     });
     if (!doctor) throw new NotFoundException('Doctor not found');
+
+    // ── Slot enforcement ────────────────────────────────────────────────────
+    // Booking used to accept any future datetime and only rejected an exact
+    // duplicate, so 03:00 on a Sunday was bookable and times could be offset by
+    // minutes to dodge the conflict check. A slot must now fall inside one of
+    // the doctor's shifts, on the 30-minute grid the slots endpoint publishes.
+    const dayOfWeek = date.getDay();
+    const shifts = await this.prisma.doctorSchedule.findMany({
+      where: { doctorId: dto.doctorId, dayOfWeek },
+      select: { startTime: true, endTime: true },
+    });
+
+    if (shifts.length === 0) {
+      throw new BadRequestException(
+        'This doctor does not see patients on that day. Please choose another day.',
+      );
+    }
+
+    const requestedTime = format(date, 'HH:mm');
+    const inShift = shifts.some(
+      (shift) => requestedTime >= shift.startTime && requestedTime < shift.endTime,
+    );
+    const onGrid = date.getMinutes() % 30 === 0 && date.getSeconds() === 0;
+
+    if (!inShift || !onGrid) {
+      const windows = shifts.map((shift) => `${shift.startTime}–${shift.endTime}`).join(', ');
+      throw new BadRequestException(
+        `That time is not one of the doctor's slots. Available windows: ${windows}, every 30 minutes.`,
+      );
+    }
+
+    // Same-day, same-time duplicate at minute precision. The exact-timestamp
+    // check inside the transaction stays as the atomic guard.
+    const sameDay = await this.prisma.appointment.findMany({
+      where: {
+        doctorId: dto.doctorId,
+        date: { gte: startOfDay(date), lte: endOfDay(date) },
+        status: { not: AppointmentStatus.CANCELLED },
+      },
+      select: { date: true },
+    });
+    if (sameDay.some((appointment) => format(appointment.date, 'HH:mm') === requestedTime)) {
+      throw new ConflictException(
+        'This time slot is already booked. Please choose a different time.',
+      );
+    }
 
     const appointment = await this.prisma.$transaction(
       async (tx) => {

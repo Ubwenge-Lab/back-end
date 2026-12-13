@@ -1,0 +1,45 @@
+import { Body, Controller, Get, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { Role } from '../common/constants/role.enum';
+import { AvailabilityService } from './availability.service';
+import {
+  AvailabilityQueryDto,
+  DeliveryQuoteQueryDto,
+  UpdateLocationDto,
+} from './dto/availability-query.dto';
+
+@ApiTags('Availability')
+@Controller('availability')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@ApiBearerAuth()
+export class AvailabilityController {
+  constructor(private readonly availability: AvailabilityService) {}
+
+  @Get()
+  @Roles(Role.PATIENT)
+  @ApiOperation({
+    summary: 'Find nearby branches that have a medicine in stock, ranked by distance and price',
+  })
+  findNearby(@Query() query: AvailabilityQueryDto) {
+    return this.availability.findNearby(query);
+  }
+
+  @Get('delivery-quote')
+  @Roles(Role.PATIENT)
+  @ApiOperation({ summary: 'Delivery fee and ETA estimate from a branch to the patient' })
+  deliveryQuote(@Query() query: DeliveryQuoteQueryDto) {
+    return this.availability.deliveryQuote(query);
+  }
+
+  @Patch('location')
+  @Roles(Role.PATIENT)
+  @ApiOperation({
+    summary: 'Store the patient’s last known location — only with explicit consent in the request',
+  })
+  updateLocation(@Req() req: any, @Body() dto: UpdateLocationDto) {
+    return this.availability.storeLocation(req.user.sub, dto);
+  }
+}

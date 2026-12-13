@@ -94,6 +94,17 @@ export class PharmaciesController {
     return this.pharmaciesService.getStats(req.user.sub);
   }
 
+
+  // Today — the owner's home in one call (orders, payment mix, branches, stock)
+  @Get('dashboard/today')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.PHARMACY)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Get today's orders, payment mix, branch and stock state" })
+  getToday(@Req() req: any) {
+    return this.pharmaciesService.getToday(req.user.sub);
+  }
+
   // Branch Manager Dashboard Statistics
   @Get('dashboard/branch-stats')
   @UseGuards(JwtAuthGuard, RolesGuard)
