@@ -12,9 +12,10 @@ import { PrismaService } from '../prisma/prisma.service';
  * exists only if quantity > 0 — an out-of-stock row is worse than no row.
  */
 
-const DELIVERY_BASE_FEE = 500; // RWF
-const DELIVERY_BASE_KM = 2;
-const DELIVERY_PER_KM = 250; // RWF per km beyond the base
+// Orders currently bill a flat 2,000 RWF delivery fee (orders.service.ts).
+// The quote must match what is charged, so pricing stays flat until the order
+// path moves to distance-based pricing. Distance is still used for the ETA.
+const DELIVERY_FLAT_FEE = 2000; // RWF — mirrors OrdersService
 const DELIVERY_MAX_KM = 15;
 const DELIVERY_BASE_MINUTES = 20;
 const DELIVERY_MINUTES_PER_KM = 5;
@@ -183,8 +184,7 @@ export class AvailabilityService {
       };
     }
 
-    const chargeableKm = Math.max(0, distanceKm - DELIVERY_BASE_KM);
-    const fee = Math.round((DELIVERY_BASE_FEE + chargeableKm * DELIVERY_PER_KM) / 50) * 50;
+    const fee = DELIVERY_FLAT_FEE;
     const etaMinutes = Math.round(DELIVERY_BASE_MINUTES + distanceKm * DELIVERY_MINUTES_PER_KM);
 
     return {
@@ -197,7 +197,7 @@ export class AvailabilityService {
       currency: 'RWF',
       etaMinutes,
       // Stated so the UI never presents this as a promise.
-      basis: 'estimate from straight-line distance; not a courier SLA',
+      basis: 'flat MVP delivery fee, matching what the order charges; ETA is estimated from straight-line distance',
     };
   }
 
