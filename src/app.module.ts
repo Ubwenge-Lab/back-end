@@ -109,6 +109,7 @@ import { ChatModule } from './chat/chat.module';
     HospitalsModule,
     AppointmentsModule,
     DoctorsModule,
+    AvailabilityModule, // doctor slots (GET /doctors/:id/slots)
     StockAvailabilityModule, // stock × geography (patient search)
     ReportsModule,
     DocumentsModule,
