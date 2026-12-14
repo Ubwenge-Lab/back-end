@@ -146,3 +146,86 @@ describe('changePassword revokes other sessions (F-S4)', () => {
     expect(notifications.disconnectUser).toHaveBeenCalledWith('u1');
   });
 });
+
+describe('changeBranchPassword revokes other sessions', () => {
+  const build = async (opts: { tempOk?: boolean } = {}) => {
+    const tempHash = await bcrypt.hash('Temp@1234', 4);
+    const userUpdate = jest.fn().mockResolvedValue({});
+    const branchUpdate = jest.fn().mockResolvedValue({});
+    const prisma: any = {
+      user: {
+        update: userUpdate,
+        findUnique: jest.fn().mockResolvedValue({ tokenVersion: 5 }),
+      },
+      branch: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'b1',
+          tempPasswordHash: tempHash,
+          branchStatus: 'APPROVED',
+        }),
+        update: branchUpdate,
+      },
+      $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
+    };
+    const usersService = {
+      findById: jest
+        .fn()
+        .mockResolvedValue({ id: 'u1', email: 'm@x.rw', role: 'BRANCH_MANAGER' }),
+    };
+    const jwt = { signAsync: jest.fn().mockResolvedValue('signed') };
+    const notifications = { disconnectUser: jest.fn() };
+    const service = new AuthService(
+      prisma,
+      jwt as any,
+      { get: jest.fn() } as any,
+      usersService as any,
+      {} as any,
+      {} as any,
+      notifications as any,
+      {} as any,
+      {} as any,
+    );
+    return { service, userUpdate, branchUpdate, jwt, notifications, prisma };
+  };
+  const dto = {
+    tempPassword: 'Temp@1234',
+    newPassword: 'New@12345',
+    confirmPassword: 'New@12345',
+  } as any;
+
+  it('bumps tokenVersion, clears the refresh token, re-issues tokens and drops sockets', async () => {
+    const { service, userUpdate, branchUpdate, jwt, notifications } = await build();
+    const res: any = await service.changeBranchPassword('u1', dto);
+
+    const first = userUpdate.mock.calls[0][0];
+    expect(first.data.tokenVersion).toEqual({ increment: 1 });
+    expect(first.data.refreshToken).toBeNull();
+    expect(first.data.password).toEqual(expect.any(String));
+    expect(branchUpdate.mock.calls[0][0].data).toEqual({
+      tempPasswordHash: null,
+      tempPasswordExpiry: null,
+    });
+    // response stays compatible and gains the new tokens
+    expect(res.message).toBe('Password changed successfully');
+    expect(res.accessToken).toBe('signed');
+    expect(res.refreshToken).toBe('signed');
+    const payloads = jwt.signAsync.mock.calls.map((c: any[]) => c[0]);
+    for (const p of payloads) {
+      expect(p.tv).toBe(5);
+      expect(p.status).toBe('APPROVED');
+    }
+    // the new refresh token is stored (hashed) after the revocation wrote null
+    const stored = userUpdate.mock.calls[1][0].data.refreshToken;
+    expect(stored).toEqual(expect.any(String));
+    expect(notifications.disconnectUser).toHaveBeenCalledWith('u1');
+  });
+
+  it('a wrong temporary password changes nothing and revokes nothing', async () => {
+    const { service, userUpdate, notifications } = await build();
+    await expect(
+      service.changeBranchPassword('u1', { ...dto, tempPassword: 'nope' }),
+    ).rejects.toThrow('Invalid temporary password');
+    expect(userUpdate).not.toHaveBeenCalled();
+    expect(notifications.disconnectUser).not.toHaveBeenCalled();
+  });
+});
