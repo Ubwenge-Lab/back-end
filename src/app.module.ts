@@ -6,6 +6,8 @@ import { APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ConfigModule } from '@nestjs/config';
+import { validateEnv } from './config/env.validation';
+import { HealthModule } from './health/health.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { OtpModule } from './otp/otp.module';
@@ -68,6 +70,7 @@ import { ChatModule } from './chat/chat.module';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
+      validate: validateEnv,
     }),
     // configure rate limiting: max 100 requests every 60,000 ms (1 minute) per IP
     ThrottlerModule.forRoot([
@@ -81,6 +84,7 @@ import { ChatModule } from './chat/chat.module';
     ScheduleModule.forRoot(),
     LoggerModule,
     PrismaModule,
+    HealthModule,
     AuthModule,
     OtpModule,
     UsersModule,

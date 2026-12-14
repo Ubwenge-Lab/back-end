@@ -19,6 +19,8 @@ export class QueryLoggerInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const request = context.switchToHttp().getRequest();
     const { method, url } = request;
+    // Health probes fire every few seconds; keep them out of the log.
+    if (/^\/(api\/)?health(\/|$|\?)/.test(url ?? '')) return next.handle();
     const start = Date.now();
 
     return next.handle().pipe(

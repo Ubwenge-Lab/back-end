@@ -105,6 +105,9 @@ async function bootstrap() {
     exposedHeaders: ['x-request-id'],
   });
 
+  // Run OnModuleDestroy / OnApplicationShutdown hooks (Prisma disconnect) on SIGTERM/SIGINT
+  app.enableShutdownHooks();
+
   // Global prefix
   app.setGlobalPrefix('api', { exclude: ['/'] });
 
