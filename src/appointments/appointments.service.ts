@@ -6,7 +6,9 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
+import { APP_EVENTS } from '../common/constants/events.constant';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   BookAppointmentDto,
@@ -23,6 +25,7 @@ export class AppointmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   // ========================================
@@ -450,6 +453,19 @@ export class AppointmentsService {
       },
       { timeout: 30000 },
     );
+
+    // The invoice is committed: let the claims listener create the insurance
+    // claim (insured patients only; the listener is idempotent per invoice).
+    // A claim failure must never fail an already-completed consultation.
+    if (invoice.insuranceCovered) {
+      try {
+        await this.eventEmitter.emitAsync(APP_EVENTS.INVOICE_CREATED, {
+          invoiceId: invoice.id,
+        });
+      } catch (error) {
+        console.error('Failed to dispatch insurance claim:', error);
+      }
+    }
 
     try {
       await this.notificationsService.create({
