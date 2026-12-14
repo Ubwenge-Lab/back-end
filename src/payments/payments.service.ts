@@ -33,6 +33,7 @@ import { CreateOrderDto } from '../orders/dto';
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
 import { Prisma, PaymentStatus, HospitalBillingStatus, InvoiceStatus } from '@prisma/client';
 import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
+import { obsMetrics } from '../observability/metrics';
 
 @Injectable()
 export class PaymentsService {
@@ -102,6 +103,8 @@ export class PaymentsService {
         insuranceVerified: dto.insuranceVerified || false,
       },
     });
+
+    obsMetrics.paymentInitiated();
 
     // Initialize payment based on method
     let paymentResponse;
@@ -329,6 +332,7 @@ export class PaymentsService {
         },
       });
 
+      obsMetrics.paymentSettled('failed');
       throw new BadRequestException('Payment verification failed');
     }
   }
@@ -362,6 +366,7 @@ export class PaymentsService {
         where: { id: payment.id, status: 'PENDING' },
         data: { status: 'FAILED' },
       });
+      obsMetrics.paymentSettled('failed');
       return { status: 'failed', message: 'Order marked as FAILED' };
     }
 
@@ -413,6 +418,7 @@ export class PaymentsService {
       message: `Your payment of ${data.amount} ${data.currency} was successful!`,
     });
 
+    obsMetrics.paymentSettled('success');
     return { status: 'success', message: 'Order marked as PAID' };
   }
 

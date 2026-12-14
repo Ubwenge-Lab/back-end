@@ -16,6 +16,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { StaffService } from '../staff/staff.service';
 import { CreateOrderDto, UpdateOrderStatusDto, CancelOrderDto } from './dto';
 import { FLAT_DELIVERY_FEE_RWF } from './orders.constants';
+import { obsMetrics } from '../observability/metrics';
 
 @Injectable()
 export class OrdersService {
@@ -258,6 +259,7 @@ export class OrdersService {
       console.error('Failed to send notifications:', notificationError);
     }
 
+    obsMetrics.orderCreated();
     return order;
   }
 

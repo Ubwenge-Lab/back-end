@@ -8,33 +8,12 @@ import {
 } from 'nest-winston';
 import * as winston from 'winston';
 import { getCorrelationId } from './correlation.storage';
+import { REDACTED, isSensitiveKey, redactDeep, redactString } from '../observability/redact';
 
-// Keys that should never appear in plain text in any log line
-// This means request bodies, response objects, error metadata, etc
-const SENSITIVE_KEYS = new Set([
-  'password',
-  'confirmPassword',
-  'newPassword', 'currentPassword', 'tempPassword', 'refreshToken', 'accessToken', 'token', 'authorization', 'secret', 'cookie', 'jwt', 'rdbCertificate', 'pharmacyLicense', 'businessRegistration', 'hospitalLicense',
-])
-
-// catching every object and replacing the sensitive field with [REDACTED]
-// A `depth` guard which prevents infinite loops on circular references
-function redactObject(obj: unknown, depth = 0): unknown {
-  if (depth > 5 || obj === null || obj === undefined)
-    return obj;
-  if (typeof obj !== 'object') return obj
-  if (Array.isArray(obj)) {
-    return obj.map((item) => redactObject(item, depth + 1))
-  }
-
-  const result: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-    result[key] = SENSITIVE_KEYS.has(key)
-      ? '[REDACTED]'
-      : redactObject(value, depth + 1)
-  }
-  return result
-}
+// Redaction rules live in ../observability/redact (shared with Sentry scrubbing).
+// Every object logged (message or metadata) is deep-copied with sensitive keys
+// (passwords, tokens, OTP/reset codes, auth headers, cookies, card/phone/ID numbers)
+// replaced by [REDACTED]. Matching is case-insensitive and recursive.
 
 // Custom format that injects correlationId into every log line
 const correlationFormat = winston.format((info) => {
@@ -44,9 +23,12 @@ const correlationFormat = winston.format((info) => {
 
 // Logic handling two cases: logger.log({password: '...'}) -> Object passed as message; Extra metadata fields on the log record
 
-const redactFormat = winston.format((info) => {
+export const redactFormat = winston.format((info) => {
+  if (typeof info.message === 'string') {
+    info.message = redactString(info.message);
+  }
   if (typeof info.message === 'object' && info.message !== null) {
-    info.message = redactObject(info.message) as string;
+    info.message = redactDeep(info.message) as string;
   }
 
   // Metadata redaction for keys present at the same level as message
@@ -54,10 +36,10 @@ const redactFormat = winston.format((info) => {
 
   for (const key of Object.keys(info)) {
     if (systemKeys.has(key)) continue;
-    if (SENSITIVE_KEYS.has(key)) {
-      (info as Record<string, unknown>)[key] = '[REDACTED]';
+    if (isSensitiveKey(key)) {
+      (info as Record<string, unknown>)[key] = REDACTED;
     } else {
-      (info as Record<string, unknown>)[key] = redactObject(
+      (info as Record<string, unknown>)[key] = redactDeep(
         (info as Record<string, unknown>)[key],
       )
     }

@@ -34,6 +34,7 @@ import {
   ActivateHospitalStaffDto,
 } from './dto';
 import { randomInt, randomBytes } from 'crypto';
+import { obsMetrics } from '../observability/metrics';
 
 // Small helper so `catch (error)` blocks can safely read a message off an
 // `unknown`-typed error without every call site needing its own type guard.
@@ -64,10 +65,12 @@ export class AuthService {
   async login(dto: LoginDto) {
     const user = await this.usersService.findByEmail(dto.email);
     if (!user) {
+      obsMetrics.loginFailure('invalid_credentials');
       throw new UnauthorizedException('Invalid credentials');
     }
 
     if (user.isActive === false) {
+      obsMetrics.loginFailure('inactive');
       throw new UnauthorizedException(
         'Your account has been deactivated. Please contact support.',
       );
@@ -75,6 +78,7 @@ export class AuthService {
 
     const isPasswordValid = await bcrypt.compare(dto.password, user.password);
     if (!isPasswordValid) {
+      obsMetrics.loginFailure('invalid_credentials');
       void this.auditService.log({
         actorEmail: dto.email,
         targetType: 'User',

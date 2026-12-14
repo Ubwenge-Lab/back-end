@@ -93,6 +93,11 @@ export function collectEnvProblems(env: Env): string[] {
     checkSecret(env, 'WEBHOOK_SECRET', 16, hardened, problems, false);
   }
 
+  // OTP_DEV_LOG writes one-time codes to the logs. It must be impossible in shared environments.
+  if (hardened && str(env, 'OTP_DEV_LOG').toLowerCase() === 'true') {
+    problems.push('OTP_DEV_LOG must not be enabled in staging or production (it would write one-time codes to the logs)');
+  }
+
   if (appEnv === 'production') {
     const secret = str(env, 'FLUTTERWAVE_SECRET_KEY');
     const pub = str(env, 'FLUTTERWAVE_PUBLIC_KEY');
