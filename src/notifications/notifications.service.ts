@@ -11,6 +11,11 @@ export class NotificationsService {
     private emailService: EmailService,
   ) {}
 
+  /** Drop a user's live notification sockets (their session was revoked). */
+  disconnectUser(userId: string) {
+    this.gateway.disconnectUser(userId);
+  }
+
   async create(data: any) {
     const notification = await this.prisma.notification.create({
       data: {

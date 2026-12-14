@@ -1,3 +1,4 @@
+import * as bcrypt from 'bcrypt';
 import { UnauthorizedException } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { StaffService } from '../staff/staff.service';
@@ -92,5 +93,56 @@ describe('session revocation wiring (Daybreak H)', () => {
       await service.updateStaff('mgr', 's1', { status: 'ACTIVE' } as any);
       expect(tx.user.update).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('changePassword revokes other sessions (F-S4)', () => {
+  it('bumps tokenVersion, clears the stored refresh token and returns a fresh pair', async () => {
+    const hash = await bcrypt.hash('Old@1234', 4);
+    const update = jest.fn().mockResolvedValue({});
+    const prisma: any = {
+      user: {
+        update,
+        findUnique: jest.fn().mockResolvedValue({ tokenVersion: 1 }),
+      },
+      hospitalStaff: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    const usersService = {
+      findById: jest.fn().mockResolvedValue({
+        id: 'u1',
+        email: 'u@x.rw',
+        role: 'PATIENT',
+        password: hash,
+      }),
+    };
+    const jwt = { signAsync: jest.fn().mockResolvedValue('signed') };
+    const notifications = { disconnectUser: jest.fn() };
+    const service = new AuthService(
+      prisma,
+      jwt as any,
+      { get: jest.fn() } as any,
+      usersService as any,
+      {} as any,
+      {} as any,
+      notifications as any,
+      {} as any,
+      {} as any,
+    );
+
+    const res: any = await service.changePassword('u1', {
+      currentPassword: 'Old@1234',
+      newPassword: 'New@12345',
+      confirmPassword: 'New@12345',
+    } as any);
+
+    const first = update.mock.calls[0][0];
+    expect(first.data.tokenVersion).toEqual({ increment: 1 });
+    expect(first.data.refreshToken).toBeNull();
+    expect(res.accessToken).toBe('signed');
+    expect(res.refreshToken).toBe('signed');
+    // the re-issued tokens carry the NEW version read after the bump
+    const payloads = jwt.signAsync.mock.calls.map((c: any[]) => c[0]);
+    for (const p of payloads) expect(p.tv).toBe(1);
+    expect(notifications.disconnectUser).toHaveBeenCalledWith('u1');
   });
 });

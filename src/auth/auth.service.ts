@@ -1053,9 +1053,17 @@ export class AuthService {
 
     const hashedPassword = await bcrypt.hash(dto.newPassword, 10);
 
+    // Revoke every other session: bumping tokenVersion invalidates all
+    // outstanding access AND refresh tokens (the JWT strategies compare `tv`),
+    // and the stored refresh token is cleared. The caller's own session is
+    // re-issued below so it keeps working.
     await this.prisma.user.update({
       where: { id: userId },
-      data: { password: hashedPassword, refreshToken: null },
+      data: {
+        password: hashedPassword,
+        refreshToken: null,
+        tokenVersion: { increment: 1 },
+      },
     });
 
     const hospitalStaff = await this.prisma.hospitalStaff.findFirst({
@@ -1069,7 +1077,21 @@ export class AuthService {
       });
     }
 
-    return { message: 'Password changed successfully!' };
+    // Fresh token pair for THIS session (carries the new tokenVersion).
+    const hospitalId = await this.getHospitalIdForUser(user.id, user.role);
+    const tokens = await this.generateTokens(
+      user.id,
+      user.email,
+      user.role,
+      user.pharmacy?.status,
+      hospitalId,
+    );
+    await this.updateRefreshToken(user.id, tokens.refreshToken);
+    // Drop live notification sockets of the old sessions; they cannot
+    // re-authenticate with the old token.
+    this.notificationsService.disconnectUser?.(user.id);
+
+    return { message: 'Password changed successfully!', ...tokens };
   }
 
   async changeBranchPassword(userId: string, dto: ChangeBranchPasswordDto) {
