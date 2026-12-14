@@ -37,7 +37,7 @@ function setup(refills: number) {
   };
   const service = new PrescriptionsService(
     prisma, {} as any, {} as any, {} as any,
-    { get: () => 'secret' } as any, {} as any, {} as any, {} as any, {} as any,
+    { get: () => 'secret' } as any, {} as any, {} as any, {} as any, {} as any, {} as any,
   );
   rx.verificationHash = (service as any).generatePrescriptionHash(
     'LIC', 'pat1', [{ name: 'X', dosage: '1', quantity: 1 }], rx.createdAt,
