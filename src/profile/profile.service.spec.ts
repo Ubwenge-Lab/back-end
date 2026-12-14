@@ -219,5 +219,35 @@ describe('ProfileService', () => {
       await svc.requestContactCode('u1', { phone: '+256700000000' });
       expect(spy).not.toHaveBeenCalled();
     });
+
+    describe('OTP_DEV_LOG guard', () => {
+      const saved = { ...process.env };
+      afterEach(() => {
+        process.env = { ...saved };
+      });
+
+      it.each([
+        ['staging', 'development'],
+        ['production', 'development'],
+        ['bogus', 'development'],
+        [undefined, 'production'],
+      ])('never logs the code when APP_ENV=%s (NODE_ENV=%s)', async (appEnv, nodeEnv) => {
+        process.env.OTP_DEV_LOG = 'true';
+        process.env.NODE_ENV = nodeEnv;
+        if (appEnv) process.env.APP_ENV = appEnv;
+        else delete process.env.APP_ENV;
+        const spy = jest.spyOn((svc as any).logger, 'log');
+        await svc.requestContactCode('u1', { phone: '+256700000000' });
+        expect(spy).not.toHaveBeenCalled();
+      });
+
+      it('still logs in development with OTP_DEV_LOG=true', async () => {
+        process.env.OTP_DEV_LOG = 'true';
+        process.env.APP_ENV = 'development';
+        const spy = jest.spyOn((svc as any).logger, 'log').mockImplementation();
+        await svc.requestContactCode('u1', { phone: '+256700000000' });
+        expect(spy).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });
