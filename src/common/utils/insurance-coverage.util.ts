@@ -26,3 +26,21 @@ export function splitInsuredAmount(
   const covered = Math.min(safeTotal, (safeTotal * pct) / 100);
   return { covered, patientShare: safeTotal - covered, pct };
 }
+
+/**
+ * Billing fields for a NEW hospital invoice, derived from the patient's
+ * insurance. Same rule as the consult invoice: covered only when the patient
+ * has a provider and a coverage above 0. Cash patients stay UNPAID and claim-free.
+ */
+export function insuredInvoiceFields(patient: {
+  insuranceProvider?: string | null;
+  insuranceCoverage?: unknown;
+}): { insuranceCovered: boolean; paymentStatus: 'INSURANCE_PENDING' | 'UNPAID' } {
+  const covered =
+    normalizeCoveragePct(patient.insuranceCoverage) > 0 &&
+    !!patient.insuranceProvider;
+  return {
+    insuranceCovered: covered,
+    paymentStatus: covered ? 'INSURANCE_PENDING' : 'UNPAID',
+  };
+}

@@ -5,6 +5,7 @@ import { PatientsService } from '../patients/patients.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MedicationsService } from '../medications/medications.service';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { StaffService } from '../staff/staff.service';
 import { HospitalsService } from '../hospitals/hospitals.service';
 import { OrdersService } from '../orders/orders.service';
@@ -22,6 +23,7 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
   let prismaMock: any;
   let triangulationServiceMock: any;
   let notificationsServiceMock: any;
+  let emitterMock: { emitAsync: jest.Mock };
 
   beforeEach(async () => {
     prismaMock = {
@@ -58,11 +60,14 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       order: { create: jest.fn() },
+      patient: { findUnique: jest.fn() },
+      insuranceClaim: { updateMany: jest.fn() },
     };
 
     triangulationServiceMock = {
       getNearbyPharmacies: jest.fn(),
     };
+    emitterMock = { emitAsync: jest.fn().mockResolvedValue([]) };
 
     notificationsServiceMock = {
       create: jest.fn().mockResolvedValue(true),
@@ -80,6 +85,7 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
         { provide: HospitalsService, useValue: {} },
         { provide: OrdersService, useValue: {} },
         { provide: TriangulationService, useValue: triangulationServiceMock },
+        { provide: EventEmitter2, useValue: emitterMock },
       ],
     }).compile();
 
@@ -260,6 +266,112 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
       });
       expect(response.summary.hospitalDispensed).toBe(1);
       expect(response.summary.routedToPharmacy).toBe(0);
+    });
+
+    describe('insurance claim for the encounter invoice', () => {
+      const stockAndMed = () => {
+        prismaMock.hospitalDrugStock.findMany.mockResolvedValue([
+          {
+            drugId: 'drug-1',
+            hospitalId: 'hospital-1',
+            quantity: 20,
+            unitPrice: 500,
+            drug: { brandName: 'Amoxicillin', genericName: 'Amoxicillin' },
+          },
+        ]);
+        prismaMock.prescriptionMedication.create.mockResolvedValue({
+          id: 'pm-1',
+          isHospitalMed: true,
+        });
+      };
+
+      it('new invoice for an insured patient is INSURANCE_PENDING and emits invoice.created once', async () => {
+        stockAndMed();
+        prismaMock.hospitalInvoice.findUnique.mockResolvedValue(null);
+        prismaMock.patient.findUnique.mockResolvedValue({
+          insuranceProvider: 'RSSB',
+          insuranceCoverage: 80,
+        });
+        prismaMock.hospitalInvoice.create.mockResolvedValue({
+          id: 'inv-new',
+          insuranceCovered: true,
+        });
+
+        await service.emitHospitalDigitalPrescription(doctorUserId, dto as any);
+
+        expect(prismaMock.hospitalInvoice.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            insuranceCovered: true,
+            paymentStatus: 'INSURANCE_PENDING',
+          }),
+        });
+        expect(emitterMock.emitAsync).toHaveBeenCalledTimes(1);
+        expect(emitterMock.emitAsync).toHaveBeenCalledWith('invoice.created', {
+          invoiceId: 'inv-new',
+        });
+      });
+
+      it('new invoice for a cash patient stays UNPAID and emits nothing', async () => {
+        stockAndMed();
+        prismaMock.hospitalInvoice.findUnique.mockResolvedValue(null);
+        prismaMock.patient.findUnique.mockResolvedValue({
+          insuranceProvider: null,
+          insuranceCoverage: 0,
+        });
+        prismaMock.hospitalInvoice.create.mockResolvedValue({
+          id: 'inv-new',
+          insuranceCovered: false,
+        });
+
+        await service.emitHospitalDigitalPrescription(doctorUserId, dto as any);
+
+        expect(prismaMock.hospitalInvoice.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            insuranceCovered: false,
+            paymentStatus: 'UNPAID',
+          }),
+        });
+        expect(emitterMock.emitAsync).not.toHaveBeenCalled();
+      });
+
+      it('an existing insured invoice is not re-emitted; its open claim amount follows the new total', async () => {
+        stockAndMed();
+        prismaMock.hospitalInvoice.findUnique.mockResolvedValue({
+          id: 'inv-1',
+          totalAmount: 10000,
+          insuranceCovered: true,
+          patient: { insuranceCoverage: 80 },
+          insuranceClaim: { id: 'claim-1', status: 'PENDING' },
+        });
+
+        await service.emitHospitalDigitalPrescription(doctorUserId, dto as any);
+
+        expect(emitterMock.emitAsync).not.toHaveBeenCalled();
+        expect(prismaMock.insuranceClaim.updateMany).toHaveBeenCalledWith({
+          where: { id: 'claim-1', status: 'PENDING' },
+          data: { claimAmount: 8000 },
+        });
+      });
+
+      it('a claim dispatch failure never fails the prescription', async () => {
+        stockAndMed();
+        prismaMock.hospitalInvoice.findUnique.mockResolvedValue(null);
+        prismaMock.patient.findUnique.mockResolvedValue({
+          insuranceProvider: 'RSSB',
+          insuranceCoverage: 80,
+        });
+        prismaMock.hospitalInvoice.create.mockResolvedValue({
+          id: 'inv-new',
+          insuranceCovered: true,
+        });
+        emitterMock.emitAsync.mockRejectedValue(new Error('boom'));
+
+        const res = await service.emitHospitalDigitalPrescription(
+          doctorUserId,
+          dto as any,
+        );
+        expect(res.summary.totalDrugs).toBe(1);
+      });
     });
 
     it('should route to 10km external pharmacy when hospital stock is out-of-stock', async () => {
@@ -782,6 +894,7 @@ describe('PrescriptionsService', () => {
         { provide: HospitalsService, useValue: {} },
         { provide: OrdersService, useValue: ordersService },
         { provide: TriangulationService, useValue: {} },
+        { provide: EventEmitter2, useValue: { emitAsync: jest.fn() } },
       ],
     }).compile();
 
