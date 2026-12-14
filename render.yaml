@@ -1,0 +1,40 @@
+# Render Blueprint: STAGING API. Production is a separate service and is not defined here.
+# Create it with: Render dashboard -> New -> Blueprint -> pick this repo and the `dev` branch.
+# Values marked sync:false are asked for once in the dashboard and are never stored in git.
+services:
+  - type: web
+    name: evuze-api-staging
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    branch: dev
+    autoDeploy: true            # every merge into dev redeploys
+    region: virginia            # same region as the Neon database (us-east-1)
+    plan: free                  # sleeps when idle (about 50s cold start); raise to starter for demos
+    healthCheckPath: /api/health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_ENV
+        value: staging
+      - key: DATABASE_URL       # Neon POOLED connection string (host contains -pooler)
+        sync: false
+      - key: DIRECT_URL         # Neon DIRECT connection string (no -pooler); used for migrations
+        sync: false
+      - key: FRONTEND_URL       # the staging Vercel URL, comma-separated if several
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: JWT_EXPIRATION
+        value: 15m
+      - key: JWT_REFRESH_EXPIRATION
+        value: 7d
+      - key: SENTRY_DSN
+        sync: false
+      - key: SENTRY_TRACES_SAMPLE_RATE
+        value: "0.1"
