@@ -1,0 +1,72 @@
+// OpenTelemetry bootstrap. Does nothing unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
+// Standard OTEL_* variables are honoured by the SDK and exporters themselves
+// (OTEL_EXPORTER_OTLP_HEADERS carries the Grafana token; it is never read or logged here).
+
+import type { NodeSDK } from '@opentelemetry/sdk-node';
+import { HEALTH_PATH, otelEnabled, resolveAppEnvName } from './config';
+
+export interface StartOtelOptions {
+  /** Extra span processors / propagators etc. contributed by Sentry when it is enabled. */
+  sentry?: boolean;
+}
+
+let sdk: NodeSDK | null = null;
+
+export function isOtelRunning(): boolean {
+  return sdk !== null;
+}
+
+/** Starts the SDK when configured. Returns null (and loads nothing heavy) when disabled. */
+export function startOtel(env: NodeJS.ProcessEnv = process.env): NodeSDK | null {
+  if (!otelEnabled(env) || sdk) return sdk;
+
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  // Lazy requires keep startup identical when disabled.
+  const { NodeSDK } = require('@opentelemetry/sdk-node') as typeof import('@opentelemetry/sdk-node');
+  const { OTLPTraceExporter } = require('@opentelemetry/exporter-trace-otlp-proto') as typeof import('@opentelemetry/exporter-trace-otlp-proto');
+  const { OTLPMetricExporter } = require('@opentelemetry/exporter-metrics-otlp-proto') as typeof import('@opentelemetry/exporter-metrics-otlp-proto');
+  const { PeriodicExportingMetricReader } = require('@opentelemetry/sdk-metrics') as typeof import('@opentelemetry/sdk-metrics');
+  const { HttpInstrumentation } = require('@opentelemetry/instrumentation-http') as typeof import('@opentelemetry/instrumentation-http');
+  const { ExpressInstrumentation } = require('@opentelemetry/instrumentation-express') as typeof import('@opentelemetry/instrumentation-express');
+  const { NestInstrumentation } = require('@opentelemetry/instrumentation-nestjs-core') as typeof import('@opentelemetry/instrumentation-nestjs-core');
+  const { PgInstrumentation } = require('@opentelemetry/instrumentation-pg') as typeof import('@opentelemetry/instrumentation-pg');
+  const { resourceFromAttributes } = require('@opentelemetry/resources') as typeof import('@opentelemetry/resources');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  const resource = resourceFromAttributes({
+    'service.name': env.OTEL_SERVICE_NAME?.trim() || 'evuze-api',
+    'deployment.environment': resolveAppEnvName(env),
+    ...(env.RENDER_GIT_COMMIT || env.GIT_SHA
+      ? { 'service.version': (env.RENDER_GIT_COMMIT || env.GIT_SHA) as string }
+      : {}),
+  });
+
+  const interval = Number(env.OTEL_METRIC_EXPORT_INTERVAL);
+  sdk = new NodeSDK({
+    resource,
+    traceExporter: new OTLPTraceExporter(),
+    metricReaders: [
+      new PeriodicExportingMetricReader({
+        exporter: new OTLPMetricExporter(),
+        exportIntervalMillis: Number.isFinite(interval) && interval >= 1000 ? interval : 30000,
+      }),
+    ],
+    instrumentations: [
+      new HttpInstrumentation({
+        // Never trace health probes.
+        ignoreIncomingRequestHook: (req) => HEALTH_PATH.test(req.url ?? ''),
+      }),
+      new ExpressInstrumentation(),
+      new NestInstrumentation(),
+      new PgInstrumentation(),
+    ],
+  });
+  sdk.start();
+
+  const shutdown = () => {
+    sdk?.shutdown().catch(() => undefined);
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('beforeExit', shutdown);
+  return sdk;
+}

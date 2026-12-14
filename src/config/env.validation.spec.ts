@@ -79,6 +79,14 @@ describe('collectEnvProblems', () => {
     expect(collectEnvProblems({ ...hardened, NODE_ENV: 'production', APP_ENV: 'staging' })).toEqual([]);
   });
 
+  it('OTP_DEV_LOG is forbidden in staging and production, allowed in dev/test', () => {
+    for (const appEnv of ['staging', 'production']) {
+      const p = collectEnvProblems({ ...hardened, ...prodPay, APP_ENV: appEnv, OTP_DEV_LOG: 'true' });
+      expect(p.join()).toMatch(/OTP_DEV_LOG must not be enabled/);
+    }
+    expect(collectEnvProblems({ ...base, NODE_ENV: 'development', OTP_DEV_LOG: 'true' })).toEqual([]);
+    expect(collectEnvProblems({ ...hardened, APP_ENV: 'staging', OTP_DEV_LOG: 'false' })).toEqual([]);
+  });
   it('rejects identical JWT secrets in hardened envs', () => {
     expect(
       collectEnvProblems({ ...hardened, APP_ENV: 'staging', JWT_REFRESH_SECRET: STRONG }),

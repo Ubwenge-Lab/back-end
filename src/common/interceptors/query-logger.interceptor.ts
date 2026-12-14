@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
+import { pathOnly, redactString } from '../../observability/redact';
 
 // Production threshold (Render → Supabase same region): 500ms
 // Development threshold (localhost → remote Supabase): 2000ms
@@ -18,9 +19,11 @@ export class QueryLoggerInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const request = context.switchToHttp().getRequest();
-    const { method, url } = request;
+    const { method } = request;
+    const url = pathOnly(request.url);
+    const rawUrl: string = request.url ?? '';
     // Health probes fire every few seconds; keep them out of the log.
-    if (/^\/(api\/)?health(\/|$|\?)/.test(url ?? '')) return next.handle();
+    if (/^\/(api\/)?health(\/|$|\?)/.test(rawUrl)) return next.handle();
     const start = Date.now();
 
     return next.handle().pipe(
@@ -33,7 +36,7 @@ export class QueryLoggerInterceptor implements NestInterceptor {
         error: (err) => {
           const ms = Date.now() - start;
           this.logger.error(
-            `${method} ${url} → ${ms}ms [ERROR: ${err?.message ?? err}]`,
+            `${method} ${url} → ${ms}ms [ERROR: ${redactString(String(err?.message ?? err))}]`,
           );
         },
       }),
