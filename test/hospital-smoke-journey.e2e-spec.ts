@@ -167,6 +167,16 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
         isAvailable: true,
       },
     });
+    // Booking needs a real slot (appointments.service): a shift on that weekday, on the 30-minute grid.
+    // The smoke doctor works every day so the test does not depend on what day CI runs.
+    await prisma.doctorSchedule.createMany({
+      data: [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+        doctorId: doctor.id,
+        dayOfWeek,
+        startTime: '00:00',
+        endTime: '23:59',
+      })),
+    });
 
     receptionistUser = await prisma.user.create({
       data: {
@@ -306,7 +316,8 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
         .set('Authorization', `Bearer ${patientToken}`)
         .send({
           doctorId: doctor.id,
-          date: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          // next 30-minute grid slot at least an hour from now
+          date: new Date(Math.ceil((Date.now() + 60 * 60 * 1000) / (30 * 60 * 1000)) * 30 * 60 * 1000).toISOString(),
           reason: 'Smoke test consultation',
           type: 'IN_PERSON',
         })
