@@ -68,6 +68,9 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Test scripts
 scripts/*
 !scripts/cleanup-staging.ts
+!scripts/backup-db.sh
+!scripts/restore-drill.sh
+!scripts/export-openapi.ts
 scratch/
 src/prisma/backup-data.ts
 src/prisma/data-backup.json
