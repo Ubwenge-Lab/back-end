@@ -51,8 +51,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run Prisma db push
-        run: npx prisma db push --accept-data-loss
+      # Build the database exactly the way a deploy does: from the migration files, on an empty database.
+      - name: Apply migrations (prisma migrate deploy)
+        run: npx prisma migrate deploy
+
+      # Fails the build if schema.prisma changed without a migration (the database would drift from the code).
+      - name: Check migrations match schema.prisma
+        run: npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel src/prisma/schema.prisma --exit-code
 
       - name: "Flush stale test data (safe: NODE_ENV=test, fresh CI database)"
         run: npx ts-node scripts/cleanup-staging.ts --confirm
