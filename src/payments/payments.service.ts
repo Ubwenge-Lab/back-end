@@ -31,7 +31,8 @@ import {
 } from './dto/hospital-payment-webhook.dto';
 import { CreateOrderDto } from '../orders/dto';
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
-import { Prisma, PaymentStatus, HospitalBillingStatus, InvoiceStatus } from '@prisma/client';
+import { Prisma, PaymentStatus, HospitalBillingStatus, InvoiceStatus, ClaimStatus } from '@prisma/client';
+import { isPatientShareSettled } from '../common/utils/hospital-settlement.util';
 import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
 import { obsMetrics } from '../observability/metrics';
 
@@ -863,6 +864,17 @@ export class PaymentsService {
   // ========================================
 
   async processHospitalPaymentWebhook(dto: HospitalPaymentWebhookDto) {
+    const result = await this.runHospitalPaymentWebhook(dto);
+    // Counted after the transaction commits; a replay on an already paid invoice is not a new settlement.
+    if (result.status === 'success' && result.message !== 'Invoice already paid') {
+      obsMetrics.paymentSettled('success');
+    } else if (result.status === 'failed') {
+      obsMetrics.paymentSettled('failed');
+    }
+    return result;
+  }
+
+  private async runHospitalPaymentWebhook(dto: HospitalPaymentWebhookDto) {
     return this.prisma.$transaction(
       async (tx) => {
         const invoice = await tx.hospitalInvoice.findUnique({
@@ -1042,6 +1054,12 @@ export class PaymentsService {
    * Simulated sandbox webhook callback processing workflow
    */
   async handleMockWebhookCallback(dto: MockWebhookDto) {
+    const result = await this.runMockWebhookCallback(dto);
+    obsMetrics.paymentSettled(dto.status === 'SUCCESS' ? 'success' : 'failed');
+    return result;
+  }
+
+  private async runMockWebhookCallback(dto: MockWebhookDto) {
     return await this.prisma.$transaction(async (tx) => {
       const payment = await tx.hospitalPayment.findUnique({
         where: { id: dto.transactionReference },
@@ -1072,15 +1090,46 @@ export class PaymentsService {
         });
 
         if (associatedCoreInvoice && associatedCoreInvoice.appointmentId) {
-          await tx.hospitalInvoice.update({
+          const hospitalInvoice = await tx.hospitalInvoice.findUnique({
             where: { appointmentId: associatedCoreInvoice.appointmentId },
-            data: { paymentStatus: HospitalBillingStatus.PAID },
+            include: {
+              insuranceClaim: { select: { status: true } },
+              patient: { select: { insuranceCoverage: true } },
+            },
           });
 
-          await tx.invoice.update({
-            where: { id: associatedCoreInvoice.id },
-            data: { status: InvoiceStatus.PAID },
-          });
+          if (hospitalInvoice) {
+            // Cash invoice: this payment settles everything. Insured invoice: it
+            // settles only the patient's share; the invoice is PAID once the
+            // insurer's claim is also PAID, otherwise it stays INSURANCE_PENDING
+            // (or PARTIAL after a short-paid claim) and the core ledger row
+            // records the patient part as PARTIAL.
+            const patientSettled = await isPatientShareSettled(tx, {
+              appointmentId: associatedCoreInvoice.appointmentId,
+              totalAmount: hospitalInvoice.totalAmount,
+              insuranceCovered: hospitalInvoice.insuranceCovered,
+              patientCoverage: hospitalInvoice.patient.insuranceCoverage,
+            });
+            const insurerSettled =
+              !hospitalInvoice.insuranceCovered ||
+              hospitalInvoice.insuranceClaim?.status === ClaimStatus.PAID;
+            const fullySettled = patientSettled && insurerSettled;
+
+            if (fullySettled) {
+              await tx.hospitalInvoice.update({
+                where: { id: hospitalInvoice.id },
+                data: { paymentStatus: HospitalBillingStatus.PAID },
+              });
+            }
+            await tx.invoice.update({
+              where: { id: associatedCoreInvoice.id },
+              data: {
+                status: fullySettled
+                  ? InvoiceStatus.PAID
+                  : InvoiceStatus.PARTIAL,
+              },
+            });
+          }
         }
       }
 

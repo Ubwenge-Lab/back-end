@@ -57,6 +57,7 @@
     "@opentelemetry/sdk-node": "^0.223.2",
     "@opentelemetry/semantic-conventions": "^1.45.0",
     "@prisma/client": "^6.19.2",
+    "@prisma/instrumentation": "^6.19.2",
     "@sentry/nestjs": "^10.64.0",
     "@sentry/profiling-node": "^10.64.0",
     "anthropic-ai": "^0.0.10",

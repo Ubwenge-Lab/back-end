@@ -23,6 +23,10 @@ import { StaffDirectUploadPrescriptionDto } from './dto/staff-direct-upload.dto'
 import * as bcrypt from 'bcrypt';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { APP_EVENTS } from '../common/constants/events.constant';
+import { insuredInvoiceFields } from '../common/utils/insurance-coverage.util';
+import { refreshPendingClaimAmount } from '../claims/claim-amount.util';
 import axios from 'axios';
 import {
   AppointmentStatus,
@@ -65,6 +69,7 @@ export class PrescriptionsService {
     private hospitalsService: HospitalsService,
     private triangulationService: TriangulationService,
     private ordersService: OrdersService,
+    private eventEmitter: EventEmitter2,
   ) {
     // Initialize Google Gemini AI
     const apiKey = this.configService.get<string>('GEMINI_API_KEY');
@@ -1096,7 +1101,8 @@ Do not include any explanation, only the JSON array.`,
     doctorUserId: string,
     dto: HospitalIssuePrescriptionDto,
   ) {
-    return this.prisma.$transaction(
+    let newInsuredInvoiceId: string | null = null;
+    const result = await this.prisma.$transaction(
       async (tx) => {
         // Resolve doctor
         const doctor = await tx.doctor.findUnique({
@@ -1207,14 +1213,22 @@ Do not include any explanation, only the JSON array.`,
           where: { appointmentId: dto.appointmentId },
         });
         if (!invoice) {
+          const insuredPatient = await tx.patient.findUnique({
+            where: { id: patientId },
+            select: { insuranceProvider: true, insuranceCoverage: true },
+          });
           invoice = await tx.hospitalInvoice.create({
             data: {
               appointmentId: dto.appointmentId,
               patientId: patientId,
               hospitalId: hospitalId,
               totalAmount: 0,
+              ...insuredInvoiceFields(insuredPatient ?? {}),
             },
           });
+          if (invoice.insuranceCovered) {
+            newInsuredInvoiceId = invoice.id;
+          }
         }
 
         const prescriptionMeds: PrescriptionMedication[] = [];
@@ -1361,6 +1375,8 @@ Do not include any explanation, only the JSON array.`,
               },
             },
           });
+          // An existing insured invoice grew: keep its open claim in step.
+          await refreshPendingClaimAmount(tx, invoice.id);
         }
 
         return {
@@ -1379,6 +1395,24 @@ Do not include any explanation, only the JSON array.`,
       },
       { timeout: 20000 },
     );
+
+    // The encounter invoice was created here for an insured patient and is
+    // committed: let the claims listener open the claim (idempotent per
+    // invoice). A claim failure must never fail the prescription.
+    if (newInsuredInvoiceId) {
+      try {
+        await this.eventEmitter.emitAsync(APP_EVENTS.INVOICE_CREATED, {
+          invoiceId: newInsuredInvoiceId,
+        });
+      } catch (error) {
+        this.logger.error(
+          `Failed to dispatch insurance claim for invoice ${newInsuredInvoiceId}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+    return result;
   }
 
   // ========================================
