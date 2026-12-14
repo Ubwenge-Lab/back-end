@@ -48,6 +48,14 @@ export class OrdersController {
     return this.ordersService.findByPharmacy(req.user.sub, status);
   }
 
+  // Delivery quote: single source of truth for the flat delivery fee so the
+  // frontend never hardcodes it. MUST be before :id route.
+  @Get('quote')
+  @ApiOperation({ summary: 'Get delivery fee quote for a fulfilment type' })
+  getQuote(@Query('type') type?: string) {
+    return this.ordersService.getQuote(type);
+  }
+
   // Get order by ID
   @Get(':id')
   @ApiOperation({ summary: 'Get order by ID' })

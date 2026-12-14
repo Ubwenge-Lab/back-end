@@ -106,9 +106,19 @@ export class PaymentsController {
 
 
   @Post('checkout-session')
+  @Roles(
+    Role.PATIENT,
+    Role.RECEPTIONIST,
+    Role.CASHIER,
+    Role.HOSPITAL_ADMIN,
+    Role.SUPER_ADMIN,
+  )
   @HttpCode(HttpStatus.CREATED)
-  createSession(@Body() dto: CreateCheckoutSessionDto) {
-    return this.paymentsService.createCheckoutSession(dto);
+  createSession(@Body() dto: CreateCheckoutSessionDto, @Req() req: any) {
+    return this.paymentsService.createCheckoutSession(dto, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
   }
 
   @Post('webhook/mock-callback')

@@ -30,6 +30,7 @@ import {
   HospitalPaymentWebhookStatus,
 } from './dto/hospital-payment-webhook.dto';
 import { CreateOrderDto } from '../orders/dto';
+import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
 import { Prisma, PaymentStatus, HospitalBillingStatus, InvoiceStatus } from '@prisma/client';
 import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
 
@@ -892,26 +893,72 @@ export class PaymentsService {
   /**
    * Generates a pending mock checkout session and locks out duplicate attempts
    */
-  async createCheckoutSession(dto: CreateCheckoutSessionDto) {
+  async createCheckoutSession(
+    dto: CreateCheckoutSessionDto,
+    actor: { userId: string; role: string },
+  ) {
     return await this.prisma.$transaction(async (tx) => {
       const hospitalInvoice = await tx.hospitalInvoice.findUnique({
         where: { id: dto.invoiceId },
+        include: {
+          items: true,
+          patient: { select: { id: true, userId: true, insuranceCoverage: true } },
+        },
       });
 
       if (!hospitalInvoice) {
         throw new NotFoundException(`Hospital invoice with ID ${dto.invoiceId} not found`);
       }
 
+      await this.assertCanPayHospitalInvoice(tx, hospitalInvoice, actor);
+
       if (hospitalInvoice.paymentStatus === HospitalBillingStatus.PAID) {
         throw new BadRequestException('This invoice has already been fully paid');
       }
 
-      const coreInvoice = await tx.invoice.findFirst({
+      if (!hospitalInvoice.appointmentId) {
+        throw new BadRequestException(
+          'Checkout sessions are only available for consultation invoices',
+        );
+      }
+
+      // The patient can only be asked for their own share of the invoice.
+      const total = Number(hospitalInvoice.totalAmount);
+      const expectedAmount = hospitalInvoice.insuranceCovered
+        ? splitInsuredAmount(total, hospitalInvoice.patient.insuranceCoverage)
+            .patientShare
+        : total;
+      if (Math.abs(dto.amount - expectedAmount) > 0.01) {
+        throw new BadRequestException(
+          `Amount must equal the outstanding patient balance of ${expectedAmount}`,
+        );
+      }
+
+      // Hospital consult invoices are created as HospitalInvoice only; the
+      // payment ledger (HospitalPayment) is keyed to the core Invoice. Create
+      // the mirror on first checkout (unique per appointment, so idempotent).
+      let coreInvoice = await tx.invoice.findFirst({
         where: { appointmentId: hospitalInvoice.appointmentId },
       });
-
       if (!coreInvoice) {
-        throw new NotFoundException(`Associated core Invoice mapping for appointment context not found`);
+        coreInvoice = await tx.invoice.create({
+          data: {
+            hospitalId: hospitalInvoice.hospitalId,
+            patientId: hospitalInvoice.patientId,
+            appointmentId: hospitalInvoice.appointmentId,
+            totalAmount: hospitalInvoice.totalAmount,
+            status: InvoiceStatus.UNPAID,
+            dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            items: {
+              create: hospitalInvoice.items.map((item) => ({
+                description: item.description,
+                quantity: item.quantity,
+                unitPrice: item.unitCost,
+                subtotal: item.subtotal,
+              })),
+            },
+          },
+        });
       }
 
       const existingPayment = await tx.hospitalPayment.findFirst({
@@ -944,6 +991,45 @@ export class PaymentsService {
         status: loggedPayment.status,
       };
     });
+  }
+
+  /**
+   * Only the invoice's own patient, or staff/admin of the invoice's hospital,
+   * may open a payment session on it.
+   */
+  private async assertCanPayHospitalInvoice(
+    tx: Prisma.TransactionClient,
+    invoice: { hospitalId: string; patient: { userId: string } },
+    actor: { userId: string; role: string },
+  ) {
+    const deny = () => new ForbiddenException('You cannot pay this invoice');
+
+    switch (actor.role) {
+      case 'PATIENT':
+        if (invoice.patient.userId !== actor.userId) throw deny();
+        return;
+      case 'SUPER_ADMIN':
+        return;
+      case 'HOSPITAL_ADMIN': {
+        const hospital = await tx.hospital.findFirst({
+          where: { userId: actor.userId },
+          select: { id: true },
+        });
+        if (hospital?.id !== invoice.hospitalId) throw deny();
+        return;
+      }
+      case 'RECEPTIONIST':
+      case 'CASHIER': {
+        const staff = await tx.hospitalStaff.findFirst({
+          where: { userId: actor.userId },
+          select: { hospitalId: true },
+        });
+        if (staff?.hospitalId !== invoice.hospitalId) throw deny();
+        return;
+      }
+      default:
+        throw deny();
+    }
   }
 
   /**

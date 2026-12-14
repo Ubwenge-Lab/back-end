@@ -15,6 +15,7 @@ import { MedicationsService } from '../medications/medications.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StaffService } from '../staff/staff.service';
 import { CreateOrderDto, UpdateOrderStatusDto, CancelOrderDto } from './dto';
+import { FLAT_DELIVERY_FEE_RWF } from './orders.constants';
 
 @Injectable()
 export class OrdersService {
@@ -32,6 +33,16 @@ export class OrdersService {
   // ========================================
   // CREATE ORDER (Patient places order)
   // ========================================
+
+  getQuote(type?: string) {
+    const isDelivery = type === 'DELIVERY';
+    return {
+      type: isDelivery ? 'DELIVERY' : 'PICKUP',
+      deliveryFee: isDelivery ? FLAT_DELIVERY_FEE_RWF : 0,
+      flatDeliveryFee: FLAT_DELIVERY_FEE_RWF,
+      currency: 'RWF',
+    };
+  }
 
   async create(userId: string, dto: CreateOrderDto) {
     // Resolve patient: self-ordering patient or POS staff providing patientId
@@ -155,7 +166,7 @@ export class OrdersService {
 
           // For MVP, use fixed delivery zones
           // In production, calculate based on actual coordinates
-          deliveryFee = 2000; // Fixed delivery fee for MVP
+          deliveryFee = FLAT_DELIVERY_FEE_RWF; // Fixed delivery fee for MVP
           deliveryZone = 'Zone 1';
         }
 
