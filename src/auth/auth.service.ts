@@ -1117,10 +1117,17 @@ export class AuthService {
 
     const hashedPassword = await bcrypt.hash(dto.newPassword, 12);
 
+    // Same revocation as changePassword: bumping tokenVersion invalidates every
+    // outstanding access and refresh token (the temp-password session included),
+    // the stored refresh token is cleared, and this session is re-issued below.
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: userId },
-        data: { password: hashedPassword },
+        data: {
+          password: hashedPassword,
+          refreshToken: null,
+          tokenVersion: { increment: 1 },
+        },
       }),
       this.prisma.branch.update({
         where: { id: branch.id },
@@ -1128,7 +1135,22 @@ export class AuthService {
       }),
     ]);
 
-    return { message: 'Password changed successfully' };
+    const user = await this.usersService.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+    // Fresh token pair for THIS session (carries the new tokenVersion); the
+    // payload matches what login issues for a branch manager.
+    const tokens = await this.generateTokens(
+      user.id,
+      user.email,
+      user.role,
+      branch.branchStatus,
+    );
+    await this.updateRefreshToken(user.id, tokens.refreshToken);
+    this.notificationsService.disconnectUser?.(user.id);
+
+    return { message: 'Password changed successfully', ...tokens };
   }
 
   async uploadBranchLicense(userId: string, licenseUrl: string) {
