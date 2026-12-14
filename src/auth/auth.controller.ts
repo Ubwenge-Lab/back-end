@@ -35,10 +35,11 @@ import { AuditService } from '../audit/audit.service';
 
 // IMPORTS FOR SECURITY THROTTLING
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
+import { authLimit } from '../common/throttling/throttle.config';
 
 @ApiTags('Authentication')
 @Controller('auth')
-@Throttle({ default: { limit: 5, ttl: 60000 } }) // Limit to 5 requests per 1 minute for all routes in this controller
+@Throttle({ default: { limit: () => authLimit(), ttl: 60000 } }) // Limit to 5 requests per 1 minute for all routes in this controller
 export class AuthController {
   constructor(
     private authService: AuthService,

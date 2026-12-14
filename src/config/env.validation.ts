@@ -109,6 +109,12 @@ export function collectEnvProblems(env: Env): string[] {
     }
   }
 
+  // REDIS_URL is optional: shared rate-limit counters when set, in-memory otherwise.
+  const redisUrl = str(env, 'REDIS_URL');
+  if (redisUrl && !/^rediss?:\/\//i.test(redisUrl)) {
+    problems.push('REDIS_URL must start with redis:// or rediss://');
+  }
+
   if (appEnv === 'production') {
     const secret = str(env, 'FLUTTERWAVE_SECRET_KEY');
     const pub = str(env, 'FLUTTERWAVE_PUBLIC_KEY');

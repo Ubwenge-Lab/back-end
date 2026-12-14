@@ -8,6 +8,7 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { otpLimit } from '../common/throttling/throttle.config';
 
 import { OtpService } from './otp.service';
 import { RequestOtpDto, ResendOtpDto, VerifyOtpDto } from './dto/otp.dto';
@@ -17,7 +18,7 @@ import { RequestOtpDto, ResendOtpDto, VerifyOtpDto } from './dto/otp.dto';
 // Tighter than the 5/min the auth controller uses: each request here can cost
 // real money once an SMS provider is wired in, and the per-account cooldown
 // inside the service is a separate, complementary gate.
-@Throttle({ default: { limit: 3, ttl: 60000 } })
+@Throttle({ default: { limit: () => otpLimit(), ttl: 60000 } })
 export class OtpController {
   constructor(private readonly otpService: OtpService) {}
 
