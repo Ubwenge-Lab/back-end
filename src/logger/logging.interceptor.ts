@@ -28,6 +28,10 @@ export class LoggingInterceptor implements NestInterceptor {
     }
 
     const req = context.switchToHttp().getRequest<Request>();
+    // Probes hit every few seconds; keep them out of the request log.
+    if (/^\/(api\/)?health(\/|$|\?)/.test(req.originalUrl || req.url || '')) {
+      return next.handle();
+    }
     const res = context.switchToHttp().getResponse<Response>();
     const { method } = req;
     const route = routeTemplate(req);

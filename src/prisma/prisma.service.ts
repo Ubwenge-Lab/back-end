@@ -69,12 +69,17 @@ export class PrismaService
   }
 
   async onModuleDestroy() {
-    await this.$disconnect();
-    console.log('❌ Database disconnected');
-
-    if (this.replicaClient) {
-      await this.replicaClient.$disconnect();
+    // Close the replica pool first, then the primary. A failure on one must
+    // not leave the other connection open during graceful shutdown.
+    try {
+      if (this.replicaClient) {
+        await this.replicaClient.$disconnect();
+      }
+    } catch (err) {
+      logger.warn(`Read-replica disconnect failed: ${(err as Error).message}`);
     }
+    await this.$disconnect();
+    logger.log('Database disconnected');
   }
 
   async cleanDatabase() {
