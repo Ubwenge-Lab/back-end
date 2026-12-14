@@ -28,10 +28,10 @@ the Grafana Cloud and Sentry accounts and pastes the values into the Render dash
 
 - Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. When off, none of the SDK packages are loaded.
 - Resource: `service.name=evuze-api` (override with `OTEL_SERVICE_NAME`), `deployment.environment=<APP_ENV>`, `service.version` from the commit variable if present.
-- Auto instrumentation is limited to `http`, `express`, `nestjs-core` and `pg` (no `fs`, no meta package). Requests to `/health/*` and `/api/health/*` are not traced.
+- Auto instrumentation is limited to `http`, `express`, `nestjs-core`, `pg` and `@prisma/instrumentation` (no `fs`, no meta package). Requests to `/health/*` and `/api/health/*` are not traced.
 - The HTTP server duration histogram (`http.server.duration`, or `http.server.request.duration` depending on the instrumentation semantic-convention version) comes from the http instrumentation.
 - Custom counters (labels are a closed set, never ids): `evuze_orders_created_total`, `evuze_payments_initiated_total`, `evuze_payments_settled_total{outcome=success|failed}`, `evuze_login_failures_total{outcome=invalid_credentials|inactive}`.
-- Exporters are OTLP over HTTP with protobuf encoding. Database calls made through Prisma are not traced as separate spans (only the HTTP, Express and Nest spans are).
+- Exporters are OTLP over HTTP with protobuf encoding. Prisma queries are traced by `@prisma/instrumentation` (Prisma 6, tracing is GA, no preview feature needed): each call produces `prisma:client:operation`, `prisma:client:serialize`, `prisma:engine:query` and `prisma:engine:db_query` spans. The SQL text carries `$n` placeholders, not parameter values. Verified against a local collector; the instrumentation version must stay on the same minor as `@prisma/client`. Like the rest of OpenTelemetry it is loaded only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - Standard `OTEL_*` variables are honoured by the SDK. `OTEL_EXPORTER_OTLP_HEADERS` carries the Grafana token. It is never read, printed or logged by this code.
 
 ## Environment variables

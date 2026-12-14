@@ -30,6 +30,7 @@ export function startOtel(env: NodeJS.ProcessEnv = process.env): NodeSDK | null 
   const { ExpressInstrumentation } = require('@opentelemetry/instrumentation-express') as typeof import('@opentelemetry/instrumentation-express');
   const { NestInstrumentation } = require('@opentelemetry/instrumentation-nestjs-core') as typeof import('@opentelemetry/instrumentation-nestjs-core');
   const { PgInstrumentation } = require('@opentelemetry/instrumentation-pg') as typeof import('@opentelemetry/instrumentation-pg');
+  const { PrismaInstrumentation } = require('@prisma/instrumentation') as typeof import('@prisma/instrumentation');
   const { resourceFromAttributes } = require('@opentelemetry/resources') as typeof import('@opentelemetry/resources');
   /* eslint-enable @typescript-eslint/no-require-imports */
 
@@ -59,6 +60,8 @@ export function startOtel(env: NodeJS.ProcessEnv = process.env): NodeSDK | null 
       new ExpressInstrumentation(),
       new NestInstrumentation(),
       new PgInstrumentation(),
+      // Prisma 6 tracing is GA (no preview feature): spans for prisma:client:operation and the engine's db queries.
+      new PrismaInstrumentation(),
     ],
   });
   sdk.start();
