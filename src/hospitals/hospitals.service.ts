@@ -58,7 +58,12 @@ export class HospitalsService {
     return { ...rest, email: user?.email ?? null };
   }
 
-  async searchPatient(identifier: string) {
+  async searchPatient(
+    hospitalId: string,
+    identifier: string,
+    caller: { userId: string; role: string },
+  ) {
+    await this.assertHospitalScope(hospitalId, caller);
     const patient = await this.prisma.patient.findFirst({
       where: {
         OR: [{ nationalId: identifier }, { phone: identifier }],
@@ -79,7 +84,12 @@ export class HospitalsService {
   }
 
   // Updated to use Nissi's Join Table (HospitalPatientRegistration)
-  async linkPatientToHospital(hospitalId: string, patientId: string) {
+  async linkPatientToHospital(
+    hospitalId: string,
+    patientId: string,
+    caller: { userId: string; role: string },
+  ) {
+    await this.assertHospitalScope(hospitalId, caller);
     const patient = await this.prisma.patient.findUnique({
       where: { id: patientId },
     });
@@ -161,7 +171,13 @@ export class HospitalsService {
     hospitalId: string,
     specialty?: string,
     available?: boolean,
+    caller?: { userId: string; role: string },
   ) {
+    // Patients browse any hospital's doctors to book; every staff role is
+    // limited to its own hospital.
+    if (caller?.role !== 'PATIENT') {
+      await this.assertHospitalScope(hospitalId, caller);
+    }
     const hospital = await this.prisma.hospital.findUnique({
       where: { id: hospitalId },
     });
@@ -204,7 +220,11 @@ export class HospitalsService {
   // NOTE: this requires that migration to actually be applied to the
   // database before it works at runtime — `prisma generate` only updates
   // the TypeScript client, it doesn't touch the DB schema.
-  async getDepartments(hospitalId: string) {
+  async getDepartments(
+    hospitalId: string,
+    caller?: { userId: string; role: string },
+  ) {
+    await this.assertHospitalScope(hospitalId, caller);
     const hospital = await this.prisma.hospital.findUnique({
       where: { id: hospitalId },
     });
@@ -474,6 +494,23 @@ export class HospitalsService {
   // ========================================
   // RECEPTIONIST PORTAL ENDPOINTS
   // ========================================
+
+  /**
+   * Tenant guard for `:hospitalId` routes that previously only checked the
+   * hospital exists. Super/system admins pass; everyone else must be the
+   * hospital's owner, one of its doctors or one of its staff (fail closed when
+   * the caller identity is missing). Missing hospital -> 404, foreign -> 403.
+   */
+  private async assertHospitalScope(
+    hospitalId: string,
+    caller?: { userId: string; role: string },
+  ) {
+    if (!caller?.userId) {
+      throw new ForbiddenException('You do not have access to this hospital');
+    }
+    if (caller.role === 'SUPER_ADMIN' || caller.role === 'SYSTEM_ADMIN') return;
+    await this.validateHospitalStaffAccess(hospitalId, caller.userId);
+  }
 
   private async validateHospitalStaffAccess(hospitalId: string, userId: string) {
     const hospital = await this.prisma.hospital.findUnique({ where: { id: hospitalId } });
@@ -789,7 +826,11 @@ export class HospitalsService {
   // DRUG STOCK MANAGEMENT
   // ========================================
 
-  async getDrugStock(hospitalId: string) {
+  async getDrugStock(
+    hospitalId: string,
+    caller?: { userId: string; role: string },
+  ) {
+    await this.assertHospitalScope(hospitalId, caller);
     const hospital = await this.prisma.hospital.findUnique({
       where: { id: hospitalId },
     });
@@ -820,7 +861,13 @@ export class HospitalsService {
     hospitalId: string,
     drugId: string,
     dto: { qtyOnHand?: number; reorderLevel?: number },
+    caller?: { userId: string; role: string },
   ) {
+    // Writes: owner or active staff/doctor of THIS hospital only (no admin bypass).
+    if (!caller) throw new ForbiddenException('You do not have access to this hospital');
+    if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'SYSTEM_ADMIN') {
+      await this.validateHospitalAccess(hospitalId, caller.userId);
+    }
     const hospital = await this.prisma.hospital.findUnique({
       where: { id: hospitalId },
     });

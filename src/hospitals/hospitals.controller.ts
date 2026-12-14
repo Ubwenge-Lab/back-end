@@ -143,8 +143,12 @@ export class HospitalsController {
   async searchPatient(
     @Param('id') hospitalId: string,
     @Body('identifier') identifier: string,
+    @Req() req: any,
   ) {
-    return this.hospitalsService.searchPatient(identifier);
+    return this.hospitalsService.searchPatient(hospitalId, identifier, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
   }
 
   @Post(':id/patients/register')
@@ -155,8 +159,12 @@ export class HospitalsController {
   async registerPatient(
     @Param('id') hospitalId: string,
     @Body('patientId') patientId: string,
+    @Req() req: any,
   ) {
-    return this.hospitalsService.linkPatientToHospital(hospitalId, patientId);
+    return this.hospitalsService.linkPatientToHospital(hospitalId, patientId, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
   }
 
   @Get(':id/invoices')
@@ -217,10 +225,14 @@ export class HospitalsController {
     @Param('id') id: string,
     @Query('specialty') specialty?: string,
     @Query('available') available?: string,
+    @Req() req?: any,
   ) {
     const availableBool =
       available === undefined ? undefined : available === 'true';
-    return this.hospitalsService.findDoctors(id, specialty, availableBool);
+    return this.hospitalsService.findDoctors(id, specialty, availableBool, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
   }
 
   @Get(':id/departments')
@@ -236,8 +248,11 @@ export class HospitalsController {
       'List departments at a hospital, derived from doctor specializations',
   })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
-  getDepartments(@Param('id') id: string) {
-    return this.hospitalsService.getDepartments(id);
+  getDepartments(@Param('id') id: string, @Req() req: any) {
+    return this.hospitalsService.getDepartments(id, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
   }
 
   @Get(':id/dashboard/stats')
@@ -328,8 +343,11 @@ export class HospitalsController {
       'List all drugs in hospital inventory with stock levels and alerts',
   })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
-  getDrugStock(@Param('id') id: string) {
-    return this.hospitalsService.getDrugStock(id);
+  getDrugStock(@Param('id') id: string, @Req() req: any) {
+    return this.hospitalsService.getDrugStock(id, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
   }
 
   @Patch(':id/drug-stock/:drugId')
@@ -341,8 +359,12 @@ export class HospitalsController {
     @Param('id') id: string,
     @Param('drugId') drugId: string,
     @Body() dto: UpdateDrugStockDto,
+    @Req() req: any,
   ) {
-    return this.hospitalsService.updateDrugStock(id, drugId, dto);
+    return this.hospitalsService.updateDrugStock(id, drugId, dto, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
   }
 
   // ========================================
