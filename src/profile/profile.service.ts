@@ -15,6 +15,7 @@ import {
 } from './dto/update-profile.dto';
 import { RequestContactCodeDto } from './dto/request-contact-code.dto';
 import { VerifyContactChangeDto } from './dto/verify-contact-change.dto';
+import { resolveAppEnv } from '../config/env.validation';
 
 const CODE_TTL_MS = 15 * 60 * 1000;
 
@@ -128,12 +129,18 @@ export class ProfileService {
 
     if (dto.email) {
       await this.notificationsService.sendVerificationEmail(dto.email, code);
-    } else if (process.env.OTP_DEV_LOG === 'true') {
+    } else if (process.env.OTP_DEV_LOG === 'true' && this.devLogAllowed()) {
       // D7 (OTP delivery): no SMS gateway yet. Explicit dev-only opt-in; never logs contacts.
       this.logger.log(`[DEV-LOG] Contact-change code for user ${userId}: ${code}`);
     }
 
     return { message: 'Verification code sent', expiresInMinutes: CODE_TTL_MS / 60000 };
+  }
+
+  /** Local guard: the code is only ever logged in development/test, never staging, production or an invalid APP_ENV. */
+  private devLogAllowed(): boolean {
+    const appEnv = resolveAppEnv();
+    return appEnv === 'development' || appEnv === 'test';
   }
 
   /** Step 2: verify the code (bound to the exact target) and apply the change. */
