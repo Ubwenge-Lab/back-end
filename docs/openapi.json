@@ -11949,6 +11949,185 @@
         ]
       }
     },
+    "/api/scans": {
+      "post": {
+        "operationId": "ScansController_upload",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "prescriptionId": {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Upload a prescription scan (PDF/JPEG/PNG/WebP, max 8 MB). Patients own the scan; staff must pass prescriptionId",
+        "tags": [
+          "Scans"
+        ]
+      }
+    },
+    "/api/scans/mine": {
+      "get": {
+        "operationId": "ScansController_mine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List my scans",
+        "tags": [
+          "Scans"
+        ]
+      }
+    },
+    "/api/scans/prescription/{prescriptionId}": {
+      "get": {
+        "operationId": "ScansController_forPrescription",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prescriptionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List scans of a prescription the caller is allowed to read",
+        "tags": [
+          "Scans"
+        ]
+      }
+    },
+    "/api/scans/{id}": {
+      "delete": {
+        "operationId": "ScansController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Delete my scan (soft delete + object removal)",
+        "tags": [
+          "Scans"
+        ]
+      }
+    },
+    "/api/scans/{id}/link": {
+      "patch": {
+        "operationId": "ScansController_link",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Link my scan to one of my prescriptions",
+        "tags": [
+          "Scans"
+        ]
+      }
+    },
+    "/api/scans/{id}/url": {
+      "get": {
+        "operationId": "ScansController_url",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Short-lived (5 minute) signed URL for a scan",
+        "tags": [
+          "Scans"
+        ]
+      }
+    },
     "/api/staff": {
       "get": {
         "operationId": "StaffController_getStaffInBranch",

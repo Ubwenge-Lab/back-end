@@ -98,6 +98,17 @@ export function collectEnvProblems(env: Env): string[] {
     problems.push('OTP_DEV_LOG must not be enabled in staging or production (it would write one-time codes to the logs)');
   }
 
+  // Scan storage (Cloudflare R2). Optional unless SCAN_STORAGE=r2 asks for it; when it is
+  // not configured, scan uploads answer 503 (there is no database fallback).
+  if (str(env, 'SCAN_STORAGE').toLowerCase() === 'r2') {
+    if (!str(env, 'R2_ACCOUNT_ID') && !str(env, 'R2_ENDPOINT')) {
+      problems.push('R2_ACCOUNT_ID is required when SCAN_STORAGE=r2');
+    }
+    for (const k of ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET']) {
+      if (!str(env, k)) problems.push(`${k} is required when SCAN_STORAGE=r2`);
+    }
+  }
+
   if (appEnv === 'production') {
     const secret = str(env, 'FLUTTERWAVE_SECRET_KEY');
     const pub = str(env, 'FLUTTERWAVE_PUBLIC_KEY');
