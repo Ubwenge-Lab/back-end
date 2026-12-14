@@ -158,7 +158,7 @@ export class AppointmentsService {
       const staffName = appointment.doctor.user.hospitalStaff;
       const doctorName = staffName
         ? `Dr. ${staffName.firstName} ${staffName.lastName}`
-        : 'Your doctor';
+        : 'your doctor'; // lowercase: it is used mid-sentence ("with your doctor")
 
       const patientUser = await this.prisma.user.findUnique({
         where: { id: patient.userId },
