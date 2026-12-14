@@ -47,7 +47,10 @@ import {
   CorrelationIdMiddleware,
   LoggingInterceptor,
 } from './logger';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AppThrottlerGuard } from './common/throttling/app-throttler.guard';
+import { RedisThrottlerStorage } from './common/throttling/redis-throttler.storage';
+import { throttleDefaults } from './common/throttling/throttle.config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ReportsModule } from './reports/reports.module';
@@ -73,13 +76,18 @@ import { ScansModule } from './scans/scans.module';
       envFilePath: '.env',
       validate: validateEnv,
     }),
-    // configure rate limiting: max 100 requests every 60,000 ms (1 minute) per IP
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000, // 1 minute
-        limit: 100, // max 100 requests per IP per ttl
+    // Rate limiting: 100 requests/minute per user (valid JWT) or IP by default; login/OTP
+    // routes are keyed by IP + account. Counters live in Redis when REDIS_URL is set
+    // (fails open to in-memory), otherwise in memory. See docs/SECURITY-NOTES.md.
+    ThrottlerModule.forRootAsync({
+      useFactory: () => {
+        const url = process.env.REDIS_URL?.trim();
+        return {
+          throttlers: [throttleDefaults()],
+          ...(url ? { storage: new RedisThrottlerStorage(url) } : {}),
+        };
       },
-    ]),
+    }),
 
     EventEmitterModule.forRoot(),
     ScheduleModule.forRoot(),
@@ -147,7 +155,7 @@ import { ScansModule } from './scans/scans.module';
     // Bind ThrottlerGuard globally to apply rate limiting to all routes
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: AppThrottlerGuard,
     },
   ],
 })

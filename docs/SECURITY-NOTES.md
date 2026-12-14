@@ -34,3 +34,11 @@ Note on refresh tokens: only one refresh token hash is stored per user, so signi
 - **Swagger UI at `/api/docs`.** It is registered unconditionally in `src/main.ts`, so it is also served in production. It exposes the API surface, not data. Consider disabling it in production or putting it behind auth.
 - **Payment status writers.** Several code paths mark a hospital invoice PAID (cashier mark-paid, the secured hospital payment webhook). Only the mock checkout callback and claim reconciliation understand the insurer/patient split. Real payment providers, when added, must reuse `isPatientShareSettled` (`src/common/utils/hospital-settlement.util.ts`).
 - **OTP and contact-change codes in logs.** `OTP_DEV_LOG=true` writes one-time codes to the logs. Boot validation rejects it in staging and production, and the OTP service and profile service each refuse to log it outside development and test on their own.
+
+## 4. Rate limiting (Redis-backed, fail-open)
+
+- Default 100 requests/minute per **user id** (valid JWT) or, without one, per IP. `/auth` routes allow 5 and `/otp` routes 3 per minute per **IP + normalised email/phone** (one IP cannot lock out other accounts); a further ceiling of 15/minute per account across all IPs stops brute force by rotating IPs. Health endpoints are exempt. 429 body and `Retry-After` header are unchanged.
+- Env (defaults in brackets): `THROTTLE_LIMIT` [100], `THROTTLE_TTL_MS` [60000], `THROTTLE_AUTH_LIMIT` [5], `THROTTLE_OTP_LIMIT` [3], `THROTTLE_ACCOUNT_LIMIT` [15].
+- `REDIS_URL` (optional, `redis://` or `rediss://`): counters are shared by every instance (`src/common/throttling/redis-throttler.storage.ts`, atomic Lua script). Unset: in-memory per instance.
+- If Redis is unreachable at boot or goes down, the app keeps serving and counts in memory, with one warning log per outage ("Redis unreachable"), and switches back when Redis returns. Redis being down never blocks traffic.
+- `trust proxy` is set to 1 in `src/main.ts`, so the IP is the real client address behind Render.

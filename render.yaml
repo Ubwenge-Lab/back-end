@@ -36,5 +36,7 @@ services:
         value: 7d
       - key: SENTRY_DSN
         sync: false
+      - key: REDIS_URL          # optional: Render Key Value internal URL; shared rate-limit counters
+        sync: false
       - key: SENTRY_TRACES_SAMPLE_RATE
         value: "0.1"
