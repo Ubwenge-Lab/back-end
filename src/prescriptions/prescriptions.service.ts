@@ -433,6 +433,102 @@ Do not include any explanation, only the JSON array.`,
   // EXISTING METHODS
   // ========================================
 
+  /**
+   * Read a prescription on behalf of an authenticated caller (GET /:id).
+   * The prescription carries PHI (patient name, phone, address, diagnosis), so
+   * access is limited to: the owning patient, the prescribing doctor, staff of
+   * the prescribing hospital, a pharmacy branch/pharmacy with a real link to it
+   * (counter upload, AI-matched stock, dispensing line or order), and
+   * super/system admins. Everyone else gets 403.
+   */
+  async findByIdForCaller(id: string, caller: { sub: string; role: string }) {
+    const prescription = await this.findById(id);
+    if (!(await this.canReadPrescription(prescription, caller))) {
+      throw new ForbiddenException(
+        'You do not have access to this prescription',
+      );
+    }
+    return prescription;
+  }
+
+  private async canReadPrescription(
+    prescription: {
+      id: string;
+      hospitalId: string | null;
+      doctorId: string | null;
+      patient?: { userId?: string | null } | null;
+    },
+    caller: { sub: string; role: string },
+  ): Promise<boolean> {
+    const userId = caller.sub;
+    if (caller.role === 'SUPER_ADMIN' || caller.role === 'SYSTEM_ADMIN') {
+      return true;
+    }
+    // Owning patient
+    if (prescription.patient?.userId && prescription.patient.userId === userId) {
+      return true;
+    }
+    // Prescribing doctor, or any staff / admin of the prescribing hospital
+    if (prescription.doctorId) {
+      const doctor = await this.prisma.doctor.findFirst({
+        where: { userId, id: prescription.doctorId },
+        select: { id: true },
+      });
+      if (doctor) return true;
+    }
+    if (prescription.hospitalId) {
+      const hospitalId = await this.resolveCallerHospitalId(userId);
+      if (hospitalId && hospitalId === prescription.hospitalId) return true;
+    }
+    // Pharmacy side: resolve the caller's branch / pharmacy
+    const staff = await this.prisma.staff.findFirst({
+      where: { userId },
+      select: { branchId: true },
+    });
+    const managedBranch = staff
+      ? null
+      : await this.prisma.branch.findFirst({
+          where: { managerId: userId },
+          select: { id: true },
+        });
+    const branchId = staff?.branchId ?? managedBranch?.id ?? null;
+    const ownedPharmacy = await this.prisma.pharmacy.findFirst({
+      where: { userId },
+      select: { id: true },
+    });
+    let pharmacyId = ownedPharmacy?.id ?? null;
+    if (!pharmacyId && branchId) {
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: branchId },
+        select: { pharmacyId: true },
+      });
+      pharmacyId = branch?.pharmacyId ?? null;
+    }
+    if (!branchId && !pharmacyId) return false;
+
+    const orConditions: any[] = [];
+    if (branchId) {
+      orConditions.push({ branchId });
+      orConditions.push({
+        prescriptionMedications: { some: { matchedMedication: { branchId } } },
+      });
+      orConditions.push({ order: { is: { branchId } } });
+    }
+    if (pharmacyId) {
+      orConditions.push({
+        prescriptionMedications: {
+          some: { OR: [{ pharmacyId }, { matchedMedication: { pharmacyId } }] },
+        },
+      });
+      orConditions.push({ order: { is: { pharmacyId } } });
+    }
+    const linked = await this.prisma.prescription.findFirst({
+      where: { id: prescription.id, OR: orConditions },
+      select: { id: true },
+    });
+    return !!linked;
+  }
+
   async findById(id: string) {
     const prescription = await this.prisma.prescription.findUnique({
       where: { id },
@@ -1453,11 +1549,39 @@ Do not include any explanation, only the JSON array.`,
   // PATIENT PRESCRIPTIONS BY MRN
   // ========================================
 
-  async findByPatientMrn(mrn: string, hospitalId: string) {
+  async findByPatientMrn(
+    mrn: string,
+    hospitalId: string,
+    caller?: { sub: string; role: string },
+  ) {
+    if (!caller) throw new ForbiddenException('Access denied');
     const registration =
       await this.prisma.hospitalPatientRegistration.findUnique({
         where: { hospitalId_mrn: { hospitalId, mrn } },
       });
+
+    // Tenant check: hospitalId and mrn come from the client. Patients may only
+    // read their own record; staff only their own hospital's. Out-of-scope is
+    // indistinguishable from missing (same 404).
+    let allowed =
+      caller.role === 'SUPER_ADMIN' || caller.role === 'SYSTEM_ADMIN';
+    if (!allowed && registration) {
+      if (caller.role === 'PATIENT') {
+        const patient = await this.prisma.patient.findUnique({
+          where: { id: registration.patientId },
+          select: { userId: true },
+        });
+        allowed = patient?.userId === caller.sub;
+      } else {
+        allowed =
+          (await this.resolveCallerHospitalId(caller.sub)) === hospitalId;
+      }
+    }
+    if (registration && !allowed) {
+      throw new NotFoundException(
+        `No patient found with MRN ${mrn} at this hospital`,
+      );
+    }
 
     if (!registration) {
       throw new NotFoundException(
