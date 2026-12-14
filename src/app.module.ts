@@ -63,6 +63,7 @@ import { InventoryModule } from './inventory/inventory.module';
 import { LabResultsModule } from './lab-results/lab-results.module';
 import { NursesModule } from './nurses/nurses.module';
 import { ChatModule } from './chat/chat.module';
+import { ScansModule } from './scans/scans.module';
 
 @Module({
   imports: [
@@ -93,6 +94,7 @@ import { ChatModule } from './chat/chat.module';
     MedicationsModule,
     OrdersModule,
     PrescriptionsModule,
+    ScansModule,
     PosModule,
     LeaveModule,
     SystemAdminModule,
