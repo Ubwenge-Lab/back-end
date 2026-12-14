@@ -13,12 +13,15 @@ describe('ClaimsService.reconcile (Daybreak C2)', () => {
   let prisma: any;
   let audit: { log: jest.Mock };
   let service: ClaimsService;
+  let corePaid: number;
+  let tx_: any;
 
   const adminA = { sub: 'user-A', role: Role.HOSPITAL_ADMIN, email: 'a@x.rw' };
   const adminB = { sub: 'user-B', role: Role.HOSPITAL_ADMIN, email: 'b@x.rw' };
   const superAdmin = { sub: 'user-S', role: Role.SUPER_ADMIN };
 
   beforeEach(() => {
+    corePaid = 0;
     rows = {
       claims: [
         {
@@ -39,8 +42,24 @@ describe('ClaimsService.reconcile (Daybreak C2)', () => {
         },
       ],
       invoices: [
-        { id: 'inv-A', hospitalId: 'hosp-A', paymentStatus: 'PENDING' },
-        { id: 'inv-B', hospitalId: 'hosp-B', paymentStatus: 'PENDING' },
+        {
+          id: 'inv-A',
+          hospitalId: 'hosp-A',
+          paymentStatus: 'INSURANCE_PENDING',
+          appointmentId: 'appt-A',
+          totalAmount: 1000,
+          insuranceCovered: true,
+          patient: { insuranceCoverage: 100 }, // nothing left for the patient to pay
+        },
+        {
+          id: 'inv-B',
+          hospitalId: 'hosp-B',
+          paymentStatus: 'INSURANCE_PENDING',
+          appointmentId: 'appt-B',
+          totalAmount: 5000,
+          insuranceCovered: true,
+          patient: { insuranceCoverage: 100 },
+        },
       ],
     };
     const inv = (id: string) => rows.invoices.find((i) => i.id === id);
@@ -71,7 +90,15 @@ describe('ClaimsService.reconcile (Daybreak C2)', () => {
           Object.assign(inv(where.id), data),
         ),
       },
+      invoice: {
+        findFirst: jest.fn(async () => ({ id: 'core-1' })),
+        updateMany: jest.fn(async () => ({ count: 1 })),
+      },
+      hospitalPayment: {
+        aggregate: jest.fn(async () => ({ _sum: { amount: corePaid } })),
+      },
     };
+    tx_ = tx;
     prisma = {
       $transaction: jest.fn((cb) => cb(tx)),
       hospital: {
@@ -172,5 +199,36 @@ describe('ClaimsService.reconcile (Daybreak C2)', () => {
         where: expect.objectContaining({ invoice: { hospitalId: 'hosp-B' } }),
       }),
     );
+  });
+
+  describe('patient share vs insurer share', () => {
+    const insure80 = () => {
+      rows.invoices[0].patient = { insuranceCoverage: 80 }; // patient owes 200
+    };
+
+    it('claim PAID but patient share unpaid: invoice stays INSURANCE_PENDING', async () => {
+      insure80();
+      const res = await service.reconcile(adminA, 'claim-A', { settledAmount: 1000 });
+      expect(res.claim.status).toBe(ClaimStatus.PAID);
+      expect(rows.invoices[0].paymentStatus).toBe('INSURANCE_PENDING');
+      expect(res.invoiceBillingStatus).toBe('INSURANCE_PENDING');
+      expect(tx_.invoice.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('claim PAID and patient share already paid: invoice becomes PAID', async () => {
+      insure80();
+      corePaid = 200;
+      const res = await service.reconcile(adminA, 'claim-A', { settledAmount: 1000 });
+      expect(res.invoiceBillingStatus).toBe('PAID');
+      expect(rows.invoices[0].paymentStatus).toBe('PAID');
+      expect(tx_.invoice.updateMany).toHaveBeenCalled();
+    });
+
+    it('claim PAID but patient share only partly paid: not PAID', async () => {
+      insure80();
+      corePaid = 100;
+      await service.reconcile(adminA, 'claim-A', { settledAmount: 1000 });
+      expect(rows.invoices[0].paymentStatus).toBe('INSURANCE_PENDING');
+    });
   });
 });

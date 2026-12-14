@@ -169,6 +169,7 @@ describe('Hospital billing: claims + checkout session (e2e)', () => {
 
   let insuredInvoiceId: string;
   let cashInvoiceId: string;
+  let insuredTransactionRef: string;
 
   describe('insurance claims', () => {
     it('insured consult creates exactly one PENDING claim with the covered amount', async () => {
@@ -264,6 +265,7 @@ describe('Hospital billing: claims + checkout session (e2e)', () => {
         .send({ ...body(3000), invoiceId: insuredInvoiceId })
         .expect(201);
       expect(session.body.amount).toBe(3000);
+      insuredTransactionRef = session.body.transactionReference;
     });
   });
 
@@ -284,7 +286,20 @@ describe('Hospital billing: claims + checkout session (e2e)', () => {
   });
 
   describe('claim reconcile (end to end on the generated claim)', () => {
-    it('hospital admin reconciles the generated claim to PAID; repeat is refused', async () => {
+    it('mock callback on an insured invoice settles only the patient share: stays INSURANCE_PENDING', async () => {
+      await request(app.getHttpServer())
+        .post('/payments/webhook/mock-callback')
+        .set('X-Webhook-Secret', process.env.WEBHOOK_SECRET ?? '')
+        .send({ transactionReference: insuredTransactionRef, status: 'SUCCESS' })
+        .expect(200);
+      const inv = await prisma.hospitalInvoice.findUnique({ where: { id: insuredInvoiceId } });
+      expect(inv?.paymentStatus).toBe('INSURANCE_PENDING');
+      const payment = await prisma.hospitalPayment.findUniqueOrThrow({ where: { id: insuredTransactionRef } });
+      expect(payment.status).toBe('COMPLETED');
+      expect(Number(payment.amount)).toBe(3000);
+    });
+
+    it('hospital admin reconciles the generated claim to PAID (patient share already paid); repeat is refused', async () => {
       const claim = await prisma.insuranceClaim.findUniqueOrThrow({ where: { invoiceId: insuredInvoiceId } });
       await request(app.getHttpServer())
         .patch(`/admin/claims/${claim.id}/reconcile`)
@@ -294,6 +309,8 @@ describe('Hospital billing: claims + checkout session (e2e)', () => {
       const after = await prisma.insuranceClaim.findUniqueOrThrow({ where: { id: claim.id } });
       expect(after.status).toBe('PAID');
       expect(Number(after.settledAmount)).toBe(12000);
+      const inv = await prisma.hospitalInvoice.findUnique({ where: { id: insuredInvoiceId } });
+      expect(inv?.paymentStatus).toBe('PAID'); // insurer settled AND patient share paid
       await request(app.getHttpServer())
         .patch(`/admin/claims/${claim.id}/reconcile`)
         .set('Authorization', `Bearer ${adminToken}`)

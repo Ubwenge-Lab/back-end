@@ -9,9 +9,11 @@ import { AuditService } from '../audit/audit.service';
 import { ClaimsFilterDto } from './dto/claims-filter.dto';
 import { ReconcileClaimDto } from './dto/reconcile-claim.dto';
 import { Role } from '../common/constants/role.enum';
+import { isPatientShareSettled } from '../common/utils/hospital-settlement.util';
 import {
   ClaimStatus,
   HospitalBillingStatus,
+  InvoiceStatus,
   PaymentMethod,
   PaymentStatus,
 } from '@prisma/client';
@@ -109,7 +111,11 @@ export class ClaimsService {
           id: claimId,
           ...(scopeHospitalId && { invoice: { hospitalId: scopeHospitalId } }),
         },
-        include: { invoice: true },
+        include: {
+          invoice: {
+            include: { patient: { select: { insuranceCoverage: true } } },
+          },
+        },
       });
 
       if (!claim) {
@@ -141,6 +147,24 @@ export class ClaimsService {
         difference = claimAmount - settledAmount;
       }
 
+      // The insurer's half is settled, but the invoice is PAID only when the
+      // patient's own share is settled too. Otherwise it keeps its current
+      // status (INSURANCE_PENDING) until the patient pays.
+      if (
+        nextBillingStatus === HospitalBillingStatus.PAID &&
+        claim.invoice.paymentStatus !== HospitalBillingStatus.PAID
+      ) {
+        const patientSettled = await isPatientShareSettled(tx, {
+          appointmentId: claim.invoice.appointmentId,
+          totalAmount: claim.invoice.totalAmount,
+          insuranceCovered: claim.invoice.insuranceCovered,
+          patientCoverage: claim.invoice.patient.insuranceCoverage,
+        });
+        if (!patientSettled) {
+          nextBillingStatus = claim.invoice.paymentStatus;
+        }
+      }
+
       // Conditional write: a concurrent reconcile cannot settle it twice.
       const { count } = await tx.insuranceClaim.updateMany({
         where: { id: claimId, status: { not: ClaimStatus.PAID } },
@@ -165,6 +189,16 @@ export class ClaimsService {
           paymentStatus: nextBillingStatus,
         },
       });
+
+      if (
+        nextBillingStatus === HospitalBillingStatus.PAID &&
+        claim.invoice.appointmentId
+      ) {
+        await tx.invoice.updateMany({
+          where: { appointmentId: claim.invoice.appointmentId },
+          data: { status: InvoiceStatus.PAID },
+        });
+      }
 
       return {
         success: true,
