@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Patch, Query, Req, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -10,6 +10,7 @@ import {
   DeliveryQuoteQueryDto,
   UpdateLocationDto,
 } from './dto/availability-query.dto';
+import { DeliveryQuoteResponseDto } from './dto/delivery-quote-response.dto';
 
 @ApiTags('Availability')
 @Controller('availability')
@@ -30,6 +31,7 @@ export class AvailabilityController {
   @Get('delivery-quote')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Delivery fee and ETA estimate from a branch to the patient' })
+  @ApiOkResponse({ type: DeliveryQuoteResponseDto })
   deliveryQuote(@Query() query: DeliveryQuoteQueryDto) {
     return this.availability.deliveryQuote(query);
   }

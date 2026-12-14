@@ -8,7 +8,8 @@ import './instrument';
 
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, LoggerService } from '@nestjs/common';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { SwaggerModule } from '@nestjs/swagger';
+import { buildOpenApiConfig } from './openapi/openapi-config';
 import helmet from 'helmet';
 import compression from 'compression';
 import { json, urlencoded, type Request } from 'express';
@@ -119,12 +120,7 @@ async function bootstrap() {
   app.useGlobalInterceptors(new QueryLoggerInterceptor());
 
   // Swagger API Documentation
-  const config = new DocumentBuilder()
-    .setTitle('E-Vuze Pharmacy API')
-    .setDescription('E-Vuze Pharmacy Triangulation MVP API Documentation')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
+  const config = buildOpenApiConfig();
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api/docs', app, document);
 
