@@ -592,6 +592,8 @@ export class HospitalsService {
 
       return {
         id: `Q-${String(idx + 1).padStart(3, '0')}`,
+        appointmentId: appt.id,
+        appointmentStatus: appt.status,
         name: `${appt.patient.firstName} ${appt.patient.lastName}`,
         doctor: appt.doctor
           ? `Dr. ${appt.doctor.firstName ?? ''} ${appt.doctor.lastName ?? ''}`.trim()

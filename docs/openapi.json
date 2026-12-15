@@ -1922,6 +1922,46 @@
         ],
         "type": "object"
       },
+      "ReceptionistBookAppointmentDto": {
+        "properties": {
+          "date": {
+            "description": "Slot datetime in ISO 8601",
+            "example": "2026-05-20T09:00:00.000Z",
+            "type": "string"
+          },
+          "doctorId": {
+            "example": "uuid-of-doctor",
+            "type": "string"
+          },
+          "notes": {
+            "example": "Patient has history of hypertension",
+            "type": "string"
+          },
+          "patientId": {
+            "example": "uuid-of-patient",
+            "type": "string"
+          },
+          "reason": {
+            "example": "Chest pain and shortness of breath",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "ONLINE",
+              "IN_PERSON"
+            ],
+            "example": "ONLINE",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doctorId",
+          "date",
+          "reason",
+          "patientId"
+        ],
+        "type": "object"
+      },
       "ReconcileClaimDto": {
         "properties": {
           "settledAmount": {
@@ -3647,6 +3687,36 @@
           }
         ],
         "summary": "Book an appointment (Patient only)",
+        "tags": [
+          "Appointments"
+        ]
+      }
+    },
+    "/api/appointments/book-for-patient": {
+      "post": {
+        "operationId": "AppointmentsController_bookForPatient",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceptionistBookAppointmentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Book an appointment on behalf of a patient (Receptionist only)",
         "tags": [
           "Appointments"
         ]

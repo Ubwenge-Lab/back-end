@@ -34,3 +34,9 @@ export class BookAppointmentDto {
   @IsString()
   type?: 'ONLINE' | 'IN_PERSON';
 }
+
+export class ReceptionistBookAppointmentDto extends BookAppointmentDto {
+  @ApiProperty({ example: 'uuid-of-patient' })
+  @IsUUID()
+  patientId: string;
+}

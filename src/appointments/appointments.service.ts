@@ -31,7 +31,32 @@ export class AppointmentsService {
   // ========================================
   // BOOK APPOINTMENT
   // ========================================
-  async book(patientUserId: string, dto: BookAppointmentDto) {
+  /**
+   * Receptionist books on behalf of a patient. The doctor must belong to the
+   * receptionist's own hospital; all slot rules of `book` still apply.
+   */
+  async bookForPatient(
+    receptionistUserId: string,
+    dto: BookAppointmentDto & { patientId: string },
+  ) {
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId: receptionistUserId },
+      select: { hospitalId: true },
+    });
+    if (!staff) throw new ForbiddenException('Not a staff member at a hospital');
+    const patient = await this.prisma.patient.findUnique({
+      where: { id: dto.patientId },
+      select: { userId: true },
+    });
+    if (!patient) throw new NotFoundException('Patient not found');
+    return this.book(patient.userId, dto, { hospitalId: staff.hospitalId });
+  }
+
+  async book(
+    patientUserId: string,
+    dto: BookAppointmentDto,
+    opts?: { hospitalId: string },
+  ) {
     const date = new Date(dto.date);
 
     if (date <= new Date()) {
@@ -58,6 +83,9 @@ export class AppointmentsService {
       },
     });
     if (!doctor) throw new NotFoundException('Doctor not found');
+    if (opts && doctor.hospitalId !== opts.hospitalId) {
+      throw new ForbiddenException('Doctor does not belong to your hospital');
+    }
 
     // ── Slot enforcement ────────────────────────────────────────────────────
     // Booking used to accept any future datetime and only rejected an exact

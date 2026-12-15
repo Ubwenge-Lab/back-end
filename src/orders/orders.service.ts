@@ -1,5 +1,6 @@
 // backend/src/orders/orders.service.ts
 
+import { decryptDeterministic } from '../common/utils/encryption.util';
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
 import {
   Injectable,
@@ -390,7 +391,7 @@ export class OrdersService {
       where.status = status;
     }
 
-    return this.prisma.order.findMany({
+    const orders = await this.prisma.order.findMany({
       where,
       include: {
         patient: {
@@ -409,6 +410,16 @@ export class OrdersService {
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    // The Prisma encryption extension does not decrypt nested selects, so the
+    // patient phone arrives as ciphertext. Orders are already scoped above to
+    // the caller's pharmacy / branch, so decrypting here only reveals the phone
+    // to staff of the order's own branch. Never logged.
+    return orders.map((o) =>
+      o.patient?.phone
+        ? { ...o, patient: { ...o.patient, phone: decryptDeterministic(o.patient.phone) } }
+        : o,
+    );
   }
 
   // ========================================

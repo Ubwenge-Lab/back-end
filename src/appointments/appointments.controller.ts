@@ -23,6 +23,7 @@ import {
 import { AppointmentsService } from './appointments.service';
 import {
   BookAppointmentDto,
+  ReceptionistBookAppointmentDto,
   UpdateAppointmentStatusDto,
   CompleteConsultDto,
   ConsultationSessionDto,
@@ -50,6 +51,13 @@ export class AppointmentsController {
   @ApiOperation({ summary: 'Book an appointment (Patient only)' })
   book(@Req() req: any, @Body() dto: BookAppointmentDto) {
     return this.appointmentsService.book(req.user.sub, dto);
+  }
+
+  @Post('book-for-patient')
+  @Roles(Role.RECEPTIONIST)
+  @ApiOperation({ summary: 'Book an appointment on behalf of a patient (Receptionist only)' })
+  bookForPatient(@Req() req: any, @Body() dto: ReceptionistBookAppointmentDto) {
+    return this.appointmentsService.bookForPatient(req.user.sub, dto);
   }
 
   // ========================================
