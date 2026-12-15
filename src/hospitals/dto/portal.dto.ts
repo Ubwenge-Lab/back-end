@@ -85,7 +85,7 @@ export class CreateReceptionistLeaveDto {
 
 export class CreateWalkInDto {
   @ApiProperty()
-  @IsUUID()
+  @IsUUID('all')
   patientId: string;
 
   @ApiPropertyOptional()
