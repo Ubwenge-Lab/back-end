@@ -10,6 +10,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Statuses a receptionist may set on an appointment. */
@@ -85,7 +86,7 @@ export class CreateReceptionistLeaveDto {
 
 export class CreateWalkInDto {
   @ApiProperty()
-  @IsUUID('all')
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, { message: 'patientId must be a UUID' })
   patientId: string;
 
   @ApiPropertyOptional()
