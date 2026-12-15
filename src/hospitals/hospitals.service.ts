@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { decryptDeterministic } from '../common/utils/encryption.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateMRN } from '../utils/hospital';
 import { FlutterwaveService } from '../payments/flutterwave.service';
@@ -1404,7 +1405,8 @@ export class HospitalsService {
     return appointments.map(a => ({
       id: a.id,
       patientName: `${a.patient.firstName} ${a.patient.lastName}`,
-      patientPhone: a.patient.phone,
+      // nested select: the Prisma extension does not decrypt it
+      patientPhone: decryptDeterministic(a.patient.phone),
       doctorName: a.doctor ? `Dr. ${a.doctor.firstName ?? ''} ${a.doctor.lastName ?? ''}`.trim() : 'TBD',
       specialty: a.doctor?.specialization ?? 'General',
       scheduledAt: a.date,
