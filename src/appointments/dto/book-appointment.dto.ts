@@ -37,6 +37,6 @@ export class BookAppointmentDto {
 
 export class ReceptionistBookAppointmentDto extends BookAppointmentDto {
   @ApiProperty({ example: 'uuid-of-patient' })
-  @IsUUID()
+  @IsUUID('all')
   patientId: string;
 }
