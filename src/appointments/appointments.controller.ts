@@ -28,7 +28,6 @@ import {
   CompleteConsultDto,
   ConsultationSessionDto,
 } from './dto';
-import { Public } from '../auth/decorators/public.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -55,7 +54,9 @@ export class AppointmentsController {
 
   @Post('book-for-patient')
   @Roles(Role.RECEPTIONIST)
-  @ApiOperation({ summary: 'Book an appointment on behalf of a patient (Receptionist only)' })
+  @ApiOperation({
+    summary: 'Book an appointment on behalf of a patient (Receptionist only)',
+  })
   bookForPatient(@Req() req: any, @Body() dto: ReceptionistBookAppointmentDto) {
     return this.appointmentsService.bookForPatient(req.user.sub, dto);
   }
@@ -65,16 +66,37 @@ export class AppointmentsController {
   // ========================================
 
   @Get()
-  @Roles(Role.PATIENT, Role.DOCTOR, Role.HOSPITAL_ADMIN, Role.SUPER_ADMIN, Role.RECEPTIONIST)
+  @Roles(
+    Role.PATIENT,
+    Role.DOCTOR,
+    Role.HOSPITAL_ADMIN,
+    Role.SUPER_ADMIN,
+    Role.RECEPTIONIST,
+  )
   @ApiOperation({ summary: "List appointments (scoped to the caller's role)" })
-  @ApiQuery({ name: 'from', required: false, example: '2026-06-02', description: 'Filter start date (ISO 8601). Applied to DOCTOR role.' })
-  @ApiQuery({ name: 'to',   required: false, example: '2026-06-08', description: 'Filter end date (ISO 8601). Applied to DOCTOR role.' })
+  @ApiQuery({
+    name: 'from',
+    required: false,
+    example: '2026-06-02',
+    description: 'Filter start date (ISO 8601). Applied to DOCTOR role.',
+  })
+  @ApiQuery({
+    name: 'to',
+    required: false,
+    example: '2026-06-08',
+    description: 'Filter end date (ISO 8601). Applied to DOCTOR role.',
+  })
   findAll(
     @Req() req: any,
     @Query('from') from?: string,
-    @Query('to')   to?: string,
+    @Query('to') to?: string,
   ) {
-    return this.appointmentsService.findAll(req.user.sub, req.user.role, from, to);
+    return this.appointmentsService.findAll(
+      req.user.sub,
+      req.user.role,
+      from,
+      to,
+    );
   }
 
   // ========================================
@@ -224,30 +246,35 @@ export class AppointmentsController {
   // GET /appointments/:id/telemedicine-room
   // ========================================
 
-  @Public() // Bypasses mandatory JWT check for easy testing (auth-optional)
   @Get(':id/telemedicine-room')
   @ApiOperation({ summary: 'Get telemedicine consultation room config' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   getTelemedicineRoom(@Req() req: any, @Param('id') id: string) {
-    // If authenticated, we pass user context, otherwise we pass undefined to bypass checks
-    const userId = req.user?.sub;
-    const role = req.user?.role;
-    return this.appointmentsService.getTelemedicineRoom(id, userId, role);
+    return this.appointmentsService.getTelemedicineRoom(
+      id,
+      req.user.sub,
+      req.user.role,
+    );
   }
 
   // ========================================
   // POST /appointments/:id/consultation-session
   // ========================================
 
-  @Public() // Public telemetry hook route to track participant join/leave times
   @Post(':id/consultation-session')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Log participant join/leave telemedicine events' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   logConsultationSession(
+    @Req() req: any,
     @Param('id') id: string,
     @Body() dto: ConsultationSessionDto,
   ) {
-    return this.appointmentsService.logConsultationSession(id, dto);
+    return this.appointmentsService.logConsultationSession(
+      id,
+      dto,
+      req.user.sub,
+      req.user.role,
+    );
   }
 }

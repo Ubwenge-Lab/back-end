@@ -43,7 +43,8 @@ export class AppointmentsService {
       where: { userId: receptionistUserId },
       select: { hospitalId: true },
     });
-    if (!staff) throw new ForbiddenException('Not a staff member at a hospital');
+    if (!staff)
+      throw new ForbiddenException('Not a staff member at a hospital');
     const patient = await this.prisma.patient.findUnique({
       where: { id: dto.patientId },
       select: { userId: true },
@@ -106,12 +107,15 @@ export class AppointmentsService {
 
     const requestedTime = format(date, 'HH:mm');
     const inShift = shifts.some(
-      (shift) => requestedTime >= shift.startTime && requestedTime < shift.endTime,
+      (shift) =>
+        requestedTime >= shift.startTime && requestedTime < shift.endTime,
     );
     const onGrid = date.getMinutes() % 30 === 0 && date.getSeconds() === 0;
 
     if (!inShift || !onGrid) {
-      const windows = shifts.map((shift) => `${shift.startTime}–${shift.endTime}`).join(', ');
+      const windows = shifts
+        .map((shift) => `${shift.startTime}–${shift.endTime}`)
+        .join(', ');
       throw new BadRequestException(
         `That time is not one of the doctor's slots. Available windows: ${windows}, every 30 minutes.`,
       );
@@ -127,7 +131,11 @@ export class AppointmentsService {
       },
       select: { date: true },
     });
-    if (sameDay.some((appointment) => format(appointment.date, 'HH:mm') === requestedTime)) {
+    if (
+      sameDay.some(
+        (appointment) => format(appointment.date, 'HH:mm') === requestedTime,
+      )
+    ) {
       throw new ConflictException(
         'This time slot is already booked. Please choose a different time.',
       );
@@ -803,7 +811,7 @@ export class AppointmentsService {
   // ========================================
   // GET TELEMEDICINE ROOM CONFIG
   // ========================================
-  async getTelemedicineRoom(id: string, userId?: string, role?: string) {
+  async getTelemedicineRoom(id: string, userId: string, role: string) {
     const appointment = await this.prisma.appointment.findUnique({
       where: { id },
       include: {
@@ -814,8 +822,8 @@ export class AppointmentsService {
 
     if (!appointment) throw new NotFoundException('Appointment not found');
 
-    // Access control: only the patient, the doctor, or hospital/super admin can access (when authenticated)
-    if (userId && role) {
+    // Access control: only the patient, the doctor, or hospital/super admin can access
+    {
       if (role === 'PATIENT') {
         const patient = await this.prisma.patient.findUnique({
           where: { userId },
@@ -856,11 +864,41 @@ export class AppointmentsService {
   // ========================================
   // LOG TELEMEDICINE SESSION & CALCULATE DURATION
   // ========================================
-  async logConsultationSession(id: string, dto: ConsultationSessionDto) {
+  async logConsultationSession(
+    id: string,
+    dto: ConsultationSessionDto,
+    callerId: string,
+    callerRole: string,
+  ) {
     const appointment = await this.prisma.appointment.findUnique({
       where: { id },
     });
     if (!appointment) throw new NotFoundException('Appointment not found');
+
+    // Identity comes from the token, never from the body: only the
+    // appointment's own patient or doctor may log a join/leave.
+    if (callerRole === 'PATIENT') {
+      const patient = await this.prisma.patient.findUnique({
+        where: { userId: callerId },
+      });
+      if (appointment.patientId !== patient?.id) {
+        throw new ForbiddenException('Access denied');
+      }
+    } else if (callerRole === 'DOCTOR') {
+      const doctor = await this.prisma.doctor.findUnique({
+        where: { userId: callerId },
+      });
+      if (appointment.doctorId !== doctor?.id) {
+        throw new ForbiddenException('Access denied');
+      }
+    } else {
+      throw new ForbiddenException('Access denied');
+    }
+    dto = {
+      ...dto,
+      userId: callerId,
+      role: callerRole as 'DOCTOR' | 'PATIENT',
+    };
 
     // Save connection log
     await this.prisma.telemedicineSessionLog.create({
@@ -911,7 +949,15 @@ export class AppointmentsService {
 }
 
 const appointmentInclude = {
-  patient: { select: { firstName: true, lastName: true, phone: true, gender: true, dateOfBirth: true } },
+  patient: {
+    select: {
+      firstName: true,
+      lastName: true,
+      phone: true,
+      gender: true,
+      dateOfBirth: true,
+    },
+  },
   doctor: {
     include: {
       user: {
