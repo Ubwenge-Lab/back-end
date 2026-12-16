@@ -8,7 +8,14 @@ import {
 } from 'nest-winston';
 import * as winston from 'winston';
 import { getCorrelationId } from './correlation.storage';
-import { REDACTED, isSensitiveKey, redactDeep, redactString } from '../observability/redact';
+import { otelEnabled } from '../observability/config';
+import { OtelLogTransport } from '../observability/otel-log-transport';
+import {
+  REDACTED,
+  isSensitiveKey,
+  redactDeep,
+  redactString,
+} from '../observability/redact';
 
 // Redaction rules live in ../observability/redact (shared with Sentry scrubbing).
 // Every object logged (message or metadata) is deep-copied with sensitive keys
@@ -16,7 +23,7 @@ import { REDACTED, isSensitiveKey, redactDeep, redactString } from '../observabi
 // replaced by [REDACTED]. Matching is case-insensitive and recursive.
 
 // Custom format that injects correlationId into every log line
-const correlationFormat = winston.format((info) => {
+export const correlationFormat = winston.format((info) => {
   info.correlationId = getCorrelationId() || 'SYSTEM';
   return info;
 });
@@ -32,7 +39,16 @@ export const redactFormat = winston.format((info) => {
   }
 
   // Metadata redaction for keys present at the same level as message
-  const systemKeys = new Set(['level', 'message', 'timestamp', 'correlationId', 'ms', 'context', 'stack', 'splat',])
+  const systemKeys = new Set([
+    'level',
+    'message',
+    'timestamp',
+    'correlationId',
+    'ms',
+    'context',
+    'stack',
+    'splat',
+  ]);
 
   for (const key of Object.keys(info)) {
     if (systemKeys.has(key)) continue;
@@ -41,13 +57,12 @@ export const redactFormat = winston.format((info) => {
     } else {
       (info as Record<string, unknown>)[key] = redactDeep(
         (info as Record<string, unknown>)[key],
-      )
+      );
     }
   }
 
   return info;
-})
-
+});
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -60,27 +75,38 @@ const isProduction = process.env.NODE_ENV === 'production';
         new winston.transports.Console({
           format: isProduction
             ? // Production: structured JSON for log aggregators (Datadog, ELK, etc.)
-            winston.format.combine(
-              correlationFormat(),
-              redactFormat(),
-              winston.format.timestamp(),
-              winston.format.json(),
-            )
+              winston.format.combine(
+                correlationFormat(),
+                redactFormat(),
+                winston.format.timestamp(),
+                winston.format.json(),
+              )
             : // Development: colorized, human-readable output
-            winston.format.combine(
-              correlationFormat(),
-              redactFormat(),
-              winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
-              winston.format.ms(),
-              nestWinstonModuleUtilities.format.nestLike('E-Vuze', {
-                colors: true,
-                prettyPrint: true,
-              }),
-            ),
+              winston.format.combine(
+                correlationFormat(),
+                redactFormat(),
+                winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
+                winston.format.ms(),
+                nestWinstonModuleUtilities.format.nestLike('E-Vuze', {
+                  colors: true,
+                  prettyPrint: true,
+                }),
+              ),
         }),
+        // Ship logs to Grafana only when OpenTelemetry is configured; redacted like the console output.
+        ...(otelEnabled()
+          ? [
+              new OtelLogTransport({
+                format: winston.format.combine(
+                  correlationFormat(),
+                  redactFormat(),
+                ),
+              }),
+            ]
+          : []),
       ],
     }),
   ],
   exports: [WinstonModule],
 })
-export class LoggerModule { }
+export class LoggerModule {}
