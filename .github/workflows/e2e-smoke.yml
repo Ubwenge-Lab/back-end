@@ -13,7 +13,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:15
+        # Amazon's public mirror of the official image: Docker Hub rate-limits/rejects shared runners.
+        image: public.ecr.aws/docker/library/postgres:15
         env:
           POSTGRES_USER: evuze
           POSTGRES_PASSWORD: evuze

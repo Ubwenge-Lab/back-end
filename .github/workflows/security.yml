@@ -10,11 +10,13 @@ jobs:
   semgrep:
     name: Semgrep OSS SAST
     runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      # Installed from PyPI instead of the Docker Hub image (Docker Hub rejects shared runners).
+      - name: Install Semgrep
+        run: python3 -m pip install --quiet semgrep
 
       - name: Run Semgrep OSS Rules
         run: semgrep scan --config auto
