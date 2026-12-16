@@ -10,7 +10,7 @@ the Grafana Cloud and Sentry accounts and pastes the values into the Render dash
 | --- | --- | --- | --- |
 | Error reporting | Sentry (`@sentry/nestjs`) | `SENTRY_DSN` is set | `src/instrument.ts`, `src/observability/sentry-scrub.ts` |
 | Traces and metrics | OpenTelemetry to Grafana Cloud (OTLP/HTTP) | `OTEL_EXPORTER_OTLP_ENDPOINT` is set | `src/observability/otel.ts`, `src/observability/metrics.ts` |
-| Logs | winston, JSON in production, with redaction | always | `src/logger/logger.module.ts`, `src/observability/redact.ts` |
+| Logs | winston, JSON in production, with redaction | console always; also sent to Grafana (Loki) over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set | `src/logger/logger.module.ts`, `src/observability/otel-log-transport.ts`, `src/observability/redact.ts` |
 | Health | `/api/health/live`, `/api/health/ready` | always | `src/health/` |
 
 `src/instrument.ts` is imported first in `src/main.ts`. With neither variable set it does nothing and startup is unchanged.
@@ -70,7 +70,7 @@ The repository cannot do this for you. A person with the company account must:
 
 1. Sign up at grafana.com for a free Grafana Cloud stack. Pick the region closest to the Render region.
 2. Open the stack, then Connections, then OpenTelemetry (OTLP). Copy the OTLP endpoint (looks like `https://otlp-gateway-<region>.grafana.net/otlp`) and the instance ID.
-3. Generate an access token with the `metrics:write` and `traces:write` scopes (and `logs:write` if logs are shipped later).
+3. Generate an access token with the `metrics:write` and `traces:write` scopes (`logs:write` is required: logs are shipped over the same OTLP connection; without it the Logs tab stays empty).
 4. Build the header value: base64 of `<instanceId>:<token>`, so the variable is `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic <base64>`. Grafana shows a ready-made snippet on the same page.
 5. In Render, open the service, Environment, and add `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` from the steps above (plus the variables in the table). Redeploy.
 6. In Grafana Explore, check the Tempo data source for service `evuze-api` and the Prometheus data source for `evuze_orders_created_total`. Note that OTLP metric names are normalised to Prometheus form, for example `http_server_duration_milliseconds_bucket` or `http_server_request_duration_seconds_bucket`; check the exact name in the metrics browser and use it in the rules below.
