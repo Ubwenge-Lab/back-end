@@ -282,7 +282,7 @@ export class PharmaciesController {
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Get all pharmacy locations for map triangulation (Super Admin only)',
+      'Get all pharmacy locations for map triangulation (Super Admin and Patient)',
   })
   getPharmacyLocations() {
     return this.pharmaciesService.getPharmacyLocations();

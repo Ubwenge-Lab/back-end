@@ -10953,7 +10953,7 @@
             "bearer": []
           }
         ],
-        "summary": "Get all pharmacy locations for map triangulation (Super Admin only)",
+        "summary": "Get all pharmacy locations for map triangulation (Super Admin and Patient)",
         "tags": [
           "Pharmacies"
         ]
