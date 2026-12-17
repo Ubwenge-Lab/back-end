@@ -68,7 +68,7 @@ Each sign-in creates a row in `auth_sessions`; both tokens carry its id (`sid`).
 
 `GrowthCleanupService` (`src/maintenance/`) runs daily at 03:30 (server time, `@nestjs/schedule`) and deletes:
 
-- `order_idempotency_keys` rows older than 24 hours (the replay window of `POST /orders`);
+- `order_idempotency_keys`, `appointment_idempotency_keys` and `scan_idempotency_keys` rows older than 24 hours (the replay windows of `POST /orders`, `POST /appointments/book` and `POST /scans`);
 - `auth_sessions` rows whose `expiresAt` is in the past.
 
 Each step is one `deleteMany` with a time predicate, so it is idempotent and safe when several API instances run it at once. It logs only the counts. A failing step is logged by error name and does not stop the other step. `run()` can also be called by hand (for example from a one-off script) to prune on demand.

@@ -44,7 +44,7 @@ Until the DTO coverage improves, expect some generated methods to return `dynami
 - A key that is not a UUID: `400`.
 - No header: unchanged behaviour (every call creates an order).
 - Keys are scoped per user. Concurrent requests with the same key are safe: the key is claimed inside the order transaction against a unique `(userId, key)` constraint (table `order_idempotency_keys`), so exactly one wins and the others return its order.
-- After 24 hours a key is treated as new (the old claim is replaced). `order_idempotency_keys.createdAt` is indexed so a cleanup job can later delete rows older than 24h.
+- After 24 hours a key is treated as new (the old claim is replaced). `order_idempotency_keys.createdAt` is indexed and the daily cleanup job (`GrowthCleanupService`) deletes rows older than 24h.
 - "Same body" compares a SHA-256 of the normalised request (key order and item order ignored).
 
 ## Idempotent appointment booking (`POST /appointments/book`, `POST /appointments/book-for-patient`)
@@ -56,7 +56,7 @@ Both routes accept the same optional `Idempotency-Key` header (UUID, one per "bo
 - The caller is the signed-in user: the patient on `/book`, the receptionist on `/book-for-patient` (so the same key used by two different users never collides).
 - Concurrency: the key is claimed inside the booking transaction against a unique `(userId, key)` constraint (table `appointment_idempotency_keys`). Parallel twins block on the claim; the loser returns the winner's booking. A request that fails (for example 409 slot taken) rolls its claim back, so the same key can be retried with another slot.
 - "Same body" compares a SHA-256 of the normalised body (key order ignored; `date` compared as an instant, so `...Z` and `+00:00` spellings match).
-- After 24 hours a key is treated as new (the old claim is replaced); stale rows are harmless.
+- After 24 hours a key is treated as new (the old claim is replaced); the daily cleanup job deletes the old rows.
 - Related fix: two parallel bookings of the same free slot under different keys (or no key) are now serialised per doctor and slot, so exactly one wins and the other gets `409`.
 
 ## Idempotent scan upload (`POST /scans`, multipart)
@@ -68,5 +68,5 @@ Both routes accept the same optional `Idempotency-Key` header (UUID, one per "bo
 - Same key + a different file or `prescriptionId`: `422`. A key that is not a UUID: `400`. No header: every upload stores a new scan, as before.
 - Concurrency: the key is claimed inside a transaction (table `scan_idempotency_keys`, unique `(userId, key)`) BEFORE the object is written, so only the winner ever writes to storage; twins wait for it and return its scan. If the write or insert fails, the claim rolls back and any stored object is removed.
 - If the patient deletes the original scan, the key is released and the next upload with it stores a fresh scan (a deleted record is never replayed).
-- After 24 hours a key is treated as new; stale rows are harmless.
+- After 24 hours a key is treated as new; the daily cleanup job deletes the old rows.
 - Validation errors (unsupported file type, over 8 MB, missing prescription access) are returned before any claim is made.
