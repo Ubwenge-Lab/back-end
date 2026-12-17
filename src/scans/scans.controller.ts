@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -21,6 +22,7 @@ import {
   ApiBearerAuth,
   ApiBody,
   ApiConsumes,
+  ApiHeader,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
@@ -28,6 +30,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../common/constants/role.enum';
+import { parseIdempotencyKey } from '../common/idempotency/idempotency.util';
 import { ScansService } from './scans.service';
 import { SCAN_MAX_BYTES } from './scan.util';
 
@@ -57,6 +60,13 @@ export class ScansController {
     summary:
       'Upload a prescription scan (PDF/JPEG/PNG/WebP, max 8 MB). Patients own the scan; staff must pass prescriptionId',
   })
+  @ApiHeader({
+    name: 'idempotency-key',
+    required: false,
+    description:
+      'Optional UUID, generated once per upload intent and reused on retries. The same user + same key + the same file content and same prescriptionId within 24 hours returns the ORIGINAL scan record (HTTP 201, same shape) and stores no second object, even for parallel requests. Same key + a different file or prescriptionId: 422. A key that is not a UUID: 400. Without the header every upload stores a new scan.',
+    schema: { type: 'string', format: 'uuid' },
+  })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
@@ -78,13 +88,15 @@ export class ScansController {
     @Req() req: RequestWithUser,
     @UploadedFile() file: { buffer: Buffer; size: number } | undefined,
     @Body('prescriptionId') prescriptionId?: string,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
+    const key = parseIdempotencyKey(idempotencyKey);
     if (prescriptionId !== undefined && prescriptionId !== '') {
       if (!/^[0-9a-f-]{36}$/i.test(prescriptionId)) {
         throw new BadRequestException('prescriptionId must be a UUID');
       }
     }
-    return this.scans.upload(req.user, file, prescriptionId || undefined);
+    return this.scans.upload(req.user, file, prescriptionId || undefined, key);
   }
 
   @Get('mine')

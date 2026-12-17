@@ -12230,7 +12230,18 @@
     "/api/scans": {
       "post": {
         "operationId": "ScansController_upload",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Optional UUID, generated once per upload intent and reused on retries. The same user + same key + the same file content and same prescriptionId within 24 hours returns the ORIGINAL scan record (HTTP 201, same shape) and stores no second object, even for parallel requests. Same key + a different file or prescriptionId: 422. A key that is not a UUID: 400. Without the header every upload stores a new scan.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "multipart/form-data": {

@@ -5,8 +5,16 @@ import {
   Logger,
   NotFoundException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
+import {
+  IDEMPOTENCY_KEY_MISMATCH_MESSAGE,
+  IDEMPOTENCY_WINDOW_MS,
+  fingerprintBody,
+  isClaimExpired,
+  isIdempotencyKeyConflict,
+  sha256Hex,
+} from '../common/idempotency/idempotency.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
 import { ScanStorageService } from './scan-storage.service';
@@ -56,6 +64,7 @@ export class ScansService {
     caller: Caller,
     file: UploadedBuf | undefined,
     prescriptionId?: string,
+    idempotencyKey?: string,
   ) {
     // Checked first so an unconfigured server answers 503 whatever the payload.
     if (!this.storage.isConfigured()) {
@@ -95,24 +104,116 @@ export class ScansService {
       patientId = rx.patientId;
     }
 
-    const objectKey = buildScanKey(patientId);
-    const sha256 = createHash('sha256').update(file.buffer).digest('hex');
-    await this.storage.put(objectKey, file.buffer, mime);
+    const sha256 = sha256Hex(file.buffer);
+    if (!idempotencyKey) {
+      return this.storeScan(caller, file.buffer, mime, patientId, prescriptionId, sha256);
+    }
+
+    // "Same body" for a multipart upload = same file content hash + same declared
+    // metadata (prescriptionId). File name and client-declared mimetype are ignored.
+    const requestHash = fingerprintBody({
+      sha256,
+      prescriptionId: prescriptionId?.toLowerCase() ?? null,
+    });
+    const original = await this.replayScan(caller.sub, idempotencyKey, requestHash);
+    if (original) return original;
     try {
-      return await this.prisma.prescriptionScan.create({
-        data: {
-          patientId,
-          prescriptionId: prescriptionId ?? null,
-          uploadedByUserId: caller.sub,
-          objectKey,
-          mimeType: mime,
-          sizeBytes: file.buffer.length,
-          sha256,
-        },
-        select: SCAN_SELECT,
+      return await this.storeScan(caller, file.buffer, mime, patientId, prescriptionId, sha256, {
+        key: idempotencyKey,
+        requestHash,
       });
+    } catch (e) {
+      // A parallel twin with the same key committed first: return its scan.
+      if (isIdempotencyKeyConflict(e, 'scan_idempotency_keys')) {
+        const twin = await this.replayScan(caller.sub, idempotencyKey, requestHash);
+        if (twin) return twin;
+      }
+      throw e;
+    }
+  }
+
+  /** Original scan for a live claim, 422 if the upload differs, null if there is no live claim. */
+  private async replayScan(userId: string, key: string, requestHash: string) {
+    const claim = await this.prisma.scanIdempotencyKey.findUnique({
+      where: { userId_key: { userId, key } },
+    });
+    if (!claim || isClaimExpired(claim.createdAt)) return null;
+    if (claim.requestHash !== requestHash) {
+      throw new UnprocessableEntityException(IDEMPOTENCY_KEY_MISMATCH_MESSAGE);
+    }
+    if (!claim.scanId) return null;
+    const scan = await this.prisma.prescriptionScan.findFirst({
+      where: { id: claim.scanId, deletedAt: null },
+      select: SCAN_SELECT,
+    });
+    if (!scan) {
+      // The patient deleted the original on purpose: release the claim so the key
+      // can store a fresh scan instead of returning a record that no longer exists.
+      await this.prisma.scanIdempotencyKey.deleteMany({ where: { id: claim.id } });
+      return null;
+    }
+    return scan;
+  }
+
+  private async storeScan(
+    caller: Caller,
+    buffer: Buffer,
+    mime: string,
+    patientId: string,
+    prescriptionId: string | undefined,
+    sha256: string,
+    claim?: { key: string; requestHash: string },
+  ) {
+    const objectKey = buildScanKey(patientId);
+    const data = {
+      patientId,
+      prescriptionId: prescriptionId ?? null,
+      uploadedByUserId: caller.sub,
+      objectKey,
+      mimeType: mime,
+      sizeBytes: buffer.length,
+      sha256,
+    };
+    if (!claim) {
+      await this.storage.put(objectKey, buffer, mime);
+      try {
+        return await this.prisma.prescriptionScan.create({ data, select: SCAN_SELECT });
+      } catch (err) {
+        await this.storage.remove(objectKey).catch(() => undefined);
+        throw err;
+      }
+    }
+
+    let stored = false;
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          // Claim first, store second: a parallel twin blocks on the unique index
+          // until we commit (then gets P2002 and replays) or roll back, so only the
+          // winner ever writes an object.
+          await tx.scanIdempotencyKey.deleteMany({
+            where: {
+              userId: caller.sub,
+              key: claim.key,
+              createdAt: { lt: new Date(Date.now() - IDEMPOTENCY_WINDOW_MS) },
+            },
+          });
+          await tx.scanIdempotencyKey.create({
+            data: { userId: caller.sub, key: claim.key, requestHash: claim.requestHash },
+          });
+          await this.storage.put(objectKey, buffer, mime);
+          stored = true;
+          const scan = await tx.prescriptionScan.create({ data, select: SCAN_SELECT });
+          await tx.scanIdempotencyKey.update({
+            where: { userId_key: { userId: caller.sub, key: claim.key } },
+            data: { scanId: scan.id },
+          });
+          return scan;
+        },
+        { timeout: 30000 },
+      );
     } catch (err) {
-      await this.storage.remove(objectKey).catch(() => undefined);
+      if (stored) await this.storage.remove(objectKey).catch(() => undefined);
       throw err;
     }
   }
