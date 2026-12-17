@@ -235,9 +235,10 @@ export class HospitalsController {
     });
   }
 
-  @Get(':id/departments')
+  @Get(':id/consultation-fee')
   @Roles(
     Role.SUPER_ADMIN,
+    Role.PATIENT,
     Role.HOSPITAL_ADMIN,
     Role.DOCTOR,
     Role.NURSE,
@@ -245,7 +246,28 @@ export class HospitalsController {
   )
   @ApiOperation({
     summary:
-      'List departments at a hospital, derived from doctor specializations',
+      'Consultation fee (RWF) of an approved hospital. Fee only; nothing else from the hospital config.',
+  })
+  @ApiParam({ name: 'id', description: 'Hospital UUID' })
+  getConsultationFee(@Param('id') id: string, @Req() req: any) {
+    return this.hospitalsService.getConsultationFee(id, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
+  }
+
+  @Get(':id/departments')
+  @Roles(
+    Role.SUPER_ADMIN,
+    Role.PATIENT,
+    Role.HOSPITAL_ADMIN,
+    Role.DOCTOR,
+    Role.NURSE,
+    Role.RECEPTIONIST,
+  )
+  @ApiOperation({
+    summary:
+      'List departments at a hospital, derived from doctor specializations. Patients get name/doctorCount/status of approved hospitals only.',
   })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   getDepartments(@Param('id') id: string, @Req() req: any) {
