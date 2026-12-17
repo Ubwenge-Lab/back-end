@@ -3714,7 +3714,18 @@
     "/api/appointments/book": {
       "post": {
         "operationId": "AppointmentsController_book",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Optional UUID, generated once per booking intent and reused on retries. The same user + same key + same body within 24 hours returns the ORIGINAL booking (HTTP 201, same shape): no second appointment, email or notification, even for parallel requests. Same key + a different body: 422. A key that is not a UUID: 400. Without the header every call books (a taken slot is still 409).",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -3744,7 +3755,18 @@
     "/api/appointments/book-for-patient": {
       "post": {
         "operationId": "AppointmentsController_bookForPatient",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Optional UUID, generated once per booking intent and reused on retries. The same user + same key + same body within 24 hours returns the ORIGINAL booking (HTTP 201, same shape): no second appointment, email or notification, even for parallel requests. Same key + a different body: 422. A key that is not a UUID: 400. Without the header every call books (a taken slot is still 409).",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -9832,17 +9854,9 @@
         "operationId": "OrdersController_create",
         "parameters": [
           {
-            "in": "header",
-            "name": "idempotency-key",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "description": "Optional UUID. A repeat with the same key by the same user within 24h returns the original order instead of creating another; the same key with a different body returns 422.",
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "idempotency-key",
             "required": false,
             "schema": {
               "format": "uuid",

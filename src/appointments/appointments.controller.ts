@@ -8,6 +8,7 @@ import {
   Body,
   Query,
   Req,
+  Headers,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -17,6 +18,7 @@ import {
   ApiOperation,
   ApiBearerAuth,
   ApiParam,
+  ApiHeader,
   ApiQuery,
   ApiResponse,
 } from '@nestjs/swagger';
@@ -32,6 +34,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../common/constants/role.enum';
+import { parseIdempotencyKey } from '../common/idempotency/idempotency.util';
 import { TriageVitalsDto } from './dto/triage-vitals.dto';
 
 @ApiTags('Appointments')
@@ -48,8 +51,21 @@ export class AppointmentsController {
   @Post('book')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Book an appointment (Patient only)' })
-  book(@Req() req: any, @Body() dto: BookAppointmentDto) {
-    return this.appointmentsService.book(req.user.sub, dto);
+  @ApiHeader({
+    name: 'idempotency-key',
+    required: false,
+    description:
+      'Optional UUID, generated once per booking intent and reused on retries. The same user + same key + same body within 24 hours returns the ORIGINAL booking (HTTP 201, same shape): no second appointment, email or notification, even for parallel requests. Same key + a different body: 422. A key that is not a UUID: 400. Without the header every call books (a taken slot is still 409).',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  book(
+    @Req() req: any,
+    @Body() dto: BookAppointmentDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.appointmentsService.book(req.user.sub, dto, {
+      idempotencyKey: parseIdempotencyKey(idempotencyKey),
+    });
   }
 
   @Post('book-for-patient')
@@ -57,8 +73,23 @@ export class AppointmentsController {
   @ApiOperation({
     summary: 'Book an appointment on behalf of a patient (Receptionist only)',
   })
-  bookForPatient(@Req() req: any, @Body() dto: ReceptionistBookAppointmentDto) {
-    return this.appointmentsService.bookForPatient(req.user.sub, dto);
+  @ApiHeader({
+    name: 'idempotency-key',
+    required: false,
+    description:
+      'Optional UUID, generated once per booking intent and reused on retries. The same user + same key + same body within 24 hours returns the ORIGINAL booking (HTTP 201, same shape): no second appointment, email or notification, even for parallel requests. Same key + a different body: 422. A key that is not a UUID: 400. Without the header every call books (a taken slot is still 409).',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  bookForPatient(
+    @Req() req: any,
+    @Body() dto: ReceptionistBookAppointmentDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.appointmentsService.bookForPatient(
+      req.user.sub,
+      dto,
+      parseIdempotencyKey(idempotencyKey),
+    );
   }
 
   // ========================================

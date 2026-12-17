@@ -82,7 +82,7 @@ export class OrdersController {
   )
   @ApiOperation({ summary: 'Create order (Patient self-service or POS staff on behalf of patient)' })
   @ApiHeader({
-    name: 'Idempotency-Key',
+    name: 'idempotency-key',
     required: false,
     description:
       'Optional UUID. A repeat with the same key by the same user within 24h returns the original order instead of creating another; the same key with a different body returns 422.',

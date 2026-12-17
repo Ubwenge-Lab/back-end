@@ -44,5 +44,17 @@ Until the DTO coverage improves, expect some generated methods to return `dynami
 - A key that is not a UUID: `400`.
 - No header: unchanged behaviour (every call creates an order).
 - Keys are scoped per user. Concurrent requests with the same key are safe: the key is claimed inside the order transaction against a unique `(userId, key)` constraint (table `order_idempotency_keys`), so exactly one wins and the others return its order.
-- After 24 hours a key is treated as new (the old claim is replaced). `order_idempotency_keys.createdAt` is indexed so a cleanup job can later delete rows older than 24h; none exists yet and stale rows are harmless.
+- After 24 hours a key is treated as new (the old claim is replaced). `order_idempotency_keys.createdAt` is indexed so a cleanup job can later delete rows older than 24h.
 - "Same body" compares a SHA-256 of the normalised request (key order and item order ignored).
+
+## Idempotent appointment booking (`POST /appointments/book`, `POST /appointments/book-for-patient`)
+
+Both routes accept the same optional `Idempotency-Key` header (UUID, one per "book" intent, reused on retries).
+
+- Same caller + same key + same body within 24 hours: the ORIGINAL booking is returned (HTTP 201, `{ message, appointment }`, same shape and same field redaction as a fresh booking). No second appointment, no second email, no second in-app notification, including for parallel requests.
+- Same caller + same key + a different body: `422`. A key that is not a UUID: `400`. A key is not read at all without the header: behaviour is unchanged, and a slot that is already taken is still `409`.
+- The caller is the signed-in user: the patient on `/book`, the receptionist on `/book-for-patient` (so the same key used by two different users never collides).
+- Concurrency: the key is claimed inside the booking transaction against a unique `(userId, key)` constraint (table `appointment_idempotency_keys`). Parallel twins block on the claim; the loser returns the winner's booking. A request that fails (for example 409 slot taken) rolls its claim back, so the same key can be retried with another slot.
+- "Same body" compares a SHA-256 of the normalised body (key order ignored; `date` compared as an instant, so `...Z` and `+00:00` spellings match).
+- After 24 hours a key is treated as new (the old claim is replaced); stale rows are harmless.
+- Related fix: two parallel bookings of the same free slot under different keys (or no key) are now serialised per doctor and slot, so exactly one wins and the other gets `409`.
