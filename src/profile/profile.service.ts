@@ -42,6 +42,8 @@ export class ProfileService {
         locale: true,
         isVerified: true,
         createdAt: true,
+        // Patients keep their name on the Patient row; User.firstName/lastName are null for them.
+        patient: { select: { firstName: true, lastName: true } },
       },
     });
 
@@ -49,8 +51,11 @@ export class ProfileService {
       throw new BadRequestException('User not found');
     }
 
+    const { patient, ...rest } = user;
     return {
-      ...user,
+      ...rest,
+      firstName: rest.firstName ?? patient?.firstName ?? null,
+      lastName: rest.lastName ?? patient?.lastName ?? null,
       // Mobile contract: avatarUrl optional — null until avatars exist.
       avatarUrl: null,
     };
