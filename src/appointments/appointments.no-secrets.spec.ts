@@ -49,7 +49,7 @@ describe('patient appointment responses hide private doctor fields', () => {
   it('routes the patient list, booking and cancel through withoutDoctorPrivate', () => {
     expect(src).toContain('.map(withoutDoctorPrivate)');
     expect(src).toContain(
-      'opts ? appointment : withoutDoctorPrivate(appointment)',
+      'staffView ? appointment : withoutDoctorPrivate(appointment)',
     );
     expect(src).toMatch(
       /return withoutDoctorPrivate\(\s*await this\.prisma\.appointment\.update/,

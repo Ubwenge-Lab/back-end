@@ -5,7 +5,15 @@ import {
   ConflictException,
   ForbiddenException,
   BadRequestException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
+import {
+  IDEMPOTENCY_KEY_MISMATCH_MESSAGE,
+  IDEMPOTENCY_WINDOW_MS,
+  fingerprintBody,
+  isClaimExpired,
+  isIdempotencyKeyConflict,
+} from '../common/idempotency/idempotency.util';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { APP_EVENTS } from '../common/constants/events.constant';
@@ -38,6 +46,7 @@ export class AppointmentsService {
   async bookForPatient(
     receptionistUserId: string,
     dto: BookAppointmentDto & { patientId: string },
+    idempotencyKey?: string,
   ) {
     const staff = await this.prisma.hospitalStaff.findFirst({
       where: { userId: receptionistUserId },
@@ -50,13 +59,109 @@ export class AppointmentsService {
       select: { userId: true },
     });
     if (!patient) throw new NotFoundException('Patient not found');
-    return this.book(patient.userId, dto, { hospitalId: staff.hospitalId });
+    return this.book(patient.userId, dto, {
+      hospitalId: staff.hospitalId,
+      idempotencyKey,
+      // The claim belongs to the caller (the receptionist), not the patient.
+      claimUserId: receptionistUserId,
+    });
   }
 
+  private readonly bookedInclude = {
+    doctor: { include: { user: { select: doctorUserSelect } } },
+    hospital: { select: { name: true, address: true } },
+    patient: { select: { firstName: true, lastName: true } },
+  } as const;
+
+  private bookedResponse(appointment: any, staffView: boolean) {
+    return {
+      message: 'Appointment booked successfully.',
+      appointment: staffView ? appointment : withoutDoctorPrivate(appointment),
+    };
+  }
+
+  /** Original booking for a live claim, 422 if the body differs, null if there is no live claim. */
+  private async replayBooking(
+    claimUserId: string,
+    key: string,
+    requestHash: string,
+    staffView: boolean,
+  ) {
+    const claim = await this.prisma.appointmentIdempotencyKey.findUnique({
+      where: { userId_key: { userId: claimUserId, key } },
+    });
+    if (!claim || isClaimExpired(claim.createdAt)) return null;
+    if (claim.requestHash !== requestHash) {
+      throw new UnprocessableEntityException(IDEMPOTENCY_KEY_MISMATCH_MESSAGE);
+    }
+    if (!claim.appointmentId) return null;
+    const original = await this.prisma.appointment.findUnique({
+      where: { id: claim.appointmentId },
+      include: this.bookedInclude,
+    });
+    return original ? this.bookedResponse(original, staffView) : null;
+  }
+
+  /**
+   * Books a slot. With an Idempotency-Key a repeat by the same caller within 24h returns
+   * the original booking (no second appointment, email or notification); the unique
+   * (userId, key) claim, inserted inside the booking transaction, decides parallel races.
+   */
   async book(
     patientUserId: string,
     dto: BookAppointmentDto,
-    opts?: { hospitalId: string },
+    opts?: {
+      hospitalId?: string;
+      idempotencyKey?: string;
+      claimUserId?: string;
+    },
+  ) {
+    const key = opts?.idempotencyKey;
+    if (!key) return this.bookNew(patientUserId, dto, opts);
+
+    const claimUserId = opts?.claimUserId ?? patientUserId;
+    const staffView = !!opts?.hospitalId;
+    const requestHash = fingerprintBody({
+      ...dto,
+      date: new Date(dto.date).toISOString(),
+    });
+    const original = await this.replayBooking(
+      claimUserId,
+      key,
+      requestHash,
+      staffView,
+    );
+    if (original) return original;
+    try {
+      return await this.bookNew(patientUserId, dto, opts, {
+        claimUserId,
+        key,
+        requestHash,
+      });
+    } catch (e: any) {
+      // A parallel twin with the same key committed first: its booking makes our
+      // pre-checks fail with 409 or our claim insert with P2002. Return its result.
+      if (
+        e instanceof ConflictException ||
+        isIdempotencyKeyConflict(e, 'appointment_idempotency_keys')
+      ) {
+        const twin = await this.replayBooking(
+          claimUserId,
+          key,
+          requestHash,
+          staffView,
+        );
+        if (twin) return twin;
+      }
+      throw e;
+    }
+  }
+
+  private async bookNew(
+    patientUserId: string,
+    dto: BookAppointmentDto,
+    opts?: { hospitalId?: string },
+    claim?: { claimUserId: string; key: string; requestHash: string },
   ) {
     const date = new Date(dto.date);
 
@@ -80,7 +185,7 @@ export class AppointmentsService {
       },
     });
     if (!doctor) throw new NotFoundException('Doctor not found');
-    if (opts && doctor.hospitalId !== opts.hospitalId) {
+    if (opts?.hospitalId && doctor.hospitalId !== opts.hospitalId) {
       throw new ForbiddenException('Doctor does not belong to your hospital');
     }
 
@@ -139,6 +244,28 @@ export class AppointmentsService {
 
     const appointment = await this.prisma.$transaction(
       async (tx) => {
+        if (claim) {
+          // Claim first: a parallel twin blocks here on the unique index until we
+          // commit (then gets P2002 and replays) or roll back (then proceeds).
+          await tx.appointmentIdempotencyKey.deleteMany({
+            where: {
+              userId: claim.claimUserId,
+              key: claim.key,
+              createdAt: { lt: new Date(Date.now() - IDEMPOTENCY_WINDOW_MS) },
+            },
+          });
+          await tx.appointmentIdempotencyKey.create({
+            data: {
+              userId: claim.claimUserId,
+              key: claim.key,
+              requestHash: claim.requestHash,
+            },
+          });
+        }
+        // The row lock below locks nothing when the slot is still free, so two
+        // parallel bookings of the same free slot could both pass. Serialise per
+        // (doctor, slot) for the length of this transaction.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${dto.doctorId}), hashtext(${date.toISOString()}))`;
         const conflicts = await tx.$queryRaw<{ id: string }[]>`
           SELECT id FROM appointments
           WHERE "doctorId" = ${dto.doctorId}
@@ -153,7 +280,7 @@ export class AppointmentsService {
           );
         }
 
-        return tx.appointment.create({
+        const created = await tx.appointment.create({
           data: {
             patientId: patient.id,
             doctorId: dto.doctorId,
@@ -166,16 +293,17 @@ export class AppointmentsService {
                 ? AppointmentType.ONLINE
                 : AppointmentType.IN_PERSON,
           },
-          include: {
-            doctor: {
-              include: {
-                user: { select: doctorUserSelect },
-              },
-            },
-            hospital: { select: { name: true, address: true } },
-            patient: { select: { firstName: true, lastName: true } },
-          },
+          include: this.bookedInclude,
         });
+        if (claim) {
+          await tx.appointmentIdempotencyKey.update({
+            where: {
+              userId_key: { userId: claim.claimUserId, key: claim.key },
+            },
+            data: { appointmentId: created.id },
+          });
+        }
+        return created;
       },
       { timeout: 30000 },
     );
@@ -243,10 +371,7 @@ export class AppointmentsService {
       console.error('Failed to send appointment confirmation:', error);
     }
 
-    return {
-      message: 'Appointment booked successfully.',
-      appointment: opts ? appointment : withoutDoctorPrivate(appointment),
-    };
+    return this.bookedResponse(appointment, !!opts?.hospitalId);
   }
 
   // ========================================

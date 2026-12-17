@@ -2,7 +2,12 @@
 
 import { decryptDeterministic } from '../common/utils/encryption.util';
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
-import { createHash } from 'crypto';
+import {
+  IDEMPOTENCY_WINDOW_MS,
+  isIdempotencyKeyConflict,
+  normalizeForFingerprint,
+  sha256Hex,
+} from '../common/idempotency/idempotency.util';
 import {
   Injectable,
   UnprocessableEntityException,
@@ -21,32 +26,21 @@ import { CreateOrderDto, UpdateOrderStatusDto, CancelOrderDto } from './dto';
 import { FLAT_DELIVERY_FEE_RWF } from './orders.constants';
 import { obsMetrics } from '../observability/metrics';
 
-function isKeyConflict(e: any): boolean {
-  const t = e?.meta?.target;
-  const s = Array.isArray(t) ? t.join(',') : String(t ?? '');
-  return s.includes('order_idempotency_keys') || (s.includes('userId') && s.includes('key'));
-}
-
-export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
+export { IDEMPOTENCY_WINDOW_MS };
 
 /** Stable fingerprint of the order request (key order and item order do not matter). */
 export function fingerprintOrderRequest(dto: CreateOrderDto): string {
-  const norm = (v: any): any =>
-    Array.isArray(v)
-      ? v.map(norm)
-      : v && typeof v === 'object'
-        ? Object.keys(v)
-            .sort()
-            .filter((k) => v[k] !== undefined)
-            .reduce((o: any, k) => ((o[k] = norm(v[k])), o), {})
-        : v;
-  const body: any = norm(dto);
+  const body: any = normalizeForFingerprint(dto);
   if (Array.isArray(body.items)) {
     body.items = [...body.items].sort((a: any, b: any) =>
       String(a.medicationId).localeCompare(String(b.medicationId)),
     );
   }
-  return createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  return sha256Hex(JSON.stringify(body));
+}
+
+function isKeyConflict(e: any): boolean {
+  return isIdempotencyKeyConflict(e, 'order_idempotency_keys');
 }
 
 @Injectable()
