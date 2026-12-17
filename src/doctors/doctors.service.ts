@@ -11,8 +11,15 @@ import { UpdateDoctorDto, DoctorFilterDto } from './dto';
 import { RequestLeaveDto } from './dto/request-leave.dto';
 
 const doctorInclude = {
+  // Never `include: true`: the User row holds the password and refresh-token hashes.
   user: {
-    include: {
+    select: {
+      id: true,
+      email: true,
+      role: true,
+      isActive: true,
+      firstName: true,
+      lastName: true,
       hospitalStaff: {
         select: { firstName: true, lastName: true, phone: true, status: true },
       },
