@@ -5187,6 +5187,77 @@
         ]
       }
     },
+    "/api/availability/public": {
+      "get": {
+        "operationId": "AvailabilityController_findNearbyPublic",
+        "parameters": [
+          {
+            "description": "Name or chemical name",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "example": "amoxicillin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lat",
+            "required": true,
+            "schema": {
+              "example": -1.9441,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lng",
+            "required": true,
+            "schema": {
+              "example": 30.0619,
+              "type": "number"
+            }
+          },
+          {
+            "description": "Radius in km, 0.5-20",
+            "in": "query",
+            "name": "radius",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "example": 5,
+              "type": "number"
+            }
+          },
+          {
+            "description": "Max rows returned, 1-20",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "example": 10,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Guest search (no login): which branches near a point have a medicine in stock. No exact stock counts, nothing stored.",
+        "tags": [
+          "Availability"
+        ]
+      }
+    },
     "/api/branches/create": {
       "post": {
         "operationId": "BranchesController_create",

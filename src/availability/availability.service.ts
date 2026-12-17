@@ -20,7 +20,12 @@ const DELIVERY_MAX_KM = 15;
 const DELIVERY_BASE_MINUTES = 20;
 const DELIVERY_MINUTES_PER_KM = 5;
 
-export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
+export function haversineKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+) {
   const toRad = (value: number) => (value * Math.PI) / 180;
   const R = 6371;
   const dLat = toRad(lat2 - lat1);
@@ -29,6 +34,14 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function toPublicRow<
+  T extends { quantity: number; expiryDate?: unknown },
+>(row: T) {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { quantity, expiryDate, ...rest } = row;
+  return { ...rest, inStock: quantity > 0 };
 }
 
 @Injectable()
@@ -85,7 +98,9 @@ export class AvailabilityService {
     });
 
     const scored = rows
-      .filter((row) => row.branch?.latitude != null && row.branch?.longitude != null)
+      .filter(
+        (row) => row.branch?.latitude != null && row.branch?.longitude != null,
+      )
       .map((row) => {
         const distanceKm = haversineKm(
           dto.lat,
@@ -151,6 +166,32 @@ export class AvailabilityService {
     };
   }
 
+  /**
+   * Guest view of findNearby. Business-public facts only (name, address, phone,
+   * price, distance). Exact stock counts and expiry dates are NOT exposed to
+   * anonymous callers (competitor scraping); they only learn "in stock".
+   */
+  async findNearbyPublic(dto: {
+    q: string;
+    lat: number;
+    lng: number;
+    radius?: number;
+    limit?: number;
+  }) {
+    const full = await this.findNearby({
+      ...dto,
+      radius: Math.min(dto.radius ?? 5, 20),
+      limit: Math.min(dto.limit ?? 10, 20),
+    });
+    return {
+      query: full.query,
+      origin: full.origin,
+      count: full.count,
+      results: full.results.map(toPublicRow),
+      nearestOutsideRadius: full.nearestOutsideRadius.map(toPublicRow),
+    };
+  }
+
   async deliveryQuote(dto: { branchId: string; lat: number; lng: number }) {
     const branch = await this.prisma.branch.findUnique({
       where: { id: dto.branchId },
@@ -168,14 +209,25 @@ export class AvailabilityService {
     if (!branch || branch.latitude == null || branch.longitude == null) {
       return {
         deliverable: false,
-        reason: 'This branch has no location on file, so delivery cannot be quoted.',
+        reason:
+          'This branch has no location on file, so delivery cannot be quoted.',
       };
     }
-    if (!branch.isActive || branch.branchStatus !== 'APPROVED' || branch.pharmacy?.status !== 'APPROVED') {
-      return { deliverable: false, reason: 'This branch is not currently taking orders.' };
+    if (
+      !branch.isActive ||
+      branch.branchStatus !== 'APPROVED' ||
+      branch.pharmacy?.status !== 'APPROVED'
+    ) {
+      return {
+        deliverable: false,
+        reason: 'This branch is not currently taking orders.',
+      };
     }
 
-    const distanceKm = Math.round(haversineKm(dto.lat, dto.lng, branch.latitude, branch.longitude) * 10) / 10;
+    const distanceKm =
+      Math.round(
+        haversineKm(dto.lat, dto.lng, branch.latitude, branch.longitude) * 10,
+      ) / 10;
     if (distanceKm > DELIVERY_MAX_KM) {
       return {
         deliverable: false,
@@ -185,7 +237,9 @@ export class AvailabilityService {
     }
 
     const fee = DELIVERY_FLAT_FEE;
-    const etaMinutes = Math.round(DELIVERY_BASE_MINUTES + distanceKm * DELIVERY_MINUTES_PER_KM);
+    const etaMinutes = Math.round(
+      DELIVERY_BASE_MINUTES + distanceKm * DELIVERY_MINUTES_PER_KM,
+    );
 
     return {
       deliverable: true,
@@ -197,7 +251,8 @@ export class AvailabilityService {
       currency: 'RWF',
       etaMinutes,
       // Stated so the UI never presents this as a promise.
-      basis: 'flat MVP delivery fee, matching what the order charges; ETA is estimated from straight-line distance',
+      basis:
+        'flat MVP delivery fee, matching what the order charges; ETA is estimated from straight-line distance',
     };
   }
 
@@ -205,11 +260,15 @@ export class AvailabilityService {
    * Location is only persisted when the caller explicitly consents.
    * Search itself does not write it — see the removal in TriangulationService.
    */
-  async storeLocation(userId: string, dto: { lat: number; lng: number; consent?: boolean }) {
+  async storeLocation(
+    userId: string,
+    dto: { lat: number; lng: number; consent?: boolean },
+  ) {
     if (dto.consent !== true) {
       return {
         stored: false,
-        reason: 'Location was not saved: consent was not given for this request.',
+        reason:
+          'Location was not saved: consent was not given for this request.',
       };
     }
 
@@ -217,7 +276,8 @@ export class AvailabilityService {
       where: { userId },
       select: { id: true },
     });
-    if (!patient) return { stored: false, reason: 'No patient profile for this account.' };
+    if (!patient)
+      return { stored: false, reason: 'No patient profile for this account.' };
 
     await this.prisma.patient.update({
       where: { id: patient.id },
