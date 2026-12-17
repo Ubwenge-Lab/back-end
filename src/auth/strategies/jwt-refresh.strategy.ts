@@ -36,9 +36,11 @@ export class JwtRefreshStrategy extends PassportStrategy(
     const user = await this.principalValidator.validate(
       payload.sub,
       payload.tv,
+      { checkVersion: true, sessionId: payload.sid },
     );
 
-    if (!user.refreshToken) {
+    // Tokens issued before per-device sessions still rely on the stored hash.
+    if (!payload.sid && !user.refreshToken) {
       throw new UnauthorizedException();
     }
 

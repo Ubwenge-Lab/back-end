@@ -54,11 +54,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // Same live checks as the HTTP strategies: active user, matching
       // tokenVersion, active staff/branch (Daybreak H). A deactivated or
       // revoked account must not open or keep a socket.
-      await this.principalValidator.validate(decoded.sub, decoded.tv);
+      await this.principalValidator.validate(decoded.sub, decoded.tv, {
+        checkVersion: true,
+        sessionId: decoded.sid,
+      });
 
       // Attach the userId to the socket client for future requests
       client.data.userId = decoded.sub;
       client.data.tokenVersion = decoded.tv;
+      client.data.sessionId = decoded.sid;
       this.logger.log(`User ${decoded.sub} connected to chat socket`);
     } catch (error) {
       this.logger.error(`WebSocket auth failed: ${error.message}`);
@@ -76,6 +80,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       await this.principalValidator.validate(
         client.data.userId,
         client.data.tokenVersion,
+        { checkVersion: true, sessionId: client.data.sessionId },
       );
     } catch {
       client.disconnect();

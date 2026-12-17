@@ -51,3 +51,15 @@ Note on refresh tokens: only one refresh token hash is stored per user, so signi
 - `q` 2-60 chars, radius <= 20 km, limit <= 20. The location is used to rank that single request; it is never stored or logged (the logging interceptor does not log query strings).
 - Throttled per IP: `THROTTLE_PUBLIC_SEARCH_LIMIT` (default 30 per minute). Carrier-NAT users share an IP, so raise it if real traffic trips it.
 - The signed-in routes (`/availability`, `/availability/delivery-quote`, `PATCH /availability/location`) are unchanged and still PATIENT-only.
+
+
+## Sessions per device
+
+Each sign-in creates a row in `auth_sessions`; both tokens carry its id (`sid`).
+- Signing in on a second device no longer signs out the first (the old model kept one refresh token per user).
+- `POST /auth/logout` deletes only the calling device's session, and that device's access token stops working immediately (the JWT strategy and the chat/notification sockets look the session up).
+- Refresh rotates the token inside the same session. The stored fingerprint is SHA-256 of the whole token; presenting an older token for that session ends the session (replay detection).
+- Changing or resetting a password still revokes every session (tokenVersion bump plus session rows deleted); the caller gets a fresh session.
+- At most 10 sessions per user (least recently used dropped); expired rows are pruned on sign-in.
+- Tokens issued before this change have no `sid` and keep working until they expire; their first refresh converts them to a session.
+- Cost: one primary-key lookup per authenticated request.

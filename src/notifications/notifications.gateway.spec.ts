@@ -55,7 +55,7 @@ describe('NotificationsGateway authentication (F-S2)', () => {
       const c = sock(hs);
       await gw.handleConnection(c);
       expect(c.disconnect).not.toHaveBeenCalled();
-      expect(validator.validate).toHaveBeenCalledWith('alice', 0);
+      expect(validator.validate).toHaveBeenCalledWith('alice', 0, expect.objectContaining({ checkVersion: true }));
       expect(c.join).toHaveBeenCalledTimes(1);
       expect(c.join).toHaveBeenCalledWith('user_alice');
     }

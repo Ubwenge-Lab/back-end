@@ -31,10 +31,12 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     const user = await this.principalValidator.validate(
       payload.sub,
       payload.tv,
+      { checkVersion: true, sessionId: payload.sid },
     );
 
     return {
       sub: user.id,
+      ...(payload.sid != null && { sid: payload.sid }),
       email: user.email,
       role: user.role,
       ...(payload.hospitalId != null && { hospitalId: payload.hospitalId }),

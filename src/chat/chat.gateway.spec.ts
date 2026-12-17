@@ -41,7 +41,7 @@ describe('ChatGateway principal validation (Daybreak H)', () => {
   it('connects an active principal and remembers its token version', async () => {
     const c = mkClient();
     await gateway.handleConnection(c);
-    expect(validator.validate).toHaveBeenCalledWith('u1', 2);
+    expect(validator.validate).toHaveBeenCalledWith('u1', 2, expect.objectContaining({ checkVersion: true }));
     expect(c.data.userId).toBe('u1');
     expect(c.disconnect).not.toHaveBeenCalled();
   });
