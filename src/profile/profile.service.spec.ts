@@ -50,6 +50,41 @@ describe('ProfileService', () => {
       expect(select).not.toHaveProperty('refreshToken');
     });
 
+    it('falls back to the Patient name when the user has none, without leaking the relation', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        ...baseUser,
+        firstName: null,
+        lastName: null,
+        patient: { firstName: 'Alice', lastName: 'Mukamana' },
+      });
+      const profile: any = await service.getMe('u1');
+      expect(profile.firstName).toBe('Alice');
+      expect(profile.lastName).toBe('Mukamana');
+      expect(profile).not.toHaveProperty('patient');
+    });
+
+    it('prefers the user name over the Patient name', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        ...baseUser,
+        patient: { firstName: 'Old', lastName: 'Name' },
+      });
+      const profile = await service.getMe('u1');
+      expect(profile.firstName).toBe('Tony');
+    });
+
+    it('keeps null names for non-patients without a patient row', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        ...baseUser,
+        role: 'PHARMACIST',
+        firstName: null,
+        lastName: null,
+        patient: null,
+      });
+      const profile = await service.getMe('u1');
+      expect(profile.firstName).toBeNull();
+      expect(profile.lastName).toBeNull();
+    });
+
     it('throws BadRequest when the user does not exist', async () => {
       prisma.user.findUnique.mockResolvedValue(null);
 

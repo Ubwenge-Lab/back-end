@@ -31,7 +31,7 @@ function mapRegion(pharmacy: any): string {
   }
   return 'Unknown';
 }
-function getPharmacyStatus(hours: string): 'OPEN' | 'CLOSED' {
+export function getPharmacyStatus(hours: string): 'OPEN' | 'CLOSED' {
   if (!hours) return 'CLOSED';
 
   const [openTimeStr, closedTimeStr] = hours.split('-');
