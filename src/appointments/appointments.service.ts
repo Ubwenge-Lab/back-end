@@ -76,11 +76,7 @@ export class AppointmentsService {
       where: { id: dto.doctorId },
       include: {
         hospital: { select: { id: true, name: true } },
-        user: {
-          include: {
-            hospitalStaff: { select: { firstName: true, lastName: true } },
-          },
-        },
+        user: { select: doctorUserSelect },
       },
     });
     if (!doctor) throw new NotFoundException('Doctor not found');
@@ -173,13 +169,7 @@ export class AppointmentsService {
           include: {
             doctor: {
               include: {
-                user: {
-                  include: {
-                    hospitalStaff: {
-                      select: { firstName: true, lastName: true },
-                    },
-                  },
-                },
+                user: { select: doctorUserSelect },
               },
             },
             hospital: { select: { name: true, address: true } },
@@ -948,6 +938,18 @@ export class AppointmentsService {
   }
 }
 
+/**
+ * What a caller may see of the doctor's login row. Never `include: true` here: the User
+ * row carries the password hash, the stored refresh-token hash and verification codes,
+ * and these responses go to patients.
+ */
+const doctorUserSelect = {
+  id: true,
+  firstName: true,
+  lastName: true,
+  hospitalStaff: { select: { firstName: true, lastName: true } },
+} as const;
+
 const appointmentInclude = {
   patient: {
     select: {
@@ -960,11 +962,7 @@ const appointmentInclude = {
   },
   doctor: {
     include: {
-      user: {
-        include: {
-          hospitalStaff: { select: { firstName: true, lastName: true } },
-        },
-      },
+      user: { select: doctorUserSelect },
     },
   },
   hospital: { select: { id: true, name: true, address: true } },

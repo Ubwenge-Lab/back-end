@@ -1,0 +1,45 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+/**
+ * Regression guard: appointment responses reach patients, so the doctor's User row must be
+ * narrowed with `select`, never fully included (it holds password / refreshToken hashes).
+ */
+const doctorsSrc = readFileSync(
+  join(__dirname, '../doctors/doctors.service.ts'),
+  'utf8',
+);
+
+describe('doctor list responses do not expose secrets', () => {
+  it('narrows the user relation with select', () => {
+    const m = doctorsSrc.match(/const doctorInclude = \{([\s\S]*?)\n\};/);
+    expect(m).not.toBeNull();
+    expect(m![1]).toMatch(/user:\s*\{\s*(\/\/[^\n]*\n\s*)?select:/);
+    expect(m![1].replace(/\/\/.*$/gm, '')).not.toMatch(
+      /password|refreshToken|verificationCode/,
+    );
+  });
+});
+
+describe('appointment responses do not expose the doctor user row', () => {
+  const src = readFileSync(join(__dirname, 'appointments.service.ts'), 'utf8');
+
+  it('never includes the whole user relation', () => {
+    expect(src).not.toMatch(/user:\s*\{\s*include:/);
+    expect(src).not.toMatch(/user:\s*true/);
+  });
+
+  it('uses the shared narrow select, which has no secret fields', () => {
+    const m = src.match(/const doctorUserSelect = \{([\s\S]*?)\} as const;/);
+    expect(m).not.toBeNull();
+    for (const secret of [
+      'password',
+      'refreshToken',
+      'verificationCode',
+      'email',
+      'phone',
+    ]) {
+      expect(m![1]).not.toContain(secret);
+    }
+  });
+});
