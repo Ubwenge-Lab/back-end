@@ -32,6 +32,7 @@ model User {
   locale                 String?
   managedBranch          Branch?         @relation("BranchManager")
   doctor                 Doctor?
+  orderIdempotencyKeys   OrderIdempotencyKey[]
   hospitalStaff          HospitalStaff?
   hospital               Hospital?       @relation("HospitalOwner")
   patient                Patient?
@@ -634,6 +635,23 @@ model CartItem {
   @@map("cart_items")
 }
 
+/// POST /orders Idempotency-Key claims. Unique per (user, key); rows older than 24h are
+/// ignored/replaced and can be deleted by a cleanup job (createdAt is indexed).
+model OrderIdempotencyKey {
+  id          String   @id @default(uuid())
+  userId      String
+  key         String
+  requestHash String
+  orderId     String?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order       Order?   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([createdAt])
+  @@map("order_idempotency_keys")
+}
+
 model Order {
   id                      String         @id @default(uuid())
   patientId               String
@@ -674,6 +692,7 @@ model Order {
   paymentStatus           String?
   notifications           Notification[]
   orderItems              OrderItem[]
+  idempotencyKeys         OrderIdempotencyKey[]
   branch                  Branch?        @relation(fields: [branchId], references: [id])
   patient                 Patient        @relation(fields: [patientId], references: [id], onDelete: Cascade)
   pharmacy                Pharmacy       @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
