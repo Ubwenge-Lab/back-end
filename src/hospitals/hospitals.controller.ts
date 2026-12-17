@@ -58,8 +58,8 @@ export class HospitalsController {
   @Roles(Role.SUPER_ADMIN, Role.PATIENT, Role.HOSPITAL_ADMIN, Role.DOCTOR)
   @ApiOperation({ summary: 'Get all hospitals' })
   @ApiOkResponse({ type: [HospitalDto], description: 'List of all hospitals' })
-  findAll() {
-    return this.hospitalsService.findAll();
+  findAll(@Req() req: any) {
+    return this.hospitalsService.findAll(req.user?.role);
   }
 
   @Get('leave-requests')
@@ -99,8 +99,8 @@ export class HospitalsController {
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   @ApiOkResponse({ type: HospitalDto, description: 'Hospital details' })
   @ApiNotFoundResponse({ description: 'Hospital not found' })
-  findOne(@Param('id') id: string) {
-    return this.hospitalsService.findOne(id);
+  findOne(@Param('id') id: string, @Req() req: any) {
+    return this.hospitalsService.findOne(id, req.user?.role);
   }
 
   @Patch(':id')
