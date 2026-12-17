@@ -9800,7 +9800,26 @@
     "/api/orders": {
       "post": {
         "operationId": "OrdersController_create",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional UUID. A repeat with the same key by the same user within 24h returns the original order instead of creating another; the same key with a different body returns 422.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

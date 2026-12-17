@@ -2,8 +2,10 @@
 
 import { decryptDeterministic } from '../common/utils/encryption.util';
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
+import { createHash } from 'crypto';
 import {
   Injectable,
+  UnprocessableEntityException,
   NotFoundException,
   BadRequestException,
   ForbiddenException,
@@ -18,6 +20,34 @@ import { StaffService } from '../staff/staff.service';
 import { CreateOrderDto, UpdateOrderStatusDto, CancelOrderDto } from './dto';
 import { FLAT_DELIVERY_FEE_RWF } from './orders.constants';
 import { obsMetrics } from '../observability/metrics';
+
+function isKeyConflict(e: any): boolean {
+  const t = e?.meta?.target;
+  const s = Array.isArray(t) ? t.join(',') : String(t ?? '');
+  return s.includes('order_idempotency_keys') || (s.includes('userId') && s.includes('key'));
+}
+
+export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Stable fingerprint of the order request (key order and item order do not matter). */
+export function fingerprintOrderRequest(dto: CreateOrderDto): string {
+  const norm = (v: any): any =>
+    Array.isArray(v)
+      ? v.map(norm)
+      : v && typeof v === 'object'
+        ? Object.keys(v)
+            .sort()
+            .filter((k) => v[k] !== undefined)
+            .reduce((o: any, k) => ((o[k] = norm(v[k])), o), {})
+        : v;
+  const body: any = norm(dto);
+  if (Array.isArray(body.items)) {
+    body.items = [...body.items].sort((a: any, b: any) =>
+      String(a.medicationId).localeCompare(String(b.medicationId)),
+    );
+  }
+  return createHash('sha256').update(JSON.stringify(body)).digest('hex');
+}
 
 @Injectable()
 export class OrdersService {
@@ -46,7 +76,47 @@ export class OrdersService {
     };
   }
 
-  async create(userId: string, dto: CreateOrderDto) {
+  private readonly orderInclude = {
+    orderItems: { include: { medication: true } },
+    pharmacy: true,
+    prescription: true,
+  } as const;
+
+  /** Returns the original order for a live key, 422 if the body differs, null if no live claim. */
+  private async replayIfClaimed(
+    userId: string,
+    key: string,
+    requestHash: string,
+  ) {
+    const claim = await this.prisma.orderIdempotencyKey.findUnique({
+      where: { userId_key: { userId, key } },
+    });
+    if (!claim || Date.now() - claim.createdAt.getTime() > IDEMPOTENCY_WINDOW_MS) {
+      return null;
+    }
+    if (claim.requestHash !== requestHash) {
+      throw new UnprocessableEntityException(
+        'Idempotency-Key was already used with a different request body',
+      );
+    }
+    if (!claim.orderId) return null;
+    return this.prisma.order.findUnique({
+      where: { id: claim.orderId },
+      include: this.orderInclude,
+    });
+  }
+
+  async create(userId: string, dto: CreateOrderDto, idempotencyKey?: string) {
+    const requestHash = idempotencyKey ? fingerprintOrderRequest(dto) : '';
+    if (idempotencyKey) {
+      const original = await this.replayIfClaimed(
+        userId,
+        idempotencyKey,
+        requestHash,
+      );
+      if (original) return original;
+    }
+
     // Resolve patient: self-ordering patient or POS staff providing patientId
     let patient: Awaited<ReturnType<typeof this.patientsService.findByUserId>>;
     try {
@@ -87,8 +157,82 @@ export class OrdersService {
     }
 
     // Validate items and calculate subtotal
-    const order = await this.prisma.$transaction(
+    let order: Awaited<ReturnType<typeof this.createInTx>>;
+    try {
+      order = await this.createInTx(
+        userId,
+        dto,
+        patient,
+        idempotencyKey,
+        requestHash,
+      );
+    } catch (e: any) {
+      // A concurrent request with the same key committed first: the unique
+      // (userId, key) constraint is the arbiter. Return its order.
+      if (idempotencyKey && e?.code === 'P2002' && isKeyConflict(e)) {
+        const original = await this.replayIfClaimed(
+          userId,
+          idempotencyKey,
+          requestHash,
+        );
+        if (original) return original;
+      }
+      throw e;
+    }
+
+
+    // FIX: Send notifications AFTER transaction commits to avoid foreign key issues
+    // This ensures the order exists in the database before creating notifications
+    try {
+      // Send notification to pharmacy
+      await this.notificationsService.create({
+        pharmacyId: pharmacy.id,
+        orderId: order.id,
+        type: 'ORDER_PLACED',
+        title: 'New Order Received',
+        message: `New order #${order.orderNumber} from ${patient.firstName} ${patient.lastName}`,
+      });
+
+      // Send notification to patient
+      await this.notificationsService.create({
+        patientId: patient.id,
+        orderId: order.id,
+        type: 'ORDER_PLACED',
+        title: 'Order Placed Successfully',
+        message: `Your order #${order.orderNumber} has been placed and is awaiting pharmacy confirmation.`,
+      });
+    } catch (notificationError) {
+      // Log error but don't fail the order creation
+      console.error('Failed to send notifications:', notificationError);
+    }
+
+    obsMetrics.orderCreated();
+    return order;
+  }
+
+  private createInTx(
+    userId: string,
+    dto: CreateOrderDto,
+    patient: { id: string; insuranceProvider?: string | null; insuranceCoverage?: number | null },
+    idempotencyKey: string | undefined,
+    requestHash: string,
+  ) {
+    return this.prisma.$transaction(
       async (tx) => {
+        if (idempotencyKey) {
+          // Claim the key first: a concurrent twin blocks here on the unique
+          // index until we commit (then gets P2002) or roll back (then proceeds).
+          await tx.orderIdempotencyKey.deleteMany({
+            where: {
+              userId,
+              key: idempotencyKey,
+              createdAt: { lt: new Date(Date.now() - IDEMPOTENCY_WINDOW_MS) },
+            },
+          });
+          await tx.orderIdempotencyKey.create({
+            data: { userId, key: idempotencyKey, requestHash },
+          });
+        }
         let subtotal = 0;
         const orderItems: {
           medicationId: string;
@@ -228,40 +372,18 @@ export class OrdersService {
             prescription: true,
           },
         });
+        if (idempotencyKey) {
+          await tx.orderIdempotencyKey.update({
+            where: { userId_key: { userId, key: idempotencyKey } },
+            data: { orderId: createdOrder.id },
+          });
+        }
         return createdOrder;
       },
       {
         timeout: 20000, // Increased for remote Supabase latency
       },
     );
-
-    // FIX: Send notifications AFTER transaction commits to avoid foreign key issues
-    // This ensures the order exists in the database before creating notifications
-    try {
-      // Send notification to pharmacy
-      await this.notificationsService.create({
-        pharmacyId: pharmacy.id,
-        orderId: order.id,
-        type: 'ORDER_PLACED',
-        title: 'New Order Received',
-        message: `New order #${order.orderNumber} from ${patient.firstName} ${patient.lastName}`,
-      });
-
-      // Send notification to patient
-      await this.notificationsService.create({
-        patientId: patient.id,
-        orderId: order.id,
-        type: 'ORDER_PLACED',
-        title: 'Order Placed Successfully',
-        message: `Your order #${order.orderNumber} has been placed and is awaiting pharmacy confirmation.`,
-      });
-    } catch (notificationError) {
-      // Log error but don't fail the order creation
-      console.error('Failed to send notifications:', notificationError);
-    }
-
-    obsMetrics.orderCreated();
-    return order;
   }
 
   // ========================================
