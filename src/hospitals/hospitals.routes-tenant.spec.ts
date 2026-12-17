@@ -26,8 +26,9 @@ class FakeJwtGuard implements CanActivate {
 function build() {
   const prisma: any = fakePrisma({
     hospital: [
-      { id: 'H1', userId: 'admin1' },
-      { id: 'H2', userId: 'admin2' },
+      { id: 'H1', userId: 'admin1', status: 'APPROVED' },
+      { id: 'H2', userId: 'admin2', status: 'APPROVED' },
+      { id: 'H3', userId: 'admin3', status: 'PENDING' },
     ],
     doctor: [
       { id: 'D1', userId: 'doc1', hospitalId: 'H1' },
@@ -127,6 +128,13 @@ describe('HospitalsController :id routes enforce the tenant (regression, F-S3)',
       .get('/hospitals/H1/doctors')
       .set('Authorization', 'pat1:PATIENT');
     expect(res.status).toBe(200);
+  });
+
+  it('a patient gets 404 for the doctors of an unapproved hospital', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/hospitals/H3/doctors')
+      .set('Authorization', 'pat1:PATIENT');
+    expect(res.status).toBe(404);
   });
 
   it('a foreign admin cannot PATCH another hospital drug stock', async () => {

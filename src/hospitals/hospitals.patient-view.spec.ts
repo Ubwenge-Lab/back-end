@@ -53,6 +53,7 @@ describe('patients get a safe view of hospitals and doctors', () => {
 
   it('doctors: patient select has no email, licence number, phone or signature', async () => {
     const { svc, prisma } = build();
+    prisma.hospital.findFirst.mockResolvedValue({ id: 'h1' });
     await svc.findDoctors('h1', undefined, undefined, {
       userId: 'u',
       role: 'PATIENT',
@@ -61,5 +62,24 @@ describe('patients get a safe view of hospitals and doctors', () => {
     for (const k of ['licenseNumber', 'phone', 'signatureUrl', 'userId'])
       expect(sel).not.toHaveProperty(k);
     expect(JSON.stringify(sel.user)).not.toContain('email');
+  });
+
+  it('doctors: patient gets 404 for an unapproved hospital and no doctor query runs', async () => {
+    const { svc, prisma } = build(); // findFirst resolves null = not approved
+    await expect(
+      svc.findDoctors('h1', undefined, undefined, { userId: 'u', role: 'PATIENT' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.hospital.findFirst.mock.calls[0][0].where).toEqual({
+      id: 'h1',
+      status: 'APPROVED',
+    });
+    expect(prisma.doctor.findMany).not.toHaveBeenCalled();
+  });
+
+  it('doctors: patient gets the list for an approved hospital', async () => {
+    const { svc, prisma } = build();
+    prisma.hospital.findFirst.mockResolvedValue({ id: 'h1' });
+    await svc.findDoctors('h1', undefined, undefined, { userId: 'u', role: 'PATIENT' });
+    expect(prisma.doctor.findMany).toHaveBeenCalled();
   });
 });

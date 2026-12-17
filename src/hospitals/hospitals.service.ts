@@ -208,9 +208,15 @@ export class HospitalsService {
     if (caller?.role !== 'PATIENT') {
       await this.assertHospitalScope(hospitalId, caller);
     }
-    const hospital = await this.prisma.hospital.findUnique({
-      where: { id: hospitalId },
-    });
+    // Patients only ever see APPROVED hospitals (same rule as findOne,
+    // consultation-fee and departments); staff behaviour is unchanged.
+    const hospital =
+      caller?.role === 'PATIENT'
+        ? await this.prisma.hospital.findFirst({
+            where: { id: hospitalId, status: 'APPROVED' },
+            select: { id: true },
+          })
+        : await this.prisma.hospital.findUnique({ where: { id: hospitalId } });
     if (!hospital) throw new NotFoundException('Hospital not found');
 
     const where: any = { hospitalId };
