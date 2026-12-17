@@ -30,6 +30,20 @@ const RECEPTIONIST_TRANSITIONS: Record<ReceptionistAppointmentStatus, string[]> 
 };
 import { SurgeryStatus } from '@prisma/client';
 
+/**
+ * What a patient may see of a hospital. The row also holds the owner's user id, the
+ * platform balance, licence/registration documents and the referral webhook secret,
+ * none of which belong in a patient's response.
+ */
+const PATIENT_HOSPITAL_SELECT = {
+  id: true,
+  name: true,
+  address: true,
+  phone: true,
+  latitude: true,
+  longitude: true,
+} as const;
+
 @Injectable()
 export class HospitalsService {
   constructor(
@@ -39,13 +53,28 @@ export class HospitalsService {
     private readonly eventEmitter: EventEmitter2,
   ) {}
 
-  async findAll() {
+  async findAll(role?: string) {
+    if (role === 'PATIENT') {
+      return this.prisma.hospital.findMany({
+        where: { status: 'APPROVED' },
+        select: PATIENT_HOSPITAL_SELECT,
+        orderBy: { name: 'asc' },
+      });
+    }
     return this.prisma.hospital.findMany({
       orderBy: { name: 'asc' },
     });
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, role?: string) {
+    if (role === 'PATIENT') {
+      const h = await this.prisma.hospital.findFirst({
+        where: { id, status: 'APPROVED' },
+        select: PATIENT_HOSPITAL_SELECT,
+      });
+      if (!h) throw new NotFoundException('Hospital not found');
+      return h;
+    }
     const hospital = await this.prisma.hospital.findUnique({
       where: { id },
       include: { user: { select: { email: true } } },
@@ -188,6 +217,30 @@ export class HospitalsService {
     if (specialty)
       where.specialization = { contains: specialty, mode: 'insensitive' };
     if (available !== undefined) where.isAvailable = available;
+
+    if (caller?.role === 'PATIENT') {
+      // Patients only need enough to choose a doctor: no email, licence number,
+      // signature or phone.
+      return this.prisma.doctor.findMany({
+        where,
+        select: {
+          id: true,
+          hospitalId: true,
+          specialization: true,
+          bio: true,
+          isAvailable: true,
+          rating: true,
+          firstName: true,
+          lastName: true,
+          user: {
+            select: {
+              hospitalStaff: { select: { firstName: true, lastName: true } },
+            },
+          },
+        },
+        orderBy: [{ rating: 'desc' }, { specialization: 'asc' }],
+      });
+    }
 
     return this.prisma.doctor.findMany({
       where,
