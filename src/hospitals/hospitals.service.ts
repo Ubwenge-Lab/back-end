@@ -278,6 +278,9 @@ export class HospitalsService {
     hospitalId: string,
     caller?: { userId: string; role: string },
   ) {
+    if (caller?.role === 'PATIENT') {
+      return this.getPatientDepartments(hospitalId);
+    }
     await this.assertHospitalScope(hospitalId, caller);
     const hospital = await this.prisma.hospital.findUnique({
       where: { id: hospitalId },
@@ -338,6 +341,66 @@ export class HospitalsService {
         head: entry.head,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * Patient view: specialization groups of an APPROVED hospital. No doctor
+   * names, emails or licences, no staff counts, no department head.
+   */
+  private async getPatientDepartments(hospitalId: string) {
+    const hospital = await this.prisma.hospital.findFirst({
+      where: { id: hospitalId, status: 'APPROVED' },
+      select: { id: true },
+    });
+    if (!hospital) throw new NotFoundException('Hospital not found');
+
+    const doctors = await this.prisma.doctor.findMany({
+      where: { hospitalId },
+      select: { specialization: true, isAvailable: true },
+    });
+    const groups = new Map<string, { doctorCount: number; available: boolean }>();
+    for (const d of doctors) {
+      const g = groups.get(d.specialization) ?? { doctorCount: 0, available: false };
+      g.doctorCount += 1;
+      if (d.isAvailable) g.available = true;
+      groups.set(d.specialization, g);
+    }
+    return Array.from(groups.entries())
+      .map(([name, g]) => ({
+        id: name.toLowerCase().replace(/\s+/g, '-'),
+        name,
+        doctorCount: g.doctorCount,
+        status: g.available ? ('ACTIVE' as const) : ('INACTIVE' as const),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Consultation fee only (never the triage fee or other config). Approved hospitals only. */
+  async getConsultationFee(
+    hospitalId: string,
+    caller: { userId: string; role: string },
+  ) {
+    if (caller.role !== 'PATIENT') {
+      await this.assertHospitalScope(hospitalId, caller);
+    }
+    const hospital = await this.prisma.hospital.findFirst({
+      where: { id: hospitalId, status: 'APPROVED' },
+      select: { id: true },
+    });
+    if (!hospital) throw new NotFoundException('Hospital not found');
+
+    const config = await this.prisma.hospitalConfig.findUnique({
+      where: { hospitalId },
+      select: { consultationFee: true },
+    });
+    if (!config) {
+      throw new NotFoundException('Consultation fee is not configured');
+    }
+    return {
+      hospitalId,
+      amount: Number(config.consultationFee),
+      currency: 'RWF' as const,
+    };
   }
 
   async getStats(hospitalId: string, userId: string) {

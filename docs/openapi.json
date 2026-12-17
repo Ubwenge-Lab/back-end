@@ -6423,6 +6423,36 @@
         ]
       }
     },
+    "/api/hospitals/{id}/consultation-fee": {
+      "get": {
+        "operationId": "HospitalsController_getConsultationFee",
+        "parameters": [
+          {
+            "description": "Hospital UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Consultation fee (RWF) of an approved hospital. Fee only; nothing else from the hospital config.",
+        "tags": [
+          "Hospitals"
+        ]
+      }
+    },
     "/api/hospitals/{id}/dashboard/daily-appointments": {
       "get": {
         "operationId": "HospitalsController_getDailyAppointments",
@@ -6537,7 +6567,7 @@
             "bearer": []
           }
         ],
-        "summary": "List departments at a hospital, derived from doctor specializations",
+        "summary": "List departments at a hospital, derived from doctor specializations. Patients get name/doctorCount/status of approved hospitals only.",
         "tags": [
           "Hospitals"
         ]
