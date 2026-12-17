@@ -10,8 +10,16 @@ import {
   Query,
   UseGuards,
   Req,
+  Headers,
+  BadRequestException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { isUUID } from 'class-validator';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiHeader,
+} from '@nestjs/swagger';
 import { OrdersService } from './orders.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -73,8 +81,22 @@ export class OrdersController {
     Role.BRANCH_MANAGER,
   )
   @ApiOperation({ summary: 'Create order (Patient self-service or POS staff on behalf of patient)' })
-  create(@Req() req: any, @Body() dto: CreateOrderDto) {
-    return this.ordersService.create(req.user.sub, dto);
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description:
+      'Optional UUID. A repeat with the same key by the same user within 24h returns the original order instead of creating another; the same key with a different body returns 422.',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  create(
+    @Req() req: any,
+    @Body() dto: CreateOrderDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    if (idempotencyKey !== undefined && !isUUID(idempotencyKey)) {
+      throw new BadRequestException('Idempotency-Key must be a UUID');
+    }
+    return this.ordersService.create(req.user.sub, dto, idempotencyKey);
   }
 
   // Pharmacy - Update order status
