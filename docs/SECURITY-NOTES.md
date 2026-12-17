@@ -42,3 +42,12 @@ Note on refresh tokens: only one refresh token hash is stored per user, so signi
 - `REDIS_URL` (optional, `redis://` or `rediss://`): counters are shared by every instance (`src/common/throttling/redis-throttler.storage.ts`, atomic Lua script). Unset: in-memory per instance.
 - If Redis is unreachable at boot or goes down, the app keeps serving and counts in memory, with one warning log per outage ("Redis unreachable"), and switches back when Redis returns. Redis being down never blocks traffic.
 - `trust proxy` is set to 1 in `src/main.ts`, so the IP is the real client address behind Render.
+
+
+## Guest medicine search (no login)
+
+`GET /api/availability/public?q=&lat=&lng=&radius=&limit=` is the only unauthenticated availability route.
+- Returns business-public facts only (name, address, phone, price, distance, `inStock`). No exact quantity, no expiry date.
+- `q` 2-60 chars, radius <= 20 km, limit <= 20. The location is used to rank that single request; it is never stored or logged (the logging interceptor does not log query strings).
+- Throttled per IP: `THROTTLE_PUBLIC_SEARCH_LIMIT` (default 30 per minute). Carrier-NAT users share an IP, so raise it if real traffic trips it.
+- The signed-in routes (`/availability`, `/availability/delivery-quote`, `PATCH /availability/location`) are unchanged and still PATIENT-only.

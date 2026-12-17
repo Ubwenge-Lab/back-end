@@ -14,3 +14,5 @@ export const authLimit = () => num('THROTTLE_AUTH_LIMIT', 5);
 export const otpLimit = () => num('THROTTLE_OTP_LIMIT', 3);
 /** Ceiling for one account (email/phone) across ALL IPs on login/OTP routes. */
 export const accountLimit = () => num('THROTTLE_ACCOUNT_LIMIT', 15);
+/** Guest medicine search (no login): per IP per minute. */
+export const publicSearchLimit = () => num('THROTTLE_PUBLIC_SEARCH_LIMIT', 30);
