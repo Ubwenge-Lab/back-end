@@ -245,7 +245,7 @@ export class AppointmentsService {
 
     return {
       message: 'Appointment booked successfully.',
-      appointment,
+      appointment: opts ? appointment : withoutDoctorPrivate(appointment),
     };
   }
 
@@ -259,11 +259,13 @@ export class AppointmentsService {
       });
       if (!patient) throw new ForbiddenException('Patient profile not found');
 
-      return this.prisma.appointment.findMany({
-        where: { patientId: patient.id },
-        include: appointmentInclude,
-        orderBy: { date: 'asc' },
-      });
+      return (
+        await this.prisma.appointment.findMany({
+          where: { patientId: patient.id },
+          include: appointmentInclude,
+          orderBy: { date: 'asc' },
+        })
+      ).map(withoutDoctorPrivate);
     }
 
     if (role === 'DOCTOR') {
@@ -550,11 +552,13 @@ export class AppointmentsService {
       throw new BadRequestException('Cannot cancel a completed appointment');
     }
 
-    return this.prisma.appointment.update({
-      where: { id },
-      data: { status: AppointmentStatus.CANCELLED },
-      include: appointmentInclude,
-    });
+    return withoutDoctorPrivate(
+      await this.prisma.appointment.update({
+        where: { id },
+        data: { status: AppointmentStatus.CANCELLED },
+        include: appointmentInclude,
+      }),
+    );
   }
 
   // ========================================
@@ -943,6 +947,19 @@ export class AppointmentsService {
  * row carries the password hash, the stored refresh-token hash and verification codes,
  * and these responses go to patients.
  */
+/**
+ * Patients see which doctor they booked, not the doctor's licence number, phone or
+ * signature. Staff responses keep the full doctor row.
+ */
+export function withoutDoctorPrivate<T extends { doctor?: any }>(appointment: T): T {
+  if (!appointment.doctor) return appointment;
+  const { licenseNumber, phone, signatureUrl, ...doctor } = appointment.doctor;
+  void licenseNumber;
+  void phone;
+  void signatureUrl;
+  return { ...appointment, doctor };
+}
+
 const doctorUserSelect = {
   id: true,
   firstName: true,

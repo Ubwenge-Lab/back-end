@@ -43,3 +43,40 @@ describe('appointment responses do not expose the doctor user row', () => {
     }
   });
 });
+
+describe('patient appointment responses hide private doctor fields', () => {
+  const src = readFileSync(join(__dirname, 'appointments.service.ts'), 'utf8');
+  it('routes the patient list, booking and cancel through withoutDoctorPrivate', () => {
+    expect(src).toContain('.map(withoutDoctorPrivate)');
+    expect(src).toContain(
+      'opts ? appointment : withoutDoctorPrivate(appointment)',
+    );
+    expect(src).toMatch(
+      /return withoutDoctorPrivate\(\s*await this\.prisma\.appointment\.update/,
+    );
+  });
+});
+
+import { withoutDoctorPrivate } from './appointments.service';
+
+describe('withoutDoctorPrivate', () => {
+  it('drops licence number, phone and signature but keeps what a patient needs', () => {
+    const out: any = withoutDoctorPrivate({
+      id: 'a1',
+      doctor: {
+        id: 'd1',
+        specialization: 'Cardiology',
+        licenseNumber: 'RW-MED-1',
+        phone: '07',
+        signatureUrl: 'x',
+        user: { hospitalStaff: { firstName: 'A', lastName: 'B' } },
+      },
+    });
+    expect(out.doctor).toEqual({
+      id: 'd1',
+      specialization: 'Cardiology',
+      user: { hospitalStaff: { firstName: 'A', lastName: 'B' } },
+    });
+    expect(out.id).toBe('a1');
+  });
+});
