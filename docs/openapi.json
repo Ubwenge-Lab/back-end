@@ -1922,6 +1922,55 @@
         ],
         "type": "object"
       },
+      "PublicBranchLocationDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "hours": {
+            "description": "Today's opening hours in Africa/Kigali, e.g. 08:00-20:00",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "Branch id",
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "name": {
+            "description": "Pharmacy name - branch name",
+            "type": "string"
+          },
+          "phone": {
+            "description": "Branch phone number",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "OPEN",
+              "CLOSED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "address",
+          "phone",
+          "latitude",
+          "longitude",
+          "status",
+          "hours"
+        ],
+        "type": "object"
+      },
       "ReceptionistBookAppointmentDto": {
         "properties": {
           "date": {
@@ -10856,6 +10905,31 @@
           }
         ],
         "summary": "Get all pharmacy locations for map triangulation (Super Admin only)",
+        "tags": [
+          "Pharmacies"
+        ]
+      }
+    },
+    "/api/pharmacies/locations/public": {
+      "get": {
+        "operationId": "PharmaciesController_getPublicLocations",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PublicBranchLocationDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Guest map (no login): approved branches with coordinates, open/closed status and hours. Public fields only.",
         "tags": [
           "Pharmacies"
         ]

@@ -22,6 +22,10 @@ import {
   ApiOkResponse,
   ApiResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import { Public } from '../auth/decorators/public.decorator';
+import { publicSearchLimit } from '../common/throttling/throttle.config';
+import { PublicBranchLocationDto } from './dto/public-branch-location.dto';
 import { PharmaciesService } from './pharmacies.service';
 import { UpdatePharmacyDto } from './dto/update-pharmacy.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -258,6 +262,18 @@ export class PharmaciesController {
   @ApiOperation({ summary: 'Get all pharmacies (Admin only)' })
   getAllPharmacies(@Query('status') status?: string) {
     return this.pharmaciesService.getAllPharmacies(status);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: () => publicSearchLimit(), ttl: 60000 } })
+  @Get('locations/public')
+  @ApiOperation({
+    summary:
+      'Guest map (no login): approved branches with coordinates, open/closed status and hours. Public fields only.',
+  })
+  @ApiOkResponse({ type: PublicBranchLocationDto, isArray: true })
+  getPublicLocations() {
+    return this.pharmaciesService.getPublicBranchLocations();
   }
 
   @Get('locations')
