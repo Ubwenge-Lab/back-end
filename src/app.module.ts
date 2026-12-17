@@ -59,6 +59,7 @@ import { InpatientBillingModule } from './inpatient-billing/inpatient-billing.mo
 import { InpatientModule } from './inpatient/inpatient.module';
 import { ReferralsModule } from './referrals/referrals.module';
 import { AuditModule } from './audit/audit.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
 import { AuditContextInterceptor } from './audit/audit-context.interceptor';
 import { SentryModule } from '@sentry/nestjs/setup';
 import { DiagnosticsModule } from './diagnostics/diagnostics.module';
@@ -134,6 +135,7 @@ import { ScansModule } from './scans/scans.module';
     InpatientModule,
     ReferralsModule,
     AuditModule,
+    MaintenanceModule,
     DiagnosticsModule,
     InventoryModule,
     LabResultsModule,
