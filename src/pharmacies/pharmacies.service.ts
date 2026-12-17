@@ -10,7 +10,11 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdatePharmacyDto } from './dto/update-pharmacy.dto';
 import { EmailService } from '../notifications/email.service';
-import { toPharmacyLocationDto } from './utils/pharmacy.mapper';
+import {
+  getPharmacyStatus,
+  toPharmacyLocationDto,
+} from './utils/pharmacy.mapper';
+import { PublicBranchLocationDto } from './dto/public-branch-location.dto';
 import { getDistrict } from '../triangulation/triangulation.helpers';
 
 @Injectable()
@@ -1199,6 +1203,59 @@ export class PharmaciesService {
 
     return all;
   }
+
+  /**
+   * Guest map: approved, active branches with coordinates. Public fields only
+   * (no pharmacy/owner ids, licence fields, stock counts or staff).
+   */
+  async getPublicBranchLocations(): Promise<PublicBranchLocationDto[]> {
+    const dayOfWeek = new Date()
+      .toLocaleString('en-US', { timeZone: 'Africa/Kigali', weekday: 'long' })
+      .toLowerCase();
+
+    const branches = await this.prisma.branch.findMany({
+      where: {
+        isActive: true,
+        branchStatus: 'APPROVED',
+        latitude: { not: null },
+        longitude: { not: null },
+        pharmacy: { status: 'APPROVED', user: { isActive: true } },
+      },
+      select: {
+        id: true,
+        name: true,
+        address: true,
+        phone: true,
+        latitude: true,
+        longitude: true,
+        operatingHours: true,
+        pharmacy: { select: { name: true } },
+      },
+      orderBy: { name: 'asc' },
+      take: 1000,
+    });
+
+    return branches.map((b) => {
+      const today = b.operatingHours
+        ? (b.operatingHours as any)[dayOfWeek]
+        : null;
+      const hours =
+        today && today.open && today.close
+          ? `${today.open}-${today.close}`
+          : null;
+      return {
+        id: b.id,
+        name: `${b.pharmacy.name} - ${b.name}`,
+        address: b.address,
+        phone: b.phone || null,
+        latitude: b.latitude as number,
+        longitude: b.longitude as number,
+        status: getPharmacyStatus(hours as string),
+        hours,
+      };
+    });
+  }
+
   // ========================================
   // ADMIN&PATIENT: GET PHARMACY DETAILS (FOR MAP VIEW)
   // ========================================
