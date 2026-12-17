@@ -7,14 +7,17 @@ describe('session revocation wiring (Daybreak H)', () => {
   describe('AuthService', () => {
     let validator: { validate: jest.Mock };
     let usersService: { findById: jest.Mock };
-    let jwt: { signAsync: jest.Mock };
+    let jwt: { signAsync: jest.Mock; decode: jest.Mock };
     let prisma: any;
     let service: AuthService;
 
     beforeEach(() => {
       validator = { validate: jest.fn().mockResolvedValue({}) };
       usersService = { findById: jest.fn() };
-      jwt = { signAsync: jest.fn().mockResolvedValue('signed') };
+      jwt = {
+        signAsync: jest.fn().mockResolvedValue('signed'),
+        decode: jest.fn().mockReturnValue(null),
+      };
       prisma = {
         user: {
           findUnique: jest.fn().mockResolvedValue({ tokenVersion: 3 }),
@@ -106,6 +109,7 @@ describe('changePassword revokes other sessions (F-S4)', () => {
         findUnique: jest.fn().mockResolvedValue({ tokenVersion: 1 }),
       },
       hospitalStaff: { findFirst: jest.fn().mockResolvedValue(null) },
+      authSession: { deleteMany: jest.fn().mockResolvedValue({}) },
     };
     const usersService = {
       findById: jest.fn().mockResolvedValue({
@@ -115,7 +119,10 @@ describe('changePassword revokes other sessions (F-S4)', () => {
         password: hash,
       }),
     };
-    const jwt = { signAsync: jest.fn().mockResolvedValue('signed') };
+    const jwt = {
+      signAsync: jest.fn().mockResolvedValue('signed'),
+      decode: jest.fn().mockReturnValue(null),
+    };
     const notifications = { disconnectUser: jest.fn() };
     const service = new AuthService(
       prisma,
@@ -165,6 +172,11 @@ describe('changeBranchPassword revokes other sessions', () => {
         }),
         update: branchUpdate,
       },
+      authSession: {
+        deleteMany: jest.fn().mockResolvedValue({}),
+        upsert: jest.fn().mockResolvedValue({}),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
     };
     const usersService = {
@@ -172,7 +184,10 @@ describe('changeBranchPassword revokes other sessions', () => {
         .fn()
         .mockResolvedValue({ id: 'u1', email: 'm@x.rw', role: 'BRANCH_MANAGER' }),
     };
-    const jwt = { signAsync: jest.fn().mockResolvedValue('signed') };
+    const jwt = {
+      signAsync: jest.fn().mockResolvedValue('signed'),
+      decode: jest.fn().mockReturnValue({ sid: 's-new', exp: Math.floor(Date.now() / 1000) + 3600 }),
+    };
     const notifications = { disconnectUser: jest.fn() };
     const service = new AuthService(
       prisma,
@@ -194,7 +209,7 @@ describe('changeBranchPassword revokes other sessions', () => {
   } as any;
 
   it('bumps tokenVersion, clears the refresh token, re-issues tokens and drops sockets', async () => {
-    const { service, userUpdate, branchUpdate, jwt, notifications } = await build();
+    const { service, userUpdate, branchUpdate, jwt, notifications, prisma } = await build();
     const res: any = await service.changeBranchPassword('u1', dto);
 
     const first = userUpdate.mock.calls[0][0];
@@ -214,9 +229,9 @@ describe('changeBranchPassword revokes other sessions', () => {
       expect(p.tv).toBe(5);
       expect(p.status).toBe('APPROVED');
     }
-    // the new refresh token is stored (hashed) after the revocation wrote null
-    const stored = userUpdate.mock.calls[1][0].data.refreshToken;
-    expect(stored).toEqual(expect.any(String));
+    // every other session is deleted, then the caller's new session is stored (hashed)
+    expect(prisma.authSession.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u1' } });
+    expect(prisma.authSession.upsert.mock.calls[0][0].create.refreshHash).toEqual(expect.any(String));
     expect(notifications.disconnectUser).toHaveBeenCalledWith('u1');
   });
 

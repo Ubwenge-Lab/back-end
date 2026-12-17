@@ -62,10 +62,14 @@ export class NotificationsGateway
       });
       // Same live checks as the HTTP strategy: active user, matching
       // tokenVersion, active staff/branch.
-      await this.principalValidator.validate(decoded.sub, decoded.tv);
+      await this.principalValidator.validate(decoded.sub, decoded.tv, {
+        checkVersion: true,
+        sessionId: decoded.sid,
+      });
 
       client.data.userId = decoded.sub;
       client.data.tokenVersion = decoded.tv;
+      client.data.sessionId = decoded.sid;
       client.join(`user_${decoded.sub}`);
       this.logger.log(`Client connected: ${client.id} (user ${decoded.sub})`);
     } catch (error) {
@@ -102,7 +106,10 @@ export class NotificationsGateway
     }
     // Sockets are long-lived: re-check the principal (revoked / deactivated).
     try {
-      await this.principalValidator.validate(ownId, client.data.tokenVersion);
+      await this.principalValidator.validate(ownId, client.data.tokenVersion, {
+        checkVersion: true,
+        sessionId: client.data.sessionId,
+      });
     } catch {
       client.disconnect(true);
       return { event: 'error', data: 'Unauthorized' };

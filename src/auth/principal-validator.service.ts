@@ -24,7 +24,7 @@ export class PrincipalValidator {
   async validate(
     userId: string | undefined,
     tokenVersion?: number | null,
-    opts: { checkVersion?: boolean } = { checkVersion: true },
+    opts: { checkVersion?: boolean; sessionId?: string } = { checkVersion: true },
   ) {
     if (!userId) throw new UnauthorizedException();
 
@@ -41,6 +41,19 @@ export class PrincipalValidator {
 
     if (opts.checkVersion !== false && (tokenVersion ?? 0) !== user.tokenVersion) {
       throw new UnauthorizedException();
+    }
+
+    // Per-device session (`sid` claim): logging out deletes the row, which ends
+    // this device's still-unexpired access token immediately. Tokens issued
+    // before sessions existed carry no sid and are not checked.
+    if (opts.sessionId) {
+      const session = await this.prisma.authSession.findUnique({
+        where: { id: opts.sessionId },
+        select: { userId: true, expiresAt: true },
+      });
+      if (!session || session.userId !== userId || session.expiresAt < new Date()) {
+        throw new UnauthorizedException();
+      }
     }
 
     // Branch status: login() requires APPROVED for NEW sessions. For LIVE

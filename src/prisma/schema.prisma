@@ -56,6 +56,7 @@ model User {
 
   @@index([email])
   @@map("users")
+  authSessions           AuthSession[]
 }
 
 model Hospital {
@@ -1958,4 +1959,22 @@ model PrescriptionScan {
   @@index([patientId, deletedAt])
   @@index([prescriptionId])
   @@map("prescription_scans")
+}
+
+
+/// One row per signed-in device. Tokens carry the id as the `sid` claim, so logging out
+/// (or a reused refresh token) ends exactly one device, and a deleted row also kills
+/// that device's still-unexpired access token.
+model AuthSession {
+  id          String   @id @default(uuid())
+  userId      String
+  refreshHash String
+  createdAt   DateTime @default(now())
+  lastUsedAt  DateTime @default(now())
+  expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("auth_sessions")
 }

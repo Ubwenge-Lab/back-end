@@ -33,7 +33,7 @@ import {
   OnboardHospitalStaffDto,
   ActivateHospitalStaffDto,
 } from './dto';
-import { randomInt, randomBytes } from 'crypto';
+import { createHash, randomInt, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import { obsMetrics } from '../observability/metrics';
 
 // Small helper so `catch (error)` blocks can safely read a message off an
@@ -41,6 +41,21 @@ import { obsMetrics } from '../observability/metrics';
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** Devices a single account can stay signed in on at once; the least recently used is dropped. */
+const MAX_SESSIONS_PER_USER = 10;
+
+/**
+ * Refresh tokens are long and random, so a plain SHA-256 of the WHOLE token is the right
+ * fingerprint. (bcrypt only reads the first 72 bytes, which for a JWT is the shared header
+ * and the start of the payload, so it cannot tell two tokens of one user apart.)
+ */
+const hashRefreshToken = (token: string) => createHash('sha256').update(token).digest('hex');
+const safeEqualHex = (a: string, b: string) => {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
 
 @Injectable()
 export class AuthService {
@@ -830,6 +845,7 @@ export class AuthService {
           tokenVersion: { increment: 1 },
         },
       }),
+      this.prisma.authSession.deleteMany({ where: { userId: user.id } }),
       this.prisma.hospitalStaff.update({
         where: { id: hospitalStaff.id },
         data: { tempPasswordHash: null, tempPasswordExpiry: null },
@@ -1029,6 +1045,7 @@ export class AuthService {
         tokenVersion: { increment: 1 },
       },
     });
+    await this.prisma.authSession.deleteMany({ where: { userId: user.id } });
 
     return { message: 'Password reset successfully!' };
   }
@@ -1069,6 +1086,7 @@ export class AuthService {
         tokenVersion: { increment: 1 },
       },
     });
+    await this.prisma.authSession.deleteMany({ where: { userId } });
 
     const hospitalStaff = await this.prisma.hospitalStaff.findFirst({
       where: { userId },
@@ -1129,6 +1147,7 @@ export class AuthService {
           tokenVersion: { increment: 1 },
         },
       }),
+      this.prisma.authSession.deleteMany({ where: { userId } }),
       this.prisma.branch.update({
         where: { id: branch.id },
         data: { tempPasswordHash: null, tempPasswordExpiry: null },
@@ -1179,16 +1198,39 @@ export class AuthService {
       checkVersion: false,
     });
     const user = await this.usersService.findById(userId);
-    if (!user || !user.refreshToken) {
+    if (!user) {
       throw new UnauthorizedException('Access denied');
     }
 
-    const isRefreshTokenValid = await bcrypt.compare(
-      refreshToken,
-      user.refreshToken,
-    );
-    if (!isRefreshTokenValid) {
-      throw new UnauthorizedException('Access denied');
+    const decoded = this.jwtService.decode(refreshToken) as {
+      sid?: string;
+    } | null;
+    let sessionId: string | undefined;
+
+    if (decoded?.sid) {
+      // Per-device session: the presented token must be the one last issued for it.
+      const session = await this.prisma.authSession.findUnique({
+        where: { id: decoded.sid },
+      });
+      if (!session || session.userId !== userId || session.expiresAt < new Date()) {
+        throw new UnauthorizedException('Access denied');
+      }
+      const ok = safeEqualHex(hashRefreshToken(refreshToken), session.refreshHash);
+      if (!ok) {
+        // An older token for this device was replayed: end that device's session.
+        await this.prisma.authSession.deleteMany({ where: { id: session.id } });
+        throw new UnauthorizedException('Access denied');
+      }
+      sessionId = session.id;
+    } else {
+      // Token issued before per-device sessions: honour it once, then it becomes a session.
+      if (!user.refreshToken) {
+        throw new UnauthorizedException('Access denied');
+      }
+      const ok = await bcrypt.compare(refreshToken, user.refreshToken);
+      if (!ok) {
+        throw new UnauthorizedException('Access denied');
+      }
     }
 
     const hospitalId = await this.getHospitalIdForUser(user.id, user.role);
@@ -1198,6 +1240,8 @@ export class AuthService {
       user.role,
       user.pharmacy?.status,
       hospitalId,
+      undefined,
+      sessionId,
     );
     await this.updateRefreshToken(user.id, tokens.refreshToken);
 
@@ -1236,11 +1280,19 @@ export class AuthService {
   // LOGOUT
   // ========================================
 
-  async logout(userId: string) {
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { refreshToken: null },
-    });
+  async logout(userId: string, sessionId?: string) {
+    if (sessionId) {
+      // Ends this device only; its access token stops working immediately.
+      await this.prisma.authSession.deleteMany({
+        where: { id: sessionId, userId },
+      });
+    } else {
+      // Token issued before per-device sessions.
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { refreshToken: null },
+      });
+    }
 
     return { message: 'Logged out successfully' };
   }
@@ -1268,8 +1320,15 @@ export class AuthService {
     status?: string,
     hospitalId?: string,
     specialization?: string,
+    sessionId?: string,
   ) {
-    const payload: Record<string, any> = { sub: userId, email, role };
+    // `sid` ties both tokens to one signed-in device (see AuthSession).
+    const payload: Record<string, any> = {
+      sub: userId,
+      email,
+      role,
+      sid: sessionId ?? randomUUID(),
+    };
     // Version the session was issued under; bumping it revokes it (Daybreak H).
     const versionRow = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -1305,7 +1364,8 @@ export class AuthService {
         secret: this.configService.get('JWT_SECRET'),
         expiresIn: this.configService.get('JWT_EXPIRATION'),
       }),
-      this.jwtService.signAsync(payload, {
+      // Unique per rotation, so a replayed older token can never equal the current one.
+      this.jwtService.signAsync({ ...payload, jti: randomUUID() }, {
         secret: this.configService.get('JWT_REFRESH_SECRET'),
         expiresIn: this.configService.get('JWT_REFRESH_EXPIRATION'),
       }),
@@ -1315,10 +1375,39 @@ export class AuthService {
   }
 
   private async updateRefreshToken(userId: string, refreshToken: string) {
-    const hashedRefreshToken = await bcrypt.hash(refreshToken, 10);
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { refreshToken: hashedRefreshToken },
+    const decoded = this.jwtService.decode(refreshToken) as {
+      sid?: string;
+      exp?: number;
+    } | null;
+    if (!decoded?.sid) return;
+    const refreshHash = hashRefreshToken(refreshToken);
+    const now = new Date();
+    const expiresAt = decoded.exp
+      ? new Date(decoded.exp * 1000)
+      : new Date(now.getTime() + 7 * 24 * 3600 * 1000);
+    await this.prisma.authSession.upsert({
+      where: { id: decoded.sid },
+      create: { id: decoded.sid, userId, refreshHash, expiresAt, lastUsedAt: now },
+      update: { refreshHash, expiresAt, lastUsedAt: now },
     });
+    await this.pruneSessions(userId, now);
+  }
+
+  /** Keeps the table bounded: drops expired rows and all but the newest MAX_SESSIONS_PER_USER. */
+  private async pruneSessions(userId: string, now: Date) {
+    await this.prisma.authSession.deleteMany({
+      where: { userId, expiresAt: { lt: now } },
+    });
+    const keep = await this.prisma.authSession.findMany({
+      where: { userId },
+      orderBy: { lastUsedAt: 'desc' },
+      take: MAX_SESSIONS_PER_USER,
+      select: { id: true },
+    });
+    if (keep.length === MAX_SESSIONS_PER_USER) {
+      await this.prisma.authSession.deleteMany({
+        where: { userId, id: { notIn: keep.map((k) => k.id) } },
+      });
+    }
   }
 }

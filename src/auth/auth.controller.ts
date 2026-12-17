@@ -176,7 +176,7 @@ export class AuthController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Logout' })
   logout(@Req() req: any) {
-    return this.authService.logout(req.user.sub);
+    return this.authService.logout(req.user.sub, req.user.sid);
   }
 
   @Put('branch/change-password')
