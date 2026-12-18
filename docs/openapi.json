@@ -7433,6 +7433,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "ISO date YYYY-MM-DD in UTC (defaults to today)",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7445,7 +7454,7 @@
             "bearer": []
           }
         ],
-        "summary": "Get today's appointments for the receptionist portal",
+        "summary": "Appointments for one day for the receptionist portal (defaults to today)",
         "tags": [
           "Hospitals"
         ]

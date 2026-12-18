@@ -52,7 +52,7 @@ export class HospitalsController {
   constructor(
     private readonly hospitalsService: HospitalsService,
     private readonly invoicesService: InvoicesService,
-  ) { }
+  ) {}
 
   @Get()
   @Roles(Role.SUPER_ADMIN, Role.PATIENT, Role.HOSPITAL_ADMIN, Role.DOCTOR)
@@ -107,7 +107,7 @@ export class HospitalsController {
   @Roles(Role.HOSPITAL_ADMIN)
   @ApiOperation({
     summary:
-      'Update this hospital\'s profile (name, address, phone). Hospital admin can only update their own hospital.',
+      "Update this hospital's profile (name, address, phone). Hospital admin can only update their own hospital.",
   })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   @ApiOkResponse({ type: HospitalDto, description: 'Updated hospital details' })
@@ -123,16 +123,25 @@ export class HospitalsController {
   @Get(':id/patients')
   @Roles(Role.HOSPITAL_ADMIN, Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST)
   @ApiOperation({
-    summary: 'Get all patients registered at this hospital. Optionally filter by doctorId.',
+    summary:
+      'Get all patients registered at this hospital. Optionally filter by doctorId.',
   })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
-  @ApiQuery({ name: 'doctorId', required: false, description: 'Doctor UUID to filter patients by appointments' })
+  @ApiQuery({
+    name: 'doctorId',
+    required: false,
+    description: 'Doctor UUID to filter patients by appointments',
+  })
   getHospitalPatients(
     @Param('id') id: string,
     @Req() req: any,
     @Query('doctorId') doctorId?: string,
   ) {
-    return this.hospitalsService.getHospitalPatients(id, req.user.sub, doctorId);
+    return this.hospitalsService.getHospitalPatients(
+      id,
+      req.user.sub,
+      doctorId,
+    );
   }
 
   @Post(':id/patients/search')
@@ -303,8 +312,6 @@ export class HospitalsController {
     return this.hospitalsService.getWeeklyRevenue(id, req.user.sub);
   }
 
-
-
   @Post(':id/surgery-bookings/:bookingId/post-op')
   @Roles(Role.HOSPITAL_ADMIN, Role.DOCTOR)
   @ApiOperation({
@@ -332,7 +339,9 @@ export class HospitalsController {
 
   @Get(':id/receptionist/queue')
   @Roles(Role.RECEPTIONIST, Role.HOSPITAL_ADMIN, Role.NURSE, Role.DOCTOR)
-  @ApiOperation({ summary: 'Get today\'s patient queue for the receptionist portal' })
+  @ApiOperation({
+    summary: "Get today's patient queue for the receptionist portal",
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   getReceptionistQueue(@Param('id') id: string, @Req() req: any) {
     return this.hospitalsService.getReceptionistQueue(id, req.user.sub);
@@ -340,15 +349,23 @@ export class HospitalsController {
 
   @Get(':id/receptionist/dashboard-stats')
   @Roles(Role.RECEPTIONIST, Role.HOSPITAL_ADMIN, Role.NURSE, Role.DOCTOR)
-  @ApiOperation({ summary: 'Get appointment status counts for the receptionist queue page' })
+  @ApiOperation({
+    summary: 'Get appointment status counts for the receptionist queue page',
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   getReceptionistDashboardStats(@Param('id') id: string, @Req() req: any) {
-    return this.hospitalsService.getReceptionistDashboardStats(id, req.user.sub);
+    return this.hospitalsService.getReceptionistDashboardStats(
+      id,
+      req.user.sub,
+    );
   }
 
   @Get(':id/receptionist/dashboard')
   @Roles(Role.RECEPTIONIST, Role.HOSPITAL_ADMIN, Role.NURSE, Role.DOCTOR)
-  @ApiOperation({ summary: 'Get receptionist dashboard data (charts, queue, today\'s appointments)' })
+  @ApiOperation({
+    summary:
+      "Get receptionist dashboard data (charts, queue, today's appointments)",
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   getReceptionistDashboard(@Param('id') id: string, @Req() req: any) {
     return this.hospitalsService.getReceptionistDashboard(id, req.user.sub);
@@ -395,7 +412,9 @@ export class HospitalsController {
 
   @Get(':id/staff')
   @Roles(Role.HOSPITAL_ADMIN, Role.SUPER_ADMIN)
-  @ApiOperation({ summary: 'List all nurses and receptionists for this hospital' })
+  @ApiOperation({
+    summary: 'List all nurses and receptionists for this hospital',
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   getHospitalStaff(@Param('id') id: string, @Req() req: any) {
     return this.hospitalsService.getHospitalStaff(id, req.user.sub);
@@ -415,19 +434,40 @@ export class HospitalsController {
 
   @Get(':id/nurse/vitals')
   @Roles(Role.NURSE, Role.HOSPITAL_ADMIN)
-  @ApiOperation({ summary: 'Get all vitals recorded today (or a given date) across all admissions' })
+  @ApiOperation({
+    summary:
+      'Get all vitals recorded today (or a given date) across all admissions',
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
-  @ApiQuery({ name: 'date', required: false, description: 'ISO date (defaults to today)' })
-  getNurseVitals(@Param('id') id: string, @Req() req: any, @Query('date') date?: string) {
+  @ApiQuery({
+    name: 'date',
+    required: false,
+    description: 'ISO date (defaults to today)',
+  })
+  getNurseVitals(
+    @Param('id') id: string,
+    @Req() req: any,
+    @Query('date') date?: string,
+  ) {
     return this.hospitalsService.getNurseVitals(id, req.user.sub, date);
   }
 
   @Get(':id/nurse/mar')
   @Roles(Role.NURSE, Role.HOSPITAL_ADMIN)
-  @ApiOperation({ summary: 'Get all MAR records for a given date across all admissions' })
+  @ApiOperation({
+    summary: 'Get all MAR records for a given date across all admissions',
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
-  @ApiQuery({ name: 'date', required: false, description: 'ISO date (defaults to today)' })
-  getNurseMar(@Param('id') id: string, @Req() req: any, @Query('date') date?: string) {
+  @ApiQuery({
+    name: 'date',
+    required: false,
+    description: 'ISO date (defaults to today)',
+  })
+  getNurseMar(
+    @Param('id') id: string,
+    @Req() req: any,
+    @Query('date') date?: string,
+  ) {
     return this.hospitalsService.getNurseMar(id, req.user.sub, date);
   }
 
@@ -437,15 +477,33 @@ export class HospitalsController {
 
   @Get(':id/receptionist/appointments')
   @Roles(Role.RECEPTIONIST, Role.HOSPITAL_ADMIN)
-  @ApiOperation({ summary: "Get today's appointments for the receptionist portal" })
+  @ApiOperation({
+    summary:
+      'Appointments for one day for the receptionist portal (defaults to today)',
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
-  getReceptionistAppointments(@Param('id') id: string, @Req() req: any) {
-    return this.hospitalsService.getReceptionistAppointments(id, req.user.sub);
+  @ApiQuery({
+    name: 'date',
+    required: false,
+    description: 'ISO date YYYY-MM-DD in UTC (defaults to today)',
+  })
+  getReceptionistAppointments(
+    @Param('id') id: string,
+    @Req() req: any,
+    @Query('date') date?: string,
+  ) {
+    return this.hospitalsService.getReceptionistAppointments(
+      id,
+      req.user.sub,
+      date,
+    );
   }
 
   @Patch(':id/receptionist/appointments/:appointmentId')
   @Roles(Role.RECEPTIONIST, Role.HOSPITAL_ADMIN)
-  @ApiOperation({ summary: 'Check-in, cancel, or reschedule a patient appointment' })
+  @ApiOperation({
+    summary: 'Check-in, cancel, or reschedule a patient appointment',
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   @ApiParam({ name: 'appointmentId', description: 'Appointment UUID' })
   updateReceptionistAppointment(
@@ -454,7 +512,12 @@ export class HospitalsController {
     @Req() req: any,
     @Body() dto: UpdateReceptionistAppointmentDto,
   ) {
-    return this.hospitalsService.updateReceptionistAppointment(id, req.user.sub, appointmentId, dto);
+    return this.hospitalsService.updateReceptionistAppointment(
+      id,
+      req.user.sub,
+      appointmentId,
+      dto,
+    );
   }
 
   // ========================================
@@ -478,7 +541,11 @@ export class HospitalsController {
     @Req() req: any,
     @Body() dto: UpdateReceptionistProfileDto,
   ) {
-    return this.hospitalsService.updateReceptionistProfile(id, req.user.sub, dto);
+    return this.hospitalsService.updateReceptionistProfile(
+      id,
+      req.user.sub,
+      dto,
+    );
   }
 
   // ========================================
@@ -516,7 +583,11 @@ export class HospitalsController {
     @Param('leaveId') leaveId: string,
     @Req() req: any,
   ) {
-    return this.hospitalsService.cancelReceptionistLeave(id, req.user.sub, leaveId);
+    return this.hospitalsService.cancelReceptionistLeave(
+      id,
+      req.user.sub,
+      leaveId,
+    );
   }
 
   // ========================================
@@ -551,7 +622,11 @@ export class HospitalsController {
     @Param('notifId') notifId: string,
     @Req() req: any,
   ) {
-    return this.hospitalsService.markNotificationRead(id, req.user.sub, notifId);
+    return this.hospitalsService.markNotificationRead(
+      id,
+      req.user.sub,
+      notifId,
+    );
   }
 
   // ========================================
@@ -560,7 +635,9 @@ export class HospitalsController {
 
   @Post(':id/receptionist/walkin')
   @Roles(Role.RECEPTIONIST, Role.HOSPITAL_ADMIN)
-  @ApiOperation({ summary: 'Create a walk-in appointment and return a queue number' })
+  @ApiOperation({
+    summary: 'Create a walk-in appointment and return a queue number',
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   createWalkIn(
     @Param('id') id: string,
@@ -578,7 +655,11 @@ export class HospitalsController {
   @Roles(Role.NURSE, Role.HOSPITAL_ADMIN)
   @ApiOperation({ summary: 'Get nurse shift schedule (daily/weekly/monthly)' })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
-  @ApiQuery({ name: 'view', required: false, enum: ['daily', 'weekly', 'monthly'] })
+  @ApiQuery({
+    name: 'view',
+    required: false,
+    enum: ['daily', 'weekly', 'monthly'],
+  })
   @ApiQuery({ name: 'date', required: false, description: 'ISO date string' })
   getNurseSchedule(
     @Param('id') id: string,
@@ -586,7 +667,12 @@ export class HospitalsController {
     @Query('view') view?: string,
     @Query('date') date?: string,
   ) {
-    return this.hospitalsService.getNurseSchedule(id, req.user.sub, view ?? 'daily', date);
+    return this.hospitalsService.getNurseSchedule(
+      id,
+      req.user.sub,
+      view ?? 'daily',
+      date,
+    );
   }
 
   // ========================================
@@ -605,7 +691,12 @@ export class HospitalsController {
     @Query('date') date?: string,
     @Query('patientId') patientId?: string,
   ) {
-    return this.hospitalsService.getNurseNotes(id, req.user.sub, date, patientId);
+    return this.hospitalsService.getNurseNotes(
+      id,
+      req.user.sub,
+      date,
+      patientId,
+    );
   }
 
   @Post(':id/nurse/notes')
@@ -638,7 +729,9 @@ export class HospitalsController {
 
   @Get(':id/invoices/summary')
   @Roles(Role.HOSPITAL_ADMIN, Role.SUPER_ADMIN)
-  @ApiOperation({ summary: 'Get invoice financial summary (KPIs) for admin finance page' })
+  @ApiOperation({
+    summary: 'Get invoice financial summary (KPIs) for admin finance page',
+  })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   getInvoiceSummary(@Param('id') id: string, @Req() req: any) {
     return this.hospitalsService.getInvoiceSummary(id, req.user.sub);
@@ -649,7 +742,13 @@ export class HospitalsController {
   // ========================================
 
   @Get(':id/fees')
-  @Roles(Role.HOSPITAL_ADMIN, Role.SUPER_ADMIN, Role.NURSE, Role.RECEPTIONIST, Role.DOCTOR)
+  @Roles(
+    Role.HOSPITAL_ADMIN,
+    Role.SUPER_ADMIN,
+    Role.NURSE,
+    Role.RECEPTIONIST,
+    Role.DOCTOR,
+  )
   @ApiOperation({ summary: 'List hospital service fees' })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   getHospitalFees(@Param('id') id: string, @Req() req: any) {
@@ -679,7 +778,12 @@ export class HospitalsController {
     @Req() req: any,
     @Body() dto: UpdateHospitalFeeDto,
   ) {
-    return this.hospitalsService.updateHospitalFee(id, req.user.sub, feeId, dto);
+    return this.hospitalsService.updateHospitalFee(
+      id,
+      req.user.sub,
+      feeId,
+      dto,
+    );
   }
 
   @Delete(':id/fees/:feeId')
@@ -701,7 +805,13 @@ export class HospitalsController {
   // ========================================
 
   @Get(':id/announcements')
-  @Roles(Role.HOSPITAL_ADMIN, Role.NURSE, Role.RECEPTIONIST, Role.DOCTOR, Role.SUPER_ADMIN)
+  @Roles(
+    Role.HOSPITAL_ADMIN,
+    Role.NURSE,
+    Role.RECEPTIONIST,
+    Role.DOCTOR,
+    Role.SUPER_ADMIN,
+  )
   @ApiOperation({ summary: 'List hospital announcements' })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   getHospitalAnnouncements(@Param('id') id: string, @Req() req: any) {
@@ -717,7 +827,11 @@ export class HospitalsController {
     @Req() req: any,
     @Body() dto: CreateHospitalAnnouncementDto,
   ) {
-    return this.hospitalsService.createHospitalAnnouncement(id, req.user.sub, dto);
+    return this.hospitalsService.createHospitalAnnouncement(
+      id,
+      req.user.sub,
+      dto,
+    );
   }
 
   @Delete(':id/announcements/:annId')
@@ -731,7 +845,11 @@ export class HospitalsController {
     @Param('annId') annId: string,
     @Req() req: any,
   ) {
-    return this.hospitalsService.deleteHospitalAnnouncement(id, req.user.sub, annId);
+    return this.hospitalsService.deleteHospitalAnnouncement(
+      id,
+      req.user.sub,
+      annId,
+    );
   }
 
   // ========================================
@@ -755,6 +873,10 @@ export class HospitalsController {
     @Req() req: any,
     @Body() dto: SendHospitalMessageDto,
   ) {
-    return this.hospitalsService.sendHospitalMessage(id, req.user.sub, dto.content);
+    return this.hospitalsService.sendHospitalMessage(
+      id,
+      req.user.sub,
+      dto.content,
+    );
   }
 }
