@@ -5,6 +5,8 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import * as bcrypt from 'bcrypt';
+import { randomInt } from 'crypto';
 import { decryptDeterministic } from '../common/utils/encryption.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateMRN } from '../utils/hospital';
@@ -16,6 +18,7 @@ import {
 } from '../doctors/dto/update-leave-status.dto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { LogPostOpReportDto } from './dto/surgery-scheduling.dto';
+import { CreateHospitalPatientDto } from './dto/create-patient.dto';
 import {
   UpdateReceptionistAppointmentDto,
   CreateReceptionistLeaveDto,
@@ -32,6 +35,22 @@ const RECEPTIONIST_TRANSITIONS: Record<
   CANCELLED: ['SCHEDULED', 'ARRIVED'],
 };
 import { SurgeryStatus } from '@prisma/client';
+
+/** Readable temporary password that satisfies the patient password policy. */
+function createTemporaryPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const all = upper + lower + digits;
+  const pick = (chars: string) => chars[randomInt(chars.length)];
+  const body = [pick(upper), pick(lower), pick(digits)];
+  while (body.length < 12) body.push(pick(all));
+  for (let i = body.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    [body[i], body[j]] = [body[j], body[i]];
+  }
+  return body.join('');
+}
 
 /**
  * What a patient may see of a hospital. The row also holds the owner's user id, the
@@ -193,6 +212,104 @@ export class HospitalsService {
         mrn: generateMRN(),
       },
     });
+  }
+
+  /**
+   * POST /hospitals/:id/patients — the front desk creating a new patient record.
+   * One transaction: a sign-in account (role PATIENT), the patient profile and a
+   * hospital registration that issues the record number. Staff see the person, so
+   * the account starts verified, and it receives a generated temporary password
+   * that is returned once for staff to hand over.
+   */
+  async createHospitalPatient(
+    hospitalId: string,
+    caller: { userId: string; role: string } | undefined,
+    dto: CreateHospitalPatientDto,
+  ) {
+    if (!caller)
+      throw new ForbiddenException('You do not have access to this hospital');
+    await this.assertHospitalScope(hospitalId, caller);
+
+    const clean = (v?: string | null) => (v ?? '').trim();
+    const firstName = clean(dto.firstName);
+    const lastName = clean(dto.lastName);
+    const phone = clean(dto.phone);
+    const email = clean(dto.email).toLowerCase();
+    if (!firstName || !lastName)
+      throw new BadRequestException('First and last name are required.');
+    if (!phone || phone.length < 7)
+      throw new BadRequestException('A valid phone number is required.');
+    if (!email)
+      throw new BadRequestException(
+        'An email is required so the patient can sign in.',
+      );
+
+    const [existingUser, existingPatient] = await Promise.all([
+      this.prisma.user.findUnique({ where: { email }, select: { id: true } }),
+      this.prisma.patient.findFirst({ where: { phone }, select: { id: true } }),
+    ]);
+    if (existingUser)
+      throw new ConflictException(
+        'This email already belongs to an account. Find the patient and register them at this hospital instead.',
+      );
+    if (existingPatient)
+      throw new ConflictException(
+        'A patient with this phone number already exists. Find them and register them at this hospital instead.',
+      );
+
+    const temporaryPassword = createTemporaryPassword();
+    const passwordHash = await bcrypt.hash(temporaryPassword, 10);
+    const dateOfBirth = dto.dateOfBirth ? new Date(dto.dateOfBirth) : null;
+    if (dateOfBirth && Number.isNaN(dateOfBirth.getTime()))
+      throw new BadRequestException('Date of birth is not a valid date.');
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email,
+          password: passwordHash,
+          role: 'PATIENT',
+          isVerified: true,
+          firstName,
+          lastName,
+          phone,
+          patient: {
+            create: {
+              firstName,
+              lastName,
+              phone,
+              mrn: generateMRN(),
+              dateOfBirth,
+              gender: clean(dto.gender) || null,
+              address: clean(dto.address) || null,
+              nationalId: clean(dto.nationalId) || null,
+              insuranceProvider: clean(dto.insuranceProvider) || null,
+              insurancePolicy: clean(dto.insurancePolicy) || null,
+              insuranceMemberId: clean(dto.insuranceMemberId) || null,
+              insuranceCoverage: dto.insuranceCoverage ?? 0,
+            },
+          },
+        },
+        include: { patient: { select: { id: true } } },
+      });
+      const patientId = user.patient!.id;
+      const registration = await tx.hospitalPatientRegistration.create({
+        data: { hospitalId, patientId, mrn: generateMRN() },
+        select: { id: true, mrn: true },
+      });
+      return { userId: user.id, patientId, registration };
+    });
+
+    return {
+      userId: created.userId,
+      patientId: created.patientId,
+      registrationId: created.registration.id,
+      mrn: created.registration.mrn,
+      email,
+      temporaryPassword,
+      message:
+        'Patient created. Share the email and temporary password with them; they can change the password in the app.',
+    };
   }
 
   async getHospitalPatients(
