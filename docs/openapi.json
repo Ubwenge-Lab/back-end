@@ -599,6 +599,19 @@
         "properties": {},
         "type": "object"
       },
+      "CreateDepartmentDto": {
+        "properties": {
+          "name": {
+            "description": "Department name at this hospital (unique per hospital)",
+            "example": "Cardiology",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "CreateDiagnosticOrderDto": {
         "properties": {
           "appointmentId": {
@@ -6590,6 +6603,44 @@
           }
         ],
         "summary": "List departments at a hospital, derived from doctor specializations. Patients get name/doctorCount/status of approved hospitals only.",
+        "tags": [
+          "Hospitals"
+        ]
+      },
+      "post": {
+        "operationId": "HospitalsController_createDepartment",
+        "parameters": [
+          {
+            "description": "Hospital UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDepartmentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Add a department to a hospital",
         "tags": [
           "Hospitals"
         ]

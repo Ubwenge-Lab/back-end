@@ -104,6 +104,7 @@ model Hospital {
   fees                        HospitalFee[]
   announcements               HospitalAnnouncement[]
   staffMessages               HospitalStaffMessage[]
+  departments                 HospitalDepartment[]
 
   @@index([userId])
   @@map("hospitals")
@@ -2035,4 +2036,19 @@ model AuthSession {
   @@index([userId])
   @@index([expiresAt])
   @@map("auth_sessions")
+}
+
+/// Departments a hospital registers itself (e.g. Dermatology). The department
+/// list also includes names derived from doctors' specializations and staff
+/// departments; these rows let an admin add one before anyone is posted to it.
+model HospitalDepartment {
+  id         String   @id @default(uuid())
+  hospitalId String
+  name       String
+  createdAt  DateTime @default(now())
+  hospital   Hospital @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+
+  @@unique([hospitalId, name])
+  @@index([hospitalId])
+  @@map("hospital_departments")
 }
