@@ -6,7 +6,8 @@ export const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Prunes tables that only grow:
- *  - order_idempotency_keys older than 24h (the replay window of POST /orders)
+ *  - order_idempotency_keys, appointment_idempotency_keys and scan_idempotency_keys
+ *    older than 24h (the replay window of POST /orders, /appointments/book, /scans)
  *  - auth_sessions whose expiresAt is in the past
  *
  * Safe with several API instances: each step is a single idempotent
@@ -31,13 +32,19 @@ export class GrowthCleanupService {
   }> {
     let idempotencyKeys = 0;
     let expiredSessions = 0;
-    try {
-      const r = await this.prisma.orderIdempotencyKey.deleteMany({
-        where: { createdAt: { lt: new Date(now.getTime() - IDEMPOTENCY_KEY_TTL_MS) } },
-      });
-      idempotencyKeys = r.count;
-    } catch (e) {
-      this.logger.error(`order_idempotency_keys cleanup failed: ${(e as Error).name}`);
+    const cutoff = new Date(now.getTime() - IDEMPOTENCY_KEY_TTL_MS);
+    // One try/catch per table: a failing step never blocks the others.
+    const steps: [string, () => Promise<{ count: number }>][] = [
+      ['order_idempotency_keys', () => this.prisma.orderIdempotencyKey.deleteMany({ where: { createdAt: { lt: cutoff } } })],
+      ['appointment_idempotency_keys', () => this.prisma.appointmentIdempotencyKey.deleteMany({ where: { createdAt: { lt: cutoff } } })],
+      ['scan_idempotency_keys', () => this.prisma.scanIdempotencyKey.deleteMany({ where: { createdAt: { lt: cutoff } } })],
+    ];
+    for (const [table, del] of steps) {
+      try {
+        idempotencyKeys += (await del()).count;
+      } catch (e) {
+        this.logger.error(`${table} cleanup failed: ${(e as Error).name}`);
+      }
     }
     try {
       const r = await this.prisma.authSession.deleteMany({
