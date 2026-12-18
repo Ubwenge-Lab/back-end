@@ -24,7 +24,10 @@ import {
 } from './dto/portal.dto';
 
 /** target status -> statuses the appointment may currently be in */
-const RECEPTIONIST_TRANSITIONS: Record<ReceptionistAppointmentStatus, string[]> = {
+const RECEPTIONIST_TRANSITIONS: Record<
+  ReceptionistAppointmentStatus,
+  string[]
+> = {
   ARRIVED: ['SCHEDULED'],
   CANCELLED: ['SCHEDULED', 'ARRIVED'],
 };
@@ -43,6 +46,45 @@ const PATIENT_HOSPITAL_SELECT = {
   latitude: true,
   longitude: true,
 } as const;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The UTC day `[start, end)` an appointment date falls in, for the receptionist
+ * list. `date` is `YYYY-MM-DD`; without it the day is today (UTC). Appointment
+ * dates are stored as UTC instants (the wall-clock slot labelled UTC), so the
+ * window is built in UTC too and does not depend on the server's timezone.
+ */
+export function receptionistDayWindow(date?: string): {
+  start: Date;
+  end: Date;
+} {
+  let y: number;
+  let m: number;
+  let d: number;
+  if (date !== undefined) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    if (!match) throw new BadRequestException('date must be YYYY-MM-DD');
+    y = Number(match[1]);
+    m = Number(match[2]);
+    d = Number(match[3]);
+    const probe = new Date(Date.UTC(y, m - 1, d));
+    if (
+      probe.getUTCFullYear() !== y ||
+      probe.getUTCMonth() !== m - 1 ||
+      probe.getUTCDate() !== d
+    ) {
+      throw new BadRequestException('date is not a real calendar day');
+    }
+  } else {
+    const now = new Date();
+    y = now.getUTCFullYear();
+    m = now.getUTCMonth() + 1;
+    d = now.getUTCDate();
+  }
+  const start = new Date(Date.UTC(y, m - 1, d));
+  return { start, end: new Date(start.getTime() + DAY_MS) };
+}
 
 @Injectable()
 export class HospitalsService {
@@ -153,7 +195,11 @@ export class HospitalsService {
     });
   }
 
-  async getHospitalPatients(hospitalId: string, userId: string, doctorId?: string) {
+  async getHospitalPatients(
+    hospitalId: string,
+    userId: string,
+    doctorId?: string,
+  ) {
     // Ensure the user actually belongs to this hospital (Security check)
     await this.validateHospitalAccess(hospitalId, userId);
 
@@ -172,22 +218,23 @@ export class HospitalsService {
       }
     }
 
-    const registrations = await this.prisma.hospitalPatientRegistration.findMany({
-      where: {
-        hospitalId,
-        ...(doctorPatientIds ? { patientId: { in: doctorPatientIds } } : {}),
-      },
-      include: {
-        patient: {
-          include: {
-            user: {
-              select: { email: true, isActive: true },
+    const registrations =
+      await this.prisma.hospitalPatientRegistration.findMany({
+        where: {
+          hospitalId,
+          ...(doctorPatientIds ? { patientId: { in: doctorPatientIds } } : {}),
+        },
+        include: {
+          patient: {
+            include: {
+              user: {
+                select: { email: true, isActive: true },
+              },
             },
           },
         },
-      },
-      orderBy: { registeredAt: 'desc' },
-    });
+        orderBy: { registeredAt: 'desc' },
+      });
 
     return registrations.map((reg) => ({
       ...reg.patient,
@@ -295,7 +342,13 @@ export class HospitalsService {
 
     const doctors = await this.prisma.doctor.findMany({
       where: { hospitalId },
-      select: { specialization: true, isAvailable: true, isDepartmentHead: true, firstName: true, lastName: true },
+      select: {
+        specialization: true,
+        isAvailable: true,
+        isDepartmentHead: true,
+        firstName: true,
+        lastName: true,
+      },
     });
 
     const nurses = await this.prisma.hospitalStaff.findMany({
@@ -303,12 +356,15 @@ export class HospitalsService {
       select: { department: true },
     });
 
-    const departments = new Map<string, {
-      doctorCount: number;
-      nurseCount: number;
-      hasAvailableDoctor: boolean;
-      head: string | null;
-    }>();
+    const departments = new Map<
+      string,
+      {
+        doctorCount: number;
+        nurseCount: number;
+        hasAvailableDoctor: boolean;
+        head: string | null;
+      }
+    >();
 
     for (const doctor of doctors) {
       const entry = departments.get(doctor.specialization) ?? {
@@ -320,7 +376,8 @@ export class HospitalsService {
       entry.doctorCount += 1;
       if (doctor.isAvailable) entry.hasAvailableDoctor = true;
       if (doctor.isDepartmentHead) {
-        entry.head = `${doctor.firstName ?? ''} ${doctor.lastName ?? ''}`.trim() || null;
+        entry.head =
+          `${doctor.firstName ?? ''} ${doctor.lastName ?? ''}`.trim() || null;
       }
       departments.set(doctor.specialization, entry);
     }
@@ -343,7 +400,9 @@ export class HospitalsService {
         name,
         doctorCount: entry.doctorCount,
         nurseCount: entry.nurseCount,
-        status: entry.hasAvailableDoctor ? ('ACTIVE' as const) : ('INACTIVE' as const),
+        status: entry.hasAvailableDoctor
+          ? ('ACTIVE' as const)
+          : ('INACTIVE' as const),
         head: entry.head,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -364,9 +423,15 @@ export class HospitalsService {
       where: { hospitalId },
       select: { specialization: true, isAvailable: true },
     });
-    const groups = new Map<string, { doctorCount: number; available: boolean }>();
+    const groups = new Map<
+      string,
+      { doctorCount: number; available: boolean }
+    >();
     for (const d of doctors) {
-      const g = groups.get(d.specialization) ?? { doctorCount: 0, available: false };
+      const g = groups.get(d.specialization) ?? {
+        doctorCount: 0,
+        available: false,
+      };
       g.doctorCount += 1;
       if (d.isAvailable) g.available = true;
       groups.set(d.specialization, g);
@@ -485,7 +550,11 @@ export class HospitalsService {
       const count = Number(row.count);
       if (status === 'SCHEDULED') {
         appointmentsByStatus.PENDING += count;
-      } else if (status === 'ARRIVED' || status === 'IN_TRIAGE' || status === 'READY_FOR_DOCTOR') {
+      } else if (
+        status === 'ARRIVED' ||
+        status === 'IN_TRIAGE' ||
+        status === 'READY_FOR_DOCTOR'
+      ) {
         appointmentsByStatus.CONFIRMED += count;
       } else if (status === 'COMPLETED') {
         appointmentsByStatus.COMPLETED += count;
@@ -635,8 +704,13 @@ export class HospitalsService {
     await this.validateHospitalStaffAccess(hospitalId, caller.userId);
   }
 
-  private async validateHospitalStaffAccess(hospitalId: string, userId: string) {
-    const hospital = await this.prisma.hospital.findUnique({ where: { id: hospitalId } });
+  private async validateHospitalStaffAccess(
+    hospitalId: string,
+    userId: string,
+  ) {
+    const hospital = await this.prisma.hospital.findUnique({
+      where: { id: hospitalId },
+    });
     if (!hospital) throw new NotFoundException('Hospital not found');
     if (hospital.userId === userId) return hospital;
 
@@ -695,11 +769,15 @@ export class HospitalsService {
       where: {
         hospitalId,
         date: { gte: today, lt: tomorrow },
-        status: { in: ['SCHEDULED', 'ARRIVED', 'IN_TRIAGE', 'READY_FOR_DOCTOR'] as any },
+        status: {
+          in: ['SCHEDULED', 'ARRIVED', 'IN_TRIAGE', 'READY_FOR_DOCTOR'] as any,
+        },
       },
       include: {
         patient: { select: { firstName: true, lastName: true } },
-        doctor: { select: { firstName: true, lastName: true, specialization: true } },
+        doctor: {
+          select: { firstName: true, lastName: true, specialization: true },
+        },
       },
       orderBy: { date: 'asc' },
     });
@@ -722,7 +800,8 @@ export class HospitalsService {
           ? `Dr. ${appt.doctor.firstName ?? ''} ${appt.doctor.lastName ?? ''}`.trim()
           : 'TBD',
         department: appt.doctor?.specialization ?? 'General',
-        waitTime: appt.date < now ? `${Math.min(waitMinutes, 180)} min` : 'Upcoming',
+        waitTime:
+          appt.date < now ? `${Math.min(waitMinutes, 180)} min` : 'Upcoming',
         status,
       };
     });
@@ -736,7 +815,9 @@ export class HospitalsService {
     const tomorrow = new Date(today);
     tomorrow.setDate(today.getDate() + 1);
 
-    const statusRows = await this.prisma.$queryRaw<{ status: string; count: number }[]>`
+    const statusRows = await this.prisma.$queryRaw<
+      { status: string; count: number }[]
+    >`
       SELECT status, COUNT(*)::int AS count
       FROM appointments
       WHERE "hospitalId" = ${hospitalId}
@@ -745,12 +826,19 @@ export class HospitalsService {
       GROUP BY status
     `;
 
-    const appointmentsByStatus = { CONFIRMED: 0, PENDING: 0, COMPLETED: 0, CANCELLED: 0 };
+    const appointmentsByStatus = {
+      CONFIRMED: 0,
+      PENDING: 0,
+      COMPLETED: 0,
+      CANCELLED: 0,
+    };
     for (const row of statusRows) {
       const count = Number(row.count);
       if (row.status === 'SCHEDULED') {
         appointmentsByStatus.PENDING += count;
-      } else if (['ARRIVED', 'IN_TRIAGE', 'READY_FOR_DOCTOR'].includes(row.status)) {
+      } else if (
+        ['ARRIVED', 'IN_TRIAGE', 'READY_FOR_DOCTOR'].includes(row.status)
+      ) {
         appointmentsByStatus.CONFIRMED += count;
       } else if (row.status === 'COMPLETED') {
         appointmentsByStatus.COMPLETED += count;
@@ -795,14 +883,21 @@ export class HospitalsService {
         AND "registeredAt" >= ${sevenDaysAgo}
       GROUP BY DATE("registeredAt")
     `;
-    const regMap = new Map(regRows.map(r => [new Date(r.day).toISOString().slice(0, 10), Number(r.count)]));
+    const regMap = new Map(
+      regRows.map((r) => [
+        new Date(r.day).toISOString().slice(0, 10),
+        Number(r.count),
+      ]),
+    );
     const newPatientsWeek = weekStarts.map((d, i) => ({
       label: weekLabels[i],
       value: regMap.get(d.toISOString().slice(0, 10)) ?? 0,
     }));
 
     // Check-ins per day (arrived/in-triage/ready/completed, last 7 days)
-    const checkinRows = await this.prisma.$queryRaw<{ day: Date; count: number }[]>`
+    const checkinRows = await this.prisma.$queryRaw<
+      { day: Date; count: number }[]
+    >`
       SELECT DATE(date) AS day, COUNT(*)::int AS count
       FROM appointments
       WHERE "hospitalId" = ${hospitalId}
@@ -810,7 +905,12 @@ export class HospitalsService {
         AND status IN ('ARRIVED', 'IN_TRIAGE', 'READY_FOR_DOCTOR', 'COMPLETED')
       GROUP BY DATE(date)
     `;
-    const checkinMap = new Map(checkinRows.map(r => [new Date(r.day).toISOString().slice(0, 10), Number(r.count)]));
+    const checkinMap = new Map(
+      checkinRows.map((r) => [
+        new Date(r.day).toISOString().slice(0, 10),
+        Number(r.count),
+      ]),
+    );
     const checkinsWeek = weekStarts.map((d, i) => ({
       label: weekLabels[i],
       value: checkinMap.get(d.toISOString().slice(0, 10)) ?? 0,
@@ -825,7 +925,9 @@ export class HospitalsService {
       },
       include: {
         patient: { select: { firstName: true, lastName: true } },
-        doctor: { select: { firstName: true, lastName: true, specialization: true } },
+        doctor: {
+          select: { firstName: true, lastName: true, specialization: true },
+        },
       },
       orderBy: { date: 'asc' },
       take: 10,
@@ -850,14 +952,19 @@ export class HospitalsService {
       take: 20,
     });
 
-    const todayAppointments = todayAppts.map(a => {
+    const todayAppointments = todayAppts.map((a) => {
       let status: 'COMPLETED' | 'UPCOMING' | 'CHECKED_IN' = 'UPCOMING';
       if (a.status === 'COMPLETED') status = 'COMPLETED';
-      else if (['ARRIVED', 'IN_TRIAGE', 'READY_FOR_DOCTOR'].includes(a.status)) status = 'CHECKED_IN';
+      else if (['ARRIVED', 'IN_TRIAGE', 'READY_FOR_DOCTOR'].includes(a.status))
+        status = 'CHECKED_IN';
 
       return {
         id: a.id,
-        time: a.date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }),
+        time: a.date.toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        }),
         patientName: `${a.patient.firstName} ${a.patient.lastName}`,
         doctorName: a.doctor
           ? `Dr. ${a.doctor.firstName ?? ''} ${a.doctor.lastName ?? ''}`.trim()
@@ -989,7 +1096,8 @@ export class HospitalsService {
     caller?: { userId: string; role: string },
   ) {
     // Writes: owner or active staff/doctor of THIS hospital only (no admin bypass).
-    if (!caller) throw new ForbiddenException('You do not have access to this hospital');
+    if (!caller)
+      throw new ForbiddenException('You do not have access to this hospital');
     if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'SYSTEM_ADMIN') {
       await this.validateHospitalAccess(hospitalId, caller.userId);
     }
@@ -1083,9 +1191,9 @@ export class HospitalsService {
     const a =
       Math.sin(dLat / 2) * Math.sin(dLat / 2) +
       Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
+        Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return R * c;
   }
@@ -1384,8 +1492,6 @@ export class HospitalsService {
     };
   }
 
-
-
   // ========================================
   // HOSPITAL STAFF LISTING (Admin)
   // ========================================
@@ -1420,22 +1526,37 @@ export class HospitalsService {
     const tomorrow = new Date(today);
     tomorrow.setDate(today.getDate() + 1);
 
-    const [activeAdmissions, vitalsToday, criticalAlerts, assessmentsToday] = await Promise.all([
-      this.prisma.inpatientAdmission.count({
-        where: { hospitalId, dischargedAt: null },
-      }),
-      this.prisma.inpatientVitals.count({
-        where: { admission: { hospitalId }, recordedAt: { gte: today, lt: tomorrow } },
-      }),
-      this.prisma.mARLog.count({
-        where: { admission: { hospitalId }, administeredAt: { gte: today, lt: tomorrow } },
-      }),
-      this.prisma.inpatientVitals.count({
-        where: { admission: { hospitalId }, recordedAt: { gte: today, lt: tomorrow } },
-      }),
-    ]);
+    const [activeAdmissions, vitalsToday, criticalAlerts, assessmentsToday] =
+      await Promise.all([
+        this.prisma.inpatientAdmission.count({
+          where: { hospitalId, dischargedAt: null },
+        }),
+        this.prisma.inpatientVitals.count({
+          where: {
+            admission: { hospitalId },
+            recordedAt: { gte: today, lt: tomorrow },
+          },
+        }),
+        this.prisma.mARLog.count({
+          where: {
+            admission: { hospitalId },
+            administeredAt: { gte: today, lt: tomorrow },
+          },
+        }),
+        this.prisma.inpatientVitals.count({
+          where: {
+            admission: { hospitalId },
+            recordedAt: { gte: today, lt: tomorrow },
+          },
+        }),
+      ]);
 
-    return { vitalsRecordedToday: vitalsToday, activeAdmissions, medicationsAdministeredToday: criticalAlerts, newAssessmentsToday: assessmentsToday };
+    return {
+      vitalsRecordedToday: vitalsToday,
+      activeAdmissions,
+      medicationsAdministeredToday: criticalAlerts,
+      newAssessmentsToday: assessmentsToday,
+    };
   }
 
   async getNurseVitals(hospitalId: string, userId: string, date?: string) {
@@ -1452,13 +1573,15 @@ export class HospitalsService {
         recordedAt: { gte: target, lt: next },
       },
       include: {
-        admission: { include: { patient: { select: { firstName: true, lastName: true } } } },
+        admission: {
+          include: { patient: { select: { firstName: true, lastName: true } } },
+        },
         nurse: { select: { firstName: true, lastName: true } },
       },
       orderBy: { recordedAt: 'desc' },
     });
 
-    return vitals.map(v => ({
+    return vitals.map((v) => ({
       id: v.id,
       recordedAt: v.recordedAt,
       admissionId: v.admissionId,
@@ -1483,13 +1606,15 @@ export class HospitalsService {
         administeredAt: { gte: target, lt: next },
       },
       include: {
-        admission: { include: { patient: { select: { firstName: true, lastName: true } } } },
+        admission: {
+          include: { patient: { select: { firstName: true, lastName: true } } },
+        },
         nurse: { select: { firstName: true, lastName: true } },
       },
       orderBy: { administeredAt: 'desc' },
     });
 
-    return marLogs.map(m => ({
+    return marLogs.map((m) => ({
       id: m.id,
       admissionId: m.admissionId,
       patientName: `${m.admission.patient.firstName} ${m.admission.patient.lastName}`,
@@ -1507,29 +1632,34 @@ export class HospitalsService {
   // RECEPTIONIST — APPOINTMENTS
   // ========================================
 
-  async getReceptionistAppointments(hospitalId: string, userId: string) {
+  async getReceptionistAppointments(
+    hospitalId: string,
+    userId: string,
+    date?: string,
+  ) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(today.getDate() + 1);
+    const { start, end } = receptionistDayWindow(date);
 
     const appointments = await this.prisma.appointment.findMany({
-      where: { hospitalId, date: { gte: today, lt: tomorrow } },
+      where: { hospitalId, date: { gte: start, lt: end } },
       include: {
         patient: { select: { firstName: true, lastName: true, phone: true } },
-        doctor: { select: { firstName: true, lastName: true, specialization: true } },
+        doctor: {
+          select: { firstName: true, lastName: true, specialization: true },
+        },
       },
       orderBy: { date: 'asc' },
     });
 
-    return appointments.map(a => ({
+    return appointments.map((a) => ({
       id: a.id,
       patientName: `${a.patient.firstName} ${a.patient.lastName}`,
       // nested select: the Prisma extension does not decrypt it
       patientPhone: decryptDeterministic(a.patient.phone),
-      doctorName: a.doctor ? `Dr. ${a.doctor.firstName ?? ''} ${a.doctor.lastName ?? ''}`.trim() : 'TBD',
+      doctorName: a.doctor
+        ? `Dr. ${a.doctor.firstName ?? ''} ${a.doctor.lastName ?? ''}`.trim()
+        : 'TBD',
       specialty: a.doctor?.specialization ?? 'General',
       scheduledAt: a.date,
       status: a.status,
@@ -1609,21 +1739,32 @@ export class HospitalsService {
       include: { user: { select: { email: true, role: true } } },
     });
     if (!staff) throw new NotFoundException('Staff profile not found');
-    return { ...staff, email: staff.user?.email ?? null, role: staff.user?.role ?? null };
+    return {
+      ...staff,
+      email: staff.user?.email ?? null,
+      role: staff.user?.role ?? null,
+    };
   }
 
   async updateReceptionistProfile(
     hospitalId: string,
     userId: string,
-    dto: { firstName?: string; lastName?: string; phone?: string; department?: string },
+    dto: {
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+      department?: string;
+    },
   ) {
-    const staff = await this.prisma.hospitalStaff.findFirst({ where: { userId, hospitalId } });
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId, hospitalId },
+    });
     if (!staff) throw new NotFoundException('Staff profile not found');
 
     const data: Record<string, unknown> = {};
-    if (dto.firstName !== undefined)  data.firstName  = dto.firstName;
-    if (dto.lastName !== undefined)   data.lastName   = dto.lastName;
-    if (dto.phone !== undefined)      data.phone      = dto.phone;
+    if (dto.firstName !== undefined) data.firstName = dto.firstName;
+    if (dto.lastName !== undefined) data.lastName = dto.lastName;
+    if (dto.phone !== undefined) data.phone = dto.phone;
     if (dto.department !== undefined) data.department = dto.department;
 
     return this.prisma.hospitalStaff.update({ where: { id: staff.id }, data });
@@ -1634,7 +1775,9 @@ export class HospitalsService {
   // ========================================
 
   async getReceptionistLeaves(hospitalId: string, userId: string) {
-    const staff = await this.prisma.hospitalStaff.findFirst({ where: { userId, hospitalId } });
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId, hospitalId },
+    });
     if (!staff) throw new NotFoundException('Staff profile not found');
     return this.prisma.hospitalStaffLeave.findMany({
       where: { staffId: staff.id },
@@ -1647,35 +1790,54 @@ export class HospitalsService {
     userId: string,
     dto: CreateReceptionistLeaveDto,
   ) {
-    const staff = await this.prisma.hospitalStaff.findFirst({ where: { userId, hospitalId } });
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId, hospitalId },
+    });
     if (!staff) throw new NotFoundException('Staff profile not found');
     const start = new Date(dto.startDate);
     const end = new Date(dto.endDate);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
+    if (
+      Number.isNaN(start.getTime()) ||
+      Number.isNaN(end.getTime()) ||
+      end < start
+    ) {
       throw new BadRequestException('Invalid leave dates');
     }
     return this.prisma.hospitalStaffLeave.create({
       data: {
-        staffId:   staff.id,
+        staffId: staff.id,
         leaveType: dto.leaveType,
         startDate: new Date(dto.startDate),
-        endDate:   new Date(dto.endDate),
-        reason:    dto.reason,
-        fileName:  dto.fileName,
+        endDate: new Date(dto.endDate),
+        reason: dto.reason,
+        fileName: dto.fileName,
       },
     });
   }
 
-  async cancelReceptionistLeave(hospitalId: string, userId: string, leaveId: string) {
-    const staff = await this.prisma.hospitalStaff.findFirst({ where: { userId, hospitalId } });
+  async cancelReceptionistLeave(
+    hospitalId: string,
+    userId: string,
+    leaveId: string,
+  ) {
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId, hospitalId },
+    });
     if (!staff) throw new NotFoundException('Staff profile not found');
 
-    const leave = await this.prisma.hospitalStaffLeave.findUnique({ where: { id: leaveId } });
+    const leave = await this.prisma.hospitalStaffLeave.findUnique({
+      where: { id: leaveId },
+    });
     if (!leave) throw new NotFoundException('Leave request not found');
-    if (leave.staffId !== staff.id) throw new ForbiddenException('Not your leave request');
-    if (leave.status !== 'PENDING') throw new BadRequestException('Only PENDING leaves can be cancelled');
+    if (leave.staffId !== staff.id)
+      throw new ForbiddenException('Not your leave request');
+    if (leave.status !== 'PENDING')
+      throw new BadRequestException('Only PENDING leaves can be cancelled');
 
-    return this.prisma.hospitalStaffLeave.update({ where: { id: leaveId }, data: { status: 'REJECTED' } });
+    return this.prisma.hospitalStaffLeave.update({
+      where: { id: leaveId },
+      data: { status: 'REJECTED' },
+    });
   }
 
   // ========================================
@@ -1691,16 +1853,29 @@ export class HospitalsService {
     });
   }
 
-  async markNotificationRead(hospitalId: string, userId: string, notifId: string) {
+  async markNotificationRead(
+    hospitalId: string,
+    userId: string,
+    notifId: string,
+  ) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
-    const notif = await this.prisma.notification.findUnique({ where: { id: notifId } });
-    if (!notif || notif.userId !== userId) throw new NotFoundException('Notification not found');
-    return this.prisma.notification.update({ where: { id: notifId }, data: { isRead: true } });
+    const notif = await this.prisma.notification.findUnique({
+      where: { id: notifId },
+    });
+    if (!notif || notif.userId !== userId)
+      throw new NotFoundException('Notification not found');
+    return this.prisma.notification.update({
+      where: { id: notifId },
+      data: { isRead: true },
+    });
   }
 
   async markAllNotificationsRead(hospitalId: string, userId: string) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
-    await this.prisma.notification.updateMany({ where: { userId, isRead: false }, data: { isRead: true } });
+    await this.prisma.notification.updateMany({
+      where: { userId, isRead: false },
+      data: { isRead: true },
+    });
     return { message: 'All notifications marked as read' };
   }
 
@@ -1776,7 +1951,9 @@ export class HospitalsService {
       // Return the 7-day window starting from Monday of the given week
       const dayOfWeek = baseDate.getDay();
       const monday = new Date(baseDate);
-      monday.setDate(baseDate.getDate() - (dayOfWeek === 0 ? 6 : dayOfWeek - 1));
+      monday.setDate(
+        baseDate.getDate() - (dayOfWeek === 0 ? 6 : dayOfWeek - 1),
+      );
       const sunday = new Date(monday);
       sunday.setDate(monday.getDate() + 7);
 
@@ -1787,14 +1964,21 @@ export class HospitalsService {
           handedOverAt: { gte: monday, lt: sunday },
         },
         include: {
-          admission: { include: { patient: { select: { firstName: true, lastName: true } } } },
+          admission: {
+            include: {
+              patient: { select: { firstName: true, lastName: true } },
+            },
+          },
         },
         orderBy: { handedOverAt: 'asc' },
       });
 
       return handovers.map((h) => ({
         id: h.id,
-        time: new Date(h.handedOverAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        time: new Date(h.handedOverAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
         title: `${h.shiftType} Shift Handover — ${h.admission.patient.firstName} ${h.admission.patient.lastName}`,
         description: h.notes ?? '',
         status: 'COMPLETED',
@@ -1804,7 +1988,14 @@ export class HospitalsService {
 
     if (view === 'monthly') {
       const firstDay = new Date(baseDate.getFullYear(), baseDate.getMonth(), 1);
-      const lastDay = new Date(baseDate.getFullYear(), baseDate.getMonth() + 1, 0, 23, 59, 59);
+      const lastDay = new Date(
+        baseDate.getFullYear(),
+        baseDate.getMonth() + 1,
+        0,
+        23,
+        59,
+        59,
+      );
 
       const handovers = await this.prisma.nursingHandover.findMany({
         where: {
@@ -1817,7 +2008,10 @@ export class HospitalsService {
 
       return handovers.map((h) => ({
         id: h.id,
-        time: new Date(h.handedOverAt).toLocaleDateString([], { month: 'short', day: 'numeric' }),
+        time: new Date(h.handedOverAt).toLocaleDateString([], {
+          month: 'short',
+          day: 'numeric',
+        }),
         title: `${h.shiftType} Shift Handover`,
         description: h.notes ?? '',
         status: 'COMPLETED',
@@ -1837,7 +2031,11 @@ export class HospitalsService {
           handedOverAt: { gte: baseDate, lt: next },
         },
         include: {
-          admission: { include: { patient: { select: { firstName: true, lastName: true } } } },
+          admission: {
+            include: {
+              patient: { select: { firstName: true, lastName: true } },
+            },
+          },
         },
         orderBy: { handedOverAt: 'asc' },
       }),
@@ -1847,7 +2045,11 @@ export class HospitalsService {
           recordedAt: { gte: baseDate, lt: next },
         },
         include: {
-          admission: { include: { patient: { select: { firstName: true, lastName: true } } } },
+          admission: {
+            include: {
+              patient: { select: { firstName: true, lastName: true } },
+            },
+          },
         },
         orderBy: { recordedAt: 'asc' },
       }),
@@ -1856,7 +2058,10 @@ export class HospitalsService {
     const items = [
       ...handovers.map((h) => ({
         id: h.id,
-        time: new Date(h.handedOverAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        time: new Date(h.handedOverAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
         title: `${h.shiftType} Shift Handover`,
         description: `Patient: ${h.admission.patient.firstName} ${h.admission.patient.lastName}${h.notes ? ' — ' + h.notes : ''}`,
         status: 'COMPLETED' as const,
@@ -1864,7 +2069,10 @@ export class HospitalsService {
       })),
       ...vitals.map((v) => ({
         id: v.id,
-        time: new Date(v.recordedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        time: new Date(v.recordedAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
         title: 'Vitals Recorded',
         description: `Patient: ${v.admission.patient.firstName} ${v.admission.patient.lastName}`,
         status: 'COMPLETED' as const,
@@ -1913,9 +2121,14 @@ export class HospitalsService {
       patientName: n.patient
         ? `${n.patient.firstName} ${n.patient.lastName}`
         : 'Unknown Patient',
-      nurseName: n.staff ? `${n.staff.firstName} ${n.staff.lastName}` : 'Unknown Nurse',
+      nurseName: n.staff
+        ? `${n.staff.firstName} ${n.staff.lastName}`
+        : 'Unknown Nurse',
       date: n.noteDate.toISOString().split('T')[0],
-      time: n.noteDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      time: n.noteDate.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
       observationNotes: n.observationNotes,
       careActivities: n.careActivities ?? '',
       additionalComments: n.additionalComments ?? '',
@@ -1967,7 +2180,10 @@ export class HospitalsService {
         : 'Unknown Patient',
       nurseName: `${note.staff.firstName} ${note.staff.lastName}`,
       date: note.noteDate.toISOString().split('T')[0],
-      time: note.noteDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      time: note.noteDate.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
       observationNotes: note.observationNotes,
       careActivities: note.careActivities ?? '',
       additionalComments: note.additionalComments ?? '',
@@ -1985,7 +2201,11 @@ export class HospitalsService {
       include: { user: { select: { email: true, role: true } } },
     });
     if (!staff) throw new NotFoundException('Staff profile not found');
-    return { ...staff, email: staff.user?.email ?? null, role: staff.user?.role ?? null };
+    return {
+      ...staff,
+      email: staff.user?.email ?? null,
+      role: staff.user?.role ?? null,
+    };
   }
 
   // ========================================
@@ -2007,10 +2227,20 @@ export class HospitalsService {
     ]);
 
     const totalRevenue = payments.reduce((s, p) => s + Number(p.amount), 0);
-    const pendingInvoices = invoices.filter((i) => i.paymentStatus === 'UNPAID');
-    const pendingAmount = pendingInvoices.reduce((s, i) => s + Number(i.totalAmount), 0);
-    const insurancePending = invoices.filter((i) => i.paymentStatus === 'INSURANCE_PENDING');
-    const insuranceAmount = insurancePending.reduce((s, i) => s + Number(i.totalAmount), 0);
+    const pendingInvoices = invoices.filter(
+      (i) => i.paymentStatus === 'UNPAID',
+    );
+    const pendingAmount = pendingInvoices.reduce(
+      (s, i) => s + Number(i.totalAmount),
+      0,
+    );
+    const insurancePending = invoices.filter(
+      (i) => i.paymentStatus === 'INSURANCE_PENDING',
+    );
+    const insuranceAmount = insurancePending.reduce(
+      (s, i) => s + Number(i.totalAmount),
+      0,
+    );
 
     return {
       totalRevenue,
@@ -2060,19 +2290,25 @@ export class HospitalsService {
     dto: { service?: string; price?: number; status?: string },
   ) {
     await this.validateHospitalAccess(hospitalId, userId);
-    const fee = await this.prisma.hospitalFee.findUnique({ where: { id: feeId } });
-    if (!fee || fee.hospitalId !== hospitalId) throw new NotFoundException('Fee not found');
+    const fee = await this.prisma.hospitalFee.findUnique({
+      where: { id: feeId },
+    });
+    if (!fee || fee.hospitalId !== hospitalId)
+      throw new NotFoundException('Fee not found');
     const data: Record<string, unknown> = {};
     if (dto.service !== undefined) data.service = dto.service;
-    if (dto.price !== undefined)   data.price   = dto.price;
-    if (dto.status !== undefined)  data.status  = dto.status;
+    if (dto.price !== undefined) data.price = dto.price;
+    if (dto.status !== undefined) data.status = dto.status;
     return this.prisma.hospitalFee.update({ where: { id: feeId }, data });
   }
 
   async deleteHospitalFee(hospitalId: string, userId: string, feeId: string) {
     await this.validateHospitalAccess(hospitalId, userId);
-    const fee = await this.prisma.hospitalFee.findUnique({ where: { id: feeId } });
-    if (!fee || fee.hospitalId !== hospitalId) throw new NotFoundException('Fee not found');
+    const fee = await this.prisma.hospitalFee.findUnique({
+      where: { id: feeId },
+    });
+    if (!fee || fee.hospitalId !== hospitalId)
+      throw new NotFoundException('Fee not found');
     await this.prisma.hospitalFee.delete({ where: { id: feeId } });
     return { message: 'Fee deleted' };
   }
@@ -2105,10 +2341,17 @@ export class HospitalsService {
     });
   }
 
-  async deleteHospitalAnnouncement(hospitalId: string, userId: string, annId: string) {
+  async deleteHospitalAnnouncement(
+    hospitalId: string,
+    userId: string,
+    annId: string,
+  ) {
     await this.validateHospitalAccess(hospitalId, userId);
-    const ann = await this.prisma.hospitalAnnouncement.findUnique({ where: { id: annId } });
-    if (!ann || ann.hospitalId !== hospitalId) throw new NotFoundException('Announcement not found');
+    const ann = await this.prisma.hospitalAnnouncement.findUnique({
+      where: { id: annId },
+    });
+    if (!ann || ann.hospitalId !== hospitalId)
+      throw new NotFoundException('Announcement not found');
     await this.prisma.hospitalAnnouncement.delete({ where: { id: annId } });
     return { message: 'Announcement deleted' };
   }
@@ -2123,7 +2366,14 @@ export class HospitalsService {
     const messages = await this.prisma.hospitalStaffMessage.findMany({
       where: { hospitalId },
       include: {
-        sender: { select: { firstName: true, lastName: true, department: true, user: { select: { role: true } } } },
+        sender: {
+          select: {
+            firstName: true,
+            lastName: true,
+            department: true,
+            user: { select: { role: true } },
+          },
+        },
       },
       orderBy: { createdAt: 'asc' },
       take: 200,
@@ -2155,7 +2405,13 @@ export class HospitalsService {
     const msg = await this.prisma.hospitalStaffMessage.create({
       data: { hospitalId, senderId: staff.id, content },
       include: {
-        sender: { select: { firstName: true, lastName: true, user: { select: { role: true } } } },
+        sender: {
+          select: {
+            firstName: true,
+            lastName: true,
+            user: { select: { role: true } },
+          },
+        },
       },
     });
 
@@ -2163,7 +2419,8 @@ export class HospitalsService {
       id: msg.id,
       senderName: `${msg.sender.firstName} ${msg.sender.lastName}`,
       senderRole: msg.sender.user?.role ?? 'NURSE',
-      initials: `${msg.sender.firstName[0]}${msg.sender.lastName[0]}`.toUpperCase(),
+      initials:
+        `${msg.sender.firstName[0]}${msg.sender.lastName[0]}`.toUpperCase(),
       content: msg.content,
       isRead: msg.isRead,
       createdAt: msg.createdAt,
@@ -2187,7 +2444,9 @@ export class HospitalsService {
   ) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
 
-    const hospital = await this.prisma.hospital.findUnique({ where: { id: hospitalId } });
+    const hospital = await this.prisma.hospital.findUnique({
+      where: { id: hospitalId },
+    });
     if (!hospital) throw new NotFoundException('Hospital not found');
 
     await this.assertPatientInHospital(dto.patientId, hospitalId);
@@ -2205,14 +2464,23 @@ export class HospitalsService {
         where: {
           hospitalId,
           isAvailable: true,
-          ...(dto.department ? { specialization: { contains: dto.department, mode: 'insensitive' } } : {}),
+          ...(dto.department
+            ? {
+                specialization: {
+                  contains: dto.department,
+                  mode: 'insensitive',
+                },
+              }
+            : {}),
         },
       });
       doctorId = doctor?.id;
     }
 
     if (!doctorId) {
-      throw new BadRequestException('No available doctor found for this department. Please assign manually.');
+      throw new BadRequestException(
+        'No available doctor found for this department. Please assign manually.',
+      );
     }
 
     const queueNumber = `WK-${String(Math.floor(Math.random() * 900) + 100)}`;
@@ -2230,6 +2498,10 @@ export class HospitalsService {
       },
     });
 
-    return { appointmentId: appointment.id, queueNumber, status: appointment.status };
+    return {
+      appointmentId: appointment.id,
+      queueNumber,
+      status: appointment.status,
+    };
   }
 }
