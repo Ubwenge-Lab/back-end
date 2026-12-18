@@ -58,3 +58,15 @@ Both routes accept the same optional `Idempotency-Key` header (UUID, one per "bo
 - "Same body" compares a SHA-256 of the normalised body (key order ignored; `date` compared as an instant, so `...Z` and `+00:00` spellings match).
 - After 24 hours a key is treated as new (the old claim is replaced); stale rows are harmless.
 - Related fix: two parallel bookings of the same free slot under different keys (or no key) are now serialised per doctor and slot, so exactly one wins and the other gets `409`.
+
+## Idempotent scan upload (`POST /scans`, multipart)
+
+`POST /scans` accepts the same optional `Idempotency-Key` header (UUID, one per "upload" intent, reused on retries).
+
+- Same user + same key + same body within 24 hours: the ORIGINAL scan record is returned (HTTP 201, same shape). No second row and no second object in R2/local storage, including for parallel requests.
+- "Same body" for multipart means the same SHA-256 of the file content and the same `prescriptionId` (or none). The file name and the client-declared content type are ignored.
+- Same key + a different file or `prescriptionId`: `422`. A key that is not a UUID: `400`. No header: every upload stores a new scan, as before.
+- Concurrency: the key is claimed inside a transaction (table `scan_idempotency_keys`, unique `(userId, key)`) BEFORE the object is written, so only the winner ever writes to storage; twins wait for it and return its scan. If the write or insert fails, the claim rolls back and any stored object is removed.
+- If the patient deletes the original scan, the key is released and the next upload with it stores a fresh scan (a deleted record is never replayed).
+- After 24 hours a key is treated as new; stale rows are harmless.
+- Validation errors (unsupported file type, over 8 MB, missing prescription access) are returned before any claim is made.
