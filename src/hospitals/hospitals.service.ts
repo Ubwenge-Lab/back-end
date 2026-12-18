@@ -356,9 +356,17 @@ export class HospitalsService {
       select: { department: true },
     });
 
+    const listed = await this.prisma.hospitalDepartment.findMany({
+      where: { hospitalId },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+
     const departments = new Map<
       string,
       {
+        id: string | null;
+        name: string;
         doctorCount: number;
         nurseCount: number;
         hasAvailableDoctor: boolean;
@@ -366,38 +374,46 @@ export class HospitalsService {
       }
     >();
 
+    const entryFor = (rawName: string) => {
+      const name = rawName.trim();
+      const key = name.toLowerCase();
+      let entry = departments.get(key);
+      if (!entry) {
+        const row = listed.find((d) => d.name.trim().toLowerCase() === key);
+        entry = {
+          id: row?.id ?? null,
+          name: row?.name ?? name,
+          doctorCount: 0,
+          nurseCount: 0,
+          hasAvailableDoctor: false,
+          head: null,
+        };
+        departments.set(key, entry);
+      }
+      return entry;
+    };
+
+    // A department the hospital added exists even before anyone is posted to it.
+    for (const row of listed) entryFor(row.name);
+
     for (const doctor of doctors) {
-      const entry = departments.get(doctor.specialization) ?? {
-        doctorCount: 0,
-        nurseCount: 0,
-        hasAvailableDoctor: false,
-        head: null,
-      };
+      const entry = entryFor(doctor.specialization);
       entry.doctorCount += 1;
       if (doctor.isAvailable) entry.hasAvailableDoctor = true;
       if (doctor.isDepartmentHead) {
         entry.head =
           `${doctor.firstName ?? ''} ${doctor.lastName ?? ''}`.trim() || null;
       }
-      departments.set(doctor.specialization, entry);
     }
 
     for (const nurse of nurses) {
-      const department = nurse.department as string;
-      const entry = departments.get(department) ?? {
-        doctorCount: 0,
-        nurseCount: 0,
-        hasAvailableDoctor: false,
-        head: null,
-      };
-      entry.nurseCount += 1;
-      departments.set(department, entry);
+      entryFor(nurse.department as string).nurseCount += 1;
     }
 
-    return Array.from(departments.entries())
-      .map(([name, entry]) => ({
-        id: name.toLowerCase().replace(/\s+/g, '-'),
-        name,
+    return Array.from(departments.values())
+      .map((entry) => ({
+        id: entry.id ?? entry.name.toLowerCase().replace(/\s+/g, '-'),
+        name: entry.name,
         doctorCount: entry.doctorCount,
         nurseCount: entry.nurseCount,
         status: entry.hasAvailableDoctor
@@ -406,6 +422,63 @@ export class HospitalsService {
         head: entry.head,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * POST /hospitals/:id/departments — register a department at this hospital.
+   * Names are unique per hospital, compared without case or surrounding spaces.
+   */
+  async createDepartment(
+    hospitalId: string,
+    caller: { userId: string; role: string } | undefined,
+    name: string,
+  ) {
+    if (!caller)
+      throw new ForbiddenException('You do not have access to this hospital');
+    await this.assertHospitalScope(hospitalId, caller);
+
+    const clean = (name ?? '').trim().replace(/\s+/g, ' ');
+    if (!clean) throw new BadRequestException('Give the department a name.');
+    if (clean.length > 80)
+      throw new BadRequestException(
+        'Department names are 80 characters or fewer.',
+      );
+
+    const hospital = await this.prisma.hospital.findUnique({
+      where: { id: hospitalId },
+      select: { id: true },
+    });
+    if (!hospital) throw new NotFoundException('Hospital not found');
+
+    const existing = await this.prisma.hospitalDepartment.findFirst({
+      where: { hospitalId, name: { equals: clean, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (existing)
+      throw new ConflictException(
+        'A department with that name already exists.',
+      );
+
+    try {
+      const created = await this.prisma.hospitalDepartment.create({
+        data: { hospitalId, name: clean },
+        select: { id: true, name: true },
+      });
+      return {
+        id: created.id,
+        name: created.name,
+        doctorCount: 0,
+        nurseCount: 0,
+        status: 'INACTIVE' as const,
+        head: null,
+      };
+    } catch (e) {
+      if ((e as { code?: string }).code === 'P2002')
+        throw new ConflictException(
+          'A department with that name already exists.',
+        );
+      throw e;
+    }
   }
 
   /**

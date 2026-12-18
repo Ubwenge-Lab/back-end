@@ -25,6 +25,7 @@ import { HospitalsService } from './hospitals.service';
 import { InvoicesService } from '../invoices/invoices.service';
 import { HospitalDto } from './dto/hospital.dto';
 import { UpdateDrugStockDto } from './dto/update-drug-stock.dto';
+import { CreateDepartmentDto } from './dto/create-department.dto';
 import { UpdateHospitalDto } from './dto/update-hospital.dto';
 import { UpdateLeaveStatusDto } from '../doctors/dto/update-leave-status.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -284,6 +285,22 @@ export class HospitalsController {
       userId: req.user.sub,
       role: req.user.role,
     });
+  }
+
+  @Post(':id/departments')
+  @Roles(Role.HOSPITAL_ADMIN)
+  @ApiOperation({ summary: 'Add a department to a hospital' })
+  @ApiParam({ name: 'id', description: 'Hospital UUID' })
+  createDepartment(
+    @Param('id') id: string,
+    @Body() dto: CreateDepartmentDto,
+    @Req() req: any,
+  ) {
+    return this.hospitalsService.createDepartment(
+      id,
+      { userId: req.user.sub, role: req.user.role },
+      dto.name,
+    );
   }
 
   @Get(':id/dashboard/stats')
