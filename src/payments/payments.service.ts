@@ -31,7 +31,13 @@ import {
 } from './dto/hospital-payment-webhook.dto';
 import { CreateOrderDto } from '../orders/dto';
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
-import { Prisma, PaymentStatus, HospitalBillingStatus, InvoiceStatus, ClaimStatus } from '@prisma/client';
+import {
+  Prisma,
+  PaymentStatus,
+  HospitalBillingStatus,
+  InvoiceStatus,
+  ClaimStatus,
+} from '@prisma/client';
 import { isPatientShareSettled } from '../common/utils/hospital-settlement.util';
 import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
 import { obsMetrics } from '../observability/metrics';
@@ -866,7 +872,10 @@ export class PaymentsService {
   async processHospitalPaymentWebhook(dto: HospitalPaymentWebhookDto) {
     const result = await this.runHospitalPaymentWebhook(dto);
     // Counted after the transaction commits; a replay on an already paid invoice is not a new settlement.
-    if (result.status === 'success' && result.message !== 'Invoice already paid') {
+    if (
+      result.status === 'success' &&
+      result.message !== 'Invoice already paid'
+    ) {
       obsMetrics.paymentSettled('success');
     } else if (result.status === 'failed') {
       obsMetrics.paymentSettled('failed');
@@ -879,6 +888,9 @@ export class PaymentsService {
       async (tx) => {
         const invoice = await tx.hospitalInvoice.findUnique({
           where: { id: dto.invoiceId },
+          include: {
+            insuranceClaim: { select: { status: true } },
+          },
         });
 
         if (!invoice) {
@@ -893,14 +905,32 @@ export class PaymentsService {
           return { status: 'failed', message: 'Payment not successful' };
         }
 
+        // The payment settles the patient's share. An insured invoice is only
+        // fully PAID once the insurer's claim is PAID too; until then it waits
+        // as INSURANCE_PENDING and the mirror core invoice is PARTIAL.
+        const insurerPaid =
+          !invoice.insuranceCovered ||
+          invoice.insuranceClaim?.status === ClaimStatus.PAID;
+
         await tx.hospitalInvoice.update({
           where: { id: dto.invoiceId },
-          data: { paymentStatus: 'PAID' },
+          data: {
+            paymentStatus: insurerPaid ? 'PAID' : 'INSURANCE_PENDING',
+          },
         });
+
+        if (invoice.appointmentId) {
+          await tx.invoice.updateMany({
+            where: { appointmentId: invoice.appointmentId },
+            data: { status: insurerPaid ? 'PAID' : 'PARTIAL' },
+          });
+        }
 
         return {
           status: 'success',
-          message: 'Invoice transitioned to PAID',
+          message: insurerPaid
+            ? 'Invoice transitioned to PAID'
+            : 'Patient share settled; waiting for the insurer',
           invoiceId: dto.invoiceId,
         };
       },
@@ -920,18 +950,24 @@ export class PaymentsService {
         where: { id: dto.invoiceId },
         include: {
           items: true,
-          patient: { select: { id: true, userId: true, insuranceCoverage: true } },
+          patient: {
+            select: { id: true, userId: true, insuranceCoverage: true },
+          },
         },
       });
 
       if (!hospitalInvoice) {
-        throw new NotFoundException(`Hospital invoice with ID ${dto.invoiceId} not found`);
+        throw new NotFoundException(
+          `Hospital invoice with ID ${dto.invoiceId} not found`,
+        );
       }
 
       await this.assertCanPayHospitalInvoice(tx, hospitalInvoice, actor);
 
       if (hospitalInvoice.paymentStatus === HospitalBillingStatus.PAID) {
-        throw new BadRequestException('This invoice has already been fully paid');
+        throw new BadRequestException(
+          'This invoice has already been fully paid',
+        );
       }
 
       if (!hospitalInvoice.appointmentId) {
@@ -987,7 +1023,9 @@ export class PaymentsService {
       });
 
       if (existingPayment) {
-        throw new ConflictException('A checkout transaction is already active or completed for this invoice');
+        throw new ConflictException(
+          'A checkout transaction is already active or completed for this invoice',
+        );
       }
 
       const loggedPayment = await tx.hospitalPayment.create({
@@ -1066,14 +1104,21 @@ export class PaymentsService {
       });
 
       if (!payment) {
-        throw new NotFoundException(`Transaction record reference ${dto.transactionReference} not found`);
+        throw new NotFoundException(
+          `Transaction record reference ${dto.transactionReference} not found`,
+        );
       }
 
       if (payment.status !== PaymentStatus.PENDING) {
-        throw new BadRequestException('This payment transaction has already been completed or handled');
+        throw new BadRequestException(
+          'This payment transaction has already been completed or handled',
+        );
       }
 
-      const finalPaymentStatus = dto.status === 'SUCCESS' ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
+      const finalPaymentStatus =
+        dto.status === 'SUCCESS'
+          ? PaymentStatus.COMPLETED
+          : PaymentStatus.FAILED;
 
       const updatedPayment = await tx.hospitalPayment.update({
         where: { id: payment.id },
