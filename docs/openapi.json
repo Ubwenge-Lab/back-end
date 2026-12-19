@@ -9955,6 +9955,35 @@
         ]
       }
     },
+    "/api/notifications/{id}": {
+      "delete": {
+        "operationId": "NotificationsController_deleteNotification",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Delete one of your notifications",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
     "/api/notifications/{id}/read": {
       "put": {
         "operationId": "NotificationsController_markAsRead",

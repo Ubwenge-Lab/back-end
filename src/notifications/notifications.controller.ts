@@ -8,6 +8,7 @@ import {
   Query,
   UseGuards,
   Req,
+  Delete,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { NotificationsService } from './notifications.service';
@@ -27,7 +28,15 @@ export class NotificationsController {
   @ApiOperation({ summary: 'Get user notifications' })
   getNotifications(
     @Req() req: any,
-    @Query('userType') userType: 'patient' | 'pharmacy' | 'doctor' | 'hospital_admin' | 'nurse' | 'receptionist',
+    @Query('userType')
+    userType:
+      | 'patient'
+      | 'pharmacy'
+      | 'doctor'
+      | 'hospital_admin'
+      | 'nurse'
+      | 'receptionist'
+      | 'admin',
   ) {
     return this.notificationsService.findByUser(req.user.sub, userType);
   }
@@ -38,11 +47,25 @@ export class NotificationsController {
     return this.notificationsService.markAsRead(id, req.user.sub);
   }
 
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete one of your notifications' })
+  deleteNotification(@Param('id') id: string, @Req() req: any) {
+    return this.notificationsService.remove(id, req.user.sub);
+  }
+
   @Put('read-all')
   @ApiOperation({ summary: 'Mark all notifications as read' })
   markAllAsRead(
     @Req() req: any,
-    @Query('userType') userType: 'patient' | 'pharmacy' | 'doctor' | 'hospital_admin' | 'nurse' | 'receptionist',
+    @Query('userType')
+    userType:
+      | 'patient'
+      | 'pharmacy'
+      | 'doctor'
+      | 'hospital_admin'
+      | 'nurse'
+      | 'receptionist'
+      | 'admin',
   ) {
     return this.notificationsService.markAllAsRead(req.user.sub, userType);
   }
