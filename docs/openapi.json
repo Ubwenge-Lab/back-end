@@ -1217,6 +1217,23 @@
         ],
         "type": "object"
       },
+      "DeleteAccountDto": {
+        "properties": {
+          "confirm": {
+            "description": "Type DELETE to confirm",
+            "example": "DELETE",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Optional reason for leaving",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "type": "object"
+      },
       "DeliveryQuoteResponseDto": {
         "properties": {
           "basis": {
@@ -10383,6 +10400,56 @@
           }
         ],
         "summary": "Grant temporary 7-day medical history read access to a doctor",
+        "tags": [
+          "Patients"
+        ]
+      }
+    },
+    "/api/patients/me": {
+      "delete": {
+        "operationId": "PatientsController_deleteMyAccount",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Delete your account: sign-in is revoked and your identity is erased; clinical and billing records stay under an anonymous record",
+        "tags": [
+          "Patients"
+        ]
+      }
+    },
+    "/api/patients/me/export": {
+      "get": {
+        "operationId": "PatientsController_exportMyData",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Download your personal data as JSON (profile, appointments, orders, prescriptions, invoices)",
         "tags": [
           "Patients"
         ]
