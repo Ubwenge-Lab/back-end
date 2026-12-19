@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdatePatientDto } from './dto/update-patient.dto';
@@ -183,6 +184,208 @@ You must return a JSON object with this exact structure:
 
   async getProfile(userId: string) {
     return this.findByUserId(userId);
+  }
+
+  // ========================================
+  // DATA EXPORT + ACCOUNT DELETION (patient self-service)
+  // ========================================
+
+  /**
+   * GET /patients/me/export — everything the platform holds about this patient,
+   * as plain JSON. Never includes credential or session material.
+   */
+  async exportMyData(userId: string) {
+    const account = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        country: true,
+        locale: true,
+        isVerified: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    if (!account) throw new NotFoundException('Account not found');
+
+    const patient = await this.prisma.patient.findUnique({
+      where: { userId },
+      select: {
+        mrn: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        dateOfBirth: true,
+        gender: true,
+        address: true,
+        nationalId: true,
+        insuranceProvider: true,
+        insurancePolicy: true,
+        insuranceMemberId: true,
+        insuranceCoverage: true,
+        createdAt: true,
+        hospitalRegistrations: {
+          select: {
+            mrn: true,
+            registeredAt: true,
+            hospital: { select: { name: true } },
+          },
+        },
+        appointments: {
+          orderBy: { date: 'desc' },
+          select: {
+            id: true,
+            date: true,
+            status: true,
+            type: true,
+            reason: true,
+            hospital: { select: { name: true } },
+            doctor: {
+              select: {
+                specialization: true,
+                user: { select: { firstName: true, lastName: true } },
+              },
+            },
+          },
+        },
+        orders: {
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, status: true, total: true, createdAt: true },
+        },
+        invoices: {
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            status: true,
+            totalAmount: true,
+            createdAt: true,
+          },
+        },
+        prescriptions: {
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            status: true,
+            diagnosis: true,
+            createdAt: true,
+            prescriptionMedications: {
+              select: {
+                medicationName: true,
+                dosage: true,
+                frequency: true,
+                duration: true,
+                quantity: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return {
+      exportedAt: new Date().toISOString(),
+      formatVersion: 1,
+      account,
+      profile: patient ?? null,
+    };
+  }
+
+  /**
+   * DELETE /patients/me — revoke sign-in and erase who the person was, while
+   * keeping clinical and billing records attached to an anonymous patient
+   * record (health-record retention). Idempotent only in the sense that the
+   * account is unusable afterwards; a second call finds no active identity.
+   */
+  async deleteMyAccount(userId: string, _reason?: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        role: true,
+        isActive: true,
+        patient: { select: { id: true } },
+      },
+    });
+    if (!user) throw new NotFoundException('Account not found');
+    if (user.role !== 'PATIENT')
+      throw new BadRequestException(
+        'This endpoint deletes patient accounts only.',
+      );
+
+    const patientId = user.patient?.id;
+    // A syntactically valid, undeliverable address keeps the unique index happy.
+    const anonymizedEmail = `deleted-${user.id}@deleted.evuze.invalid`;
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          email: anonymizedEmail,
+          password: '!deleted-account',
+          firstName: null,
+          lastName: null,
+          phone: null,
+          country: null,
+          locale: null,
+          isActive: false,
+          isVerified: false,
+          tokenVersion: { increment: 1 },
+          refreshToken: null,
+          verificationCode: null,
+          verificationCodeExpiry: null,
+          contactChangeTarget: null,
+          contactChangeCodeHash: null,
+          contactChangeExpiry: null,
+          contactChangeAttempts: 0,
+        },
+      });
+
+      await tx.notification.deleteMany({ where: { userId: user.id } });
+      await tx.phoneOtp.deleteMany({ where: { userId: user.id } });
+      await tx.orderIdempotencyKey.deleteMany({ where: { userId: user.id } });
+      await tx.appointmentIdempotencyKey.deleteMany({
+        where: { userId: user.id },
+      });
+      await tx.scanIdempotencyKey.deleteMany({ where: { userId: user.id } });
+
+      if (patientId) {
+        await tx.cartItem.deleteMany({ where: { patientId } });
+        await tx.appointment.updateMany({
+          where: { patientId, date: { gte: now }, status: 'SCHEDULED' },
+          data: { status: 'CANCELLED' },
+        });
+        await tx.patient.update({
+          where: { id: patientId },
+          data: {
+            firstName: 'Deleted',
+            lastName: 'Patient',
+            phone: '',
+            dateOfBirth: null,
+            gender: null,
+            address: null,
+            nationalId: null,
+            insuranceProvider: null,
+            insurancePolicy: null,
+            insuranceMemberId: null,
+            insuranceCoverage: 0,
+            lastLat: null,
+            lastLng: null,
+          },
+        });
+      }
+    });
+
+    return {
+      deleted: true,
+      anonymized: true,
+      message:
+        'Your account has been deleted. Clinical and billing records are kept under an anonymous record, as health-record rules require.',
+    };
   }
 
   // ========================================
