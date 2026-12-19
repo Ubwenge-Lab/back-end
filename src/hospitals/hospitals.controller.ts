@@ -26,6 +26,7 @@ import { InvoicesService } from '../invoices/invoices.service';
 import { HospitalDto } from './dto/hospital.dto';
 import { UpdateDrugStockDto } from './dto/update-drug-stock.dto';
 import { CreateDepartmentDto } from './dto/create-department.dto';
+import { CreateHospitalPatientDto } from './dto/create-patient.dto';
 import { UpdateHospitalDto } from './dto/update-hospital.dto';
 import { UpdateLeaveStatusDto } from '../doctors/dto/update-leave-status.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -142,6 +143,25 @@ export class HospitalsController {
       id,
       req.user.sub,
       doctorId,
+    );
+  }
+
+  @Post(':id/patients')
+  @Roles(Role.HOSPITAL_ADMIN, Role.RECEPTIONIST)
+  @ApiOperation({
+    summary:
+      'Create a patient record at the front desk (account, profile, hospital record number)',
+  })
+  @ApiParam({ name: 'id', description: 'Hospital UUID' })
+  async createPatient(
+    @Param('id') hospitalId: string,
+    @Body() dto: CreateHospitalPatientDto,
+    @Req() req: any,
+  ) {
+    return this.hospitalsService.createHospitalPatient(
+      hospitalId,
+      { userId: req.user.sub, role: req.user.role },
+      dto,
     );
   }
 
