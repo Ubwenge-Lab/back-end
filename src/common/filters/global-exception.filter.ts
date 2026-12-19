@@ -1,3 +1,4 @@
+import { safeRequestLabel } from './safe-path';
 import {
   Catch,
   ArgumentsHost,
@@ -64,7 +65,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
       exception instanceof Error ? exception.message : String(exception);
 
     this.logger.error(
-      `[Error-Trace] Correlation ID: ${correlationId} | Path: ${request.method} ${request.url}\n` +
+      `[Error-Trace] Correlation ID: ${correlationId} | Path: ${safeRequestLabel(request)}\n` +
       `Message: ${errorMessage}\n` +
       `Stack: ${errorStack}`,
     );
@@ -73,7 +74,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
       // Sending to Sentry
       Sentry.withScope((scope) => {
         scope.setTag('correlationId', correlationId)
-        scope.setExtra('path', `${request.method} ${request.url}`);
+        scope.setExtra('path', safeRequestLabel(request));
         Sentry.captureException(exception)
       })
 
@@ -85,7 +86,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
           targetId: correlationId,
           outcome: 'FAILURE',
           metadata: {
-            path: `${request.method} ${request.url}`,
+            path: safeRequestLabel(request),
             message: errorMessage,
             stack: errorStack ? String(errorStack).slice(0, 2000) : undefined,
           },
@@ -94,7 +95,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
 
       this.sendEmailAlert({
         correlationId,
-        path: `${request.method} ${request.url}`,
+        path: safeRequestLabel(request),
         message: errorMessage,
         stack: errorStack || 'No stack trace available.',
       }).catch((err) => {

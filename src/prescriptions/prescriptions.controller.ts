@@ -27,6 +27,7 @@ import { StaffDirectUploadPrescriptionDto } from './dto/staff-direct-upload.dto'
 interface RequestWithUser {
   user: {
     sub: string;
+    role: string;
   };
 }
 
@@ -67,16 +68,33 @@ export class PrescriptionsController {
     summary: 'Get prescriptions for a patient by MRN (scoped to hospital)',
   })
   findByPatientMrn(
+    @Req() req: RequestWithUser,
     @Param('mrn') mrn: string,
     @Query('hospitalId') hospitalId: string,
   ) {
-    return this.prescriptionsService.findByPatientMrn(mrn, hospitalId);
+    return this.prescriptionsService.findByPatientMrn(
+      mrn,
+      hospitalId,
+      req.user,
+    );
+  }
+
+  @Get('for-patient/:patientId')
+  @Roles(Role.DOCTOR, Role.HOSPITAL_ADMIN, Role.NURSE)
+  @ApiOperation({
+    summary: 'Get all prescriptions for a patient by their UUID (E-2 — Doctor / Admin / Nurse)',
+  })
+  findByPatientId(
+    @Req() req: RequestWithUser,
+    @Param('patientId') patientId: string,
+  ) {
+    return this.prescriptionsService.findByPatientId(patientId, req.user.sub);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get prescription by ID' })
-  getPrescriptionById(@Param('id') id: string) {
-    return this.prescriptionsService.findById(id);
+  getPrescriptionById(@Req() req: RequestWithUser, @Param('id') id: string) {
+    return this.prescriptionsService.findByIdForCaller(id, req.user);
   }
 
   @Put(':id/status')

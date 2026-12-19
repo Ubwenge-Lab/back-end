@@ -1,12 +1,15 @@
 // backend/src/main.ts
 
 // IMPORTANT: dotenv MUST be loaded before ANYTHING else so that
-// process.env is fully populated when Sentry.init() reads SENTRY_DSN.
+// process.env is fully populated when instrument.ts reads SENTRY_DSN / OTEL_*.
 import 'dotenv/config';
+// Observability (Sentry + optional OpenTelemetry) must load before Nest and every other module.
+import './instrument';
 
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, LoggerService } from '@nestjs/common';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { SwaggerModule } from '@nestjs/swagger';
+import { buildOpenApiConfig } from './openapi/openapi-config';
 import helmet from 'helmet';
 import compression from 'compression';
 import { json, urlencoded, type Request } from 'express';
@@ -18,20 +21,7 @@ import { EmailService } from './notifications/email.service';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { AuditService } from './audit/audit.service';
 import { QueryLoggerInterceptor } from './common/interceptors/query-logger.interceptor';
-import * as Sentry from '@sentry/nestjs';
-import { nodeProfilingIntegration } from '@sentry/profiling-node';
 
-Sentry.init({
-  // dsn is read automatically from process.env.SENTRY_DSN by the SDK
-  tracesSampleRate: 1.0,
-  profilesSampleRate: 1.0,
-  integrations: [
-    nodeProfilingIntegration(),
-    // Capture all console logs, warnings, and errors automatically
-    Sentry.captureConsoleIntegration({ levels: ['log', 'warn', 'error'] }),
-  ],
-  environment: process.env.NODE_ENV || 'development',
-});
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
@@ -105,6 +95,9 @@ async function bootstrap() {
     exposedHeaders: ['x-request-id'],
   });
 
+  // Run OnModuleDestroy / OnApplicationShutdown hooks (Prisma disconnect) on SIGTERM/SIGINT
+  app.enableShutdownHooks();
+
   // Global prefix
   app.setGlobalPrefix('api', { exclude: ['/'] });
 
@@ -127,12 +120,7 @@ async function bootstrap() {
   app.useGlobalInterceptors(new QueryLoggerInterceptor());
 
   // Swagger API Documentation
-  const config = new DocumentBuilder()
-    .setTitle('E-Vuze Pharmacy API')
-    .setDescription('E-Vuze Pharmacy Triangulation MVP API Documentation')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
+  const config = buildOpenApiConfig();
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api/docs', app, document);
 

@@ -266,6 +266,15 @@ export class StaffService {
         },
       });
 
+      // Deactivation revokes every outstanding session, so reactivating the
+      // account later cannot resurrect an old token (Daybreak H).
+      if (dto.status && dto.status !== 'ACTIVE') {
+        await tx.user.update({
+          where: { id: staff.userId },
+          data: { refreshToken: null, tokenVersion: { increment: 1 } },
+        });
+      }
+
       return updatedStaff;
     });
 

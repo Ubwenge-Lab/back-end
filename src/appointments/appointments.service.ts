@@ -1,11 +1,22 @@
+import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import {
   Injectable,
   NotFoundException,
   ConflictException,
   ForbiddenException,
   BadRequestException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
+import {
+  IDEMPOTENCY_KEY_MISMATCH_MESSAGE,
+  IDEMPOTENCY_WINDOW_MS,
+  fingerprintBody,
+  isClaimExpired,
+  isIdempotencyKeyConflict,
+} from '../common/idempotency/idempotency.util';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
+import { APP_EVENTS } from '../common/constants/events.constant';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   BookAppointmentDto,
@@ -14,6 +25,7 @@ import {
   ConsultationSessionDto,
 } from './dto';
 import { AppointmentStatus, AppointmentType } from '@prisma/client';
+import { format, startOfDay, endOfDay } from 'date-fns';
 import { TriageVitalsDto } from './dto/triage-vitals.dto';
 
 @Injectable()
@@ -21,12 +33,136 @@ export class AppointmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   // ========================================
   // BOOK APPOINTMENT
   // ========================================
-  async book(patientUserId: string, dto: BookAppointmentDto) {
+  /**
+   * Receptionist books on behalf of a patient. The doctor must belong to the
+   * receptionist's own hospital; all slot rules of `book` still apply.
+   */
+  async bookForPatient(
+    receptionistUserId: string,
+    dto: BookAppointmentDto & { patientId: string },
+    idempotencyKey?: string,
+  ) {
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId: receptionistUserId },
+      select: { hospitalId: true },
+    });
+    if (!staff)
+      throw new ForbiddenException('Not a staff member at a hospital');
+    const patient = await this.prisma.patient.findUnique({
+      where: { id: dto.patientId },
+      select: { userId: true },
+    });
+    if (!patient) throw new NotFoundException('Patient not found');
+    return this.book(patient.userId, dto, {
+      hospitalId: staff.hospitalId,
+      idempotencyKey,
+      // The claim belongs to the caller (the receptionist), not the patient.
+      claimUserId: receptionistUserId,
+    });
+  }
+
+  private readonly bookedInclude = {
+    doctor: { include: { user: { select: doctorUserSelect } } },
+    hospital: { select: { name: true, address: true } },
+    patient: { select: { firstName: true, lastName: true } },
+  } as const;
+
+  private bookedResponse(appointment: any, staffView: boolean) {
+    return {
+      message: 'Appointment booked successfully.',
+      appointment: staffView ? appointment : withoutDoctorPrivate(appointment),
+    };
+  }
+
+  /** Original booking for a live claim, 422 if the body differs, null if there is no live claim. */
+  private async replayBooking(
+    claimUserId: string,
+    key: string,
+    requestHash: string,
+    staffView: boolean,
+  ) {
+    const claim = await this.prisma.appointmentIdempotencyKey.findUnique({
+      where: { userId_key: { userId: claimUserId, key } },
+    });
+    if (!claim || isClaimExpired(claim.createdAt)) return null;
+    if (claim.requestHash !== requestHash) {
+      throw new UnprocessableEntityException(IDEMPOTENCY_KEY_MISMATCH_MESSAGE);
+    }
+    if (!claim.appointmentId) return null;
+    const original = await this.prisma.appointment.findUnique({
+      where: { id: claim.appointmentId },
+      include: this.bookedInclude,
+    });
+    return original ? this.bookedResponse(original, staffView) : null;
+  }
+
+  /**
+   * Books a slot. With an Idempotency-Key a repeat by the same caller within 24h returns
+   * the original booking (no second appointment, email or notification); the unique
+   * (userId, key) claim, inserted inside the booking transaction, decides parallel races.
+   */
+  async book(
+    patientUserId: string,
+    dto: BookAppointmentDto,
+    opts?: {
+      hospitalId?: string;
+      idempotencyKey?: string;
+      claimUserId?: string;
+    },
+  ) {
+    const key = opts?.idempotencyKey;
+    if (!key) return this.bookNew(patientUserId, dto, opts);
+
+    const claimUserId = opts?.claimUserId ?? patientUserId;
+    const staffView = !!opts?.hospitalId;
+    const requestHash = fingerprintBody({
+      ...dto,
+      date: new Date(dto.date).toISOString(),
+    });
+    const original = await this.replayBooking(
+      claimUserId,
+      key,
+      requestHash,
+      staffView,
+    );
+    if (original) return original;
+    try {
+      return await this.bookNew(patientUserId, dto, opts, {
+        claimUserId,
+        key,
+        requestHash,
+      });
+    } catch (e: any) {
+      // A parallel twin with the same key committed first: its booking makes our
+      // pre-checks fail with 409 or our claim insert with P2002. Return its result.
+      if (
+        e instanceof ConflictException ||
+        isIdempotencyKeyConflict(e, 'appointment_idempotency_keys')
+      ) {
+        const twin = await this.replayBooking(
+          claimUserId,
+          key,
+          requestHash,
+          staffView,
+        );
+        if (twin) return twin;
+      }
+      throw e;
+    }
+  }
+
+  private async bookNew(
+    patientUserId: string,
+    dto: BookAppointmentDto,
+    opts?: { hospitalId?: string },
+    claim?: { claimUserId: string; key: string; requestHash: string },
+  ) {
     const date = new Date(dto.date);
 
     if (date <= new Date()) {
@@ -45,17 +181,91 @@ export class AppointmentsService {
       where: { id: dto.doctorId },
       include: {
         hospital: { select: { id: true, name: true } },
-        user: {
-          include: {
-            hospitalStaff: { select: { firstName: true, lastName: true } },
-          },
-        },
+        user: { select: doctorUserSelect },
       },
     });
     if (!doctor) throw new NotFoundException('Doctor not found');
+    if (opts?.hospitalId && doctor.hospitalId !== opts.hospitalId) {
+      throw new ForbiddenException('Doctor does not belong to your hospital');
+    }
+
+    // ── Slot enforcement ────────────────────────────────────────────────────
+    // Booking used to accept any future datetime and only rejected an exact
+    // duplicate, so 03:00 on a Sunday was bookable and times could be offset by
+    // minutes to dodge the conflict check. A slot must now fall inside one of
+    // the doctor's shifts, on the 30-minute grid the slots endpoint publishes.
+    const dayOfWeek = date.getDay();
+    const shifts = await this.prisma.doctorSchedule.findMany({
+      where: { doctorId: dto.doctorId, dayOfWeek },
+      select: { startTime: true, endTime: true },
+    });
+
+    if (shifts.length === 0) {
+      throw new BadRequestException(
+        'This doctor does not see patients on that day. Please choose another day.',
+      );
+    }
+
+    const requestedTime = format(date, 'HH:mm');
+    const inShift = shifts.some(
+      (shift) =>
+        requestedTime >= shift.startTime && requestedTime < shift.endTime,
+    );
+    const onGrid = date.getMinutes() % 30 === 0 && date.getSeconds() === 0;
+
+    if (!inShift || !onGrid) {
+      const windows = shifts
+        .map((shift) => `${shift.startTime}–${shift.endTime}`)
+        .join(', ');
+      throw new BadRequestException(
+        `That time is not one of the doctor's slots. Available windows: ${windows}, every 30 minutes.`,
+      );
+    }
+
+    // Same-day, same-time duplicate at minute precision. The exact-timestamp
+    // check inside the transaction stays as the atomic guard.
+    const sameDay = await this.prisma.appointment.findMany({
+      where: {
+        doctorId: dto.doctorId,
+        date: { gte: startOfDay(date), lte: endOfDay(date) },
+        status: { not: AppointmentStatus.CANCELLED },
+      },
+      select: { date: true },
+    });
+    if (
+      sameDay.some(
+        (appointment) => format(appointment.date, 'HH:mm') === requestedTime,
+      )
+    ) {
+      throw new ConflictException(
+        'This time slot is already booked. Please choose a different time.',
+      );
+    }
 
     const appointment = await this.prisma.$transaction(
       async (tx) => {
+        if (claim) {
+          // Claim first: a parallel twin blocks here on the unique index until we
+          // commit (then gets P2002 and replays) or roll back (then proceeds).
+          await tx.appointmentIdempotencyKey.deleteMany({
+            where: {
+              userId: claim.claimUserId,
+              key: claim.key,
+              createdAt: { lt: new Date(Date.now() - IDEMPOTENCY_WINDOW_MS) },
+            },
+          });
+          await tx.appointmentIdempotencyKey.create({
+            data: {
+              userId: claim.claimUserId,
+              key: claim.key,
+              requestHash: claim.requestHash,
+            },
+          });
+        }
+        // The row lock below locks nothing when the slot is still free, so two
+        // parallel bookings of the same free slot could both pass. Serialise per
+        // (doctor, slot) for the length of this transaction.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${dto.doctorId}), hashtext(${date.toISOString()}))`;
         const conflicts = await tx.$queryRaw<{ id: string }[]>`
           SELECT id FROM appointments
           WHERE "doctorId" = ${dto.doctorId}
@@ -70,7 +280,7 @@ export class AppointmentsService {
           );
         }
 
-        return tx.appointment.create({
+        const created = await tx.appointment.create({
           data: {
             patientId: patient.id,
             doctorId: dto.doctorId,
@@ -83,22 +293,17 @@ export class AppointmentsService {
                 ? AppointmentType.ONLINE
                 : AppointmentType.IN_PERSON,
           },
-          include: {
-            doctor: {
-              include: {
-                user: {
-                  include: {
-                    hospitalStaff: {
-                      select: { firstName: true, lastName: true },
-                    },
-                  },
-                },
-              },
-            },
-            hospital: { select: { name: true, address: true } },
-            patient: { select: { firstName: true, lastName: true } },
-          },
+          include: this.bookedInclude,
         });
+        if (claim) {
+          await tx.appointmentIdempotencyKey.update({
+            where: {
+              userId_key: { userId: claim.claimUserId, key: claim.key },
+            },
+            data: { appointmentId: created.id },
+          });
+        }
+        return created;
       },
       { timeout: 30000 },
     );
@@ -107,7 +312,7 @@ export class AppointmentsService {
       const staffName = appointment.doctor.user.hospitalStaff;
       const doctorName = staffName
         ? `Dr. ${staffName.firstName} ${staffName.lastName}`
-        : 'Your doctor';
+        : 'your doctor'; // lowercase: it is used mid-sentence ("with your doctor")
 
       const patientUser = await this.prisma.user.findUnique({
         where: { id: patient.userId },
@@ -166,10 +371,7 @@ export class AppointmentsService {
       console.error('Failed to send appointment confirmation:', error);
     }
 
-    return {
-      message: 'Appointment booked successfully.',
-      appointment,
-    };
+    return this.bookedResponse(appointment, !!opts?.hospitalId);
   }
 
   // ========================================
@@ -182,11 +384,13 @@ export class AppointmentsService {
       });
       if (!patient) throw new ForbiddenException('Patient profile not found');
 
-      return this.prisma.appointment.findMany({
-        where: { patientId: patient.id },
-        include: appointmentInclude,
-        orderBy: { date: 'asc' },
-      });
+      return (
+        await this.prisma.appointment.findMany({
+          where: { patientId: patient.id },
+          include: appointmentInclude,
+          orderBy: { date: 'asc' },
+        })
+      ).map(withoutDoctorPrivate);
     }
 
     if (role === 'DOCTOR') {
@@ -366,7 +570,9 @@ export class AppointmentsService {
     }
 
     const totalAmount = lineItems.reduce((sum, item) => sum + item.subtotal, 0);
-    const coveragePct = appointment.patient.insuranceCoverage ?? 0;
+    const coveragePct = normalizeCoveragePct(
+      appointment.patient.insuranceCoverage,
+    );
     const hasInsurance =
       coveragePct > 0 && !!appointment.patient.insuranceProvider;
     const insuranceCoveredAmount = hasInsurance
@@ -400,6 +606,19 @@ export class AppointmentsService {
       },
       { timeout: 30000 },
     );
+
+    // The invoice is committed: let the claims listener create the insurance
+    // claim (insured patients only; the listener is idempotent per invoice).
+    // A claim failure must never fail an already-completed consultation.
+    if (invoice.insuranceCovered) {
+      try {
+        await this.eventEmitter.emitAsync(APP_EVENTS.INVOICE_CREATED, {
+          invoiceId: invoice.id,
+        });
+      } catch (error) {
+        console.error('Failed to dispatch insurance claim:', error);
+      }
+    }
 
     try {
       await this.notificationsService.create({
@@ -458,11 +677,13 @@ export class AppointmentsService {
       throw new BadRequestException('Cannot cancel a completed appointment');
     }
 
-    return this.prisma.appointment.update({
-      where: { id },
-      data: { status: AppointmentStatus.CANCELLED },
-      include: appointmentInclude,
-    });
+    return withoutDoctorPrivate(
+      await this.prisma.appointment.update({
+        where: { id },
+        data: { status: AppointmentStatus.CANCELLED },
+        include: appointmentInclude,
+      }),
+    );
   }
 
   // ========================================
@@ -709,7 +930,7 @@ export class AppointmentsService {
   // ========================================
   // GET TELEMEDICINE ROOM CONFIG
   // ========================================
-  async getTelemedicineRoom(id: string, userId?: string, role?: string) {
+  async getTelemedicineRoom(id: string, userId: string, role: string) {
     const appointment = await this.prisma.appointment.findUnique({
       where: { id },
       include: {
@@ -720,8 +941,8 @@ export class AppointmentsService {
 
     if (!appointment) throw new NotFoundException('Appointment not found');
 
-    // Access control: only the patient, the doctor, or hospital/super admin can access (when authenticated)
-    if (userId && role) {
+    // Access control: only the patient, the doctor, or hospital/super admin can access
+    {
       if (role === 'PATIENT') {
         const patient = await this.prisma.patient.findUnique({
           where: { userId },
@@ -762,11 +983,41 @@ export class AppointmentsService {
   // ========================================
   // LOG TELEMEDICINE SESSION & CALCULATE DURATION
   // ========================================
-  async logConsultationSession(id: string, dto: ConsultationSessionDto) {
+  async logConsultationSession(
+    id: string,
+    dto: ConsultationSessionDto,
+    callerId: string,
+    callerRole: string,
+  ) {
     const appointment = await this.prisma.appointment.findUnique({
       where: { id },
     });
     if (!appointment) throw new NotFoundException('Appointment not found');
+
+    // Identity comes from the token, never from the body: only the
+    // appointment's own patient or doctor may log a join/leave.
+    if (callerRole === 'PATIENT') {
+      const patient = await this.prisma.patient.findUnique({
+        where: { userId: callerId },
+      });
+      if (appointment.patientId !== patient?.id) {
+        throw new ForbiddenException('Access denied');
+      }
+    } else if (callerRole === 'DOCTOR') {
+      const doctor = await this.prisma.doctor.findUnique({
+        where: { userId: callerId },
+      });
+      if (appointment.doctorId !== doctor?.id) {
+        throw new ForbiddenException('Access denied');
+      }
+    } else {
+      throw new ForbiddenException('Access denied');
+    }
+    dto = {
+      ...dto,
+      userId: callerId,
+      role: callerRole as 'DOCTOR' | 'PATIENT',
+    };
 
     // Save connection log
     await this.prisma.telemedicineSessionLog.create({
@@ -816,16 +1067,46 @@ export class AppointmentsService {
   }
 }
 
+/**
+ * What a caller may see of the doctor's login row. Never `include: true` here: the User
+ * row carries the password hash, the stored refresh-token hash and verification codes,
+ * and these responses go to patients.
+ */
+/**
+ * Patients see which doctor they booked, not the doctor's licence number, phone or
+ * signature. Staff responses keep the full doctor row.
+ */
+export function withoutDoctorPrivate<T extends { doctor?: any }>(appointment: T): T {
+  if (!appointment.doctor) return appointment;
+  const { licenseNumber, phone, signatureUrl, ...doctor } = appointment.doctor;
+  void licenseNumber;
+  void phone;
+  void signatureUrl;
+  return { ...appointment, doctor };
+}
+
+const doctorUserSelect = {
+  id: true,
+  firstName: true,
+  lastName: true,
+  hospitalStaff: { select: { firstName: true, lastName: true } },
+} as const;
+
 const appointmentInclude = {
-  patient: { select: { firstName: true, lastName: true, phone: true } },
+  patient: {
+    select: {
+      firstName: true,
+      lastName: true,
+      phone: true,
+      gender: true,
+      dateOfBirth: true,
+    },
+  },
   doctor: {
     include: {
-      user: {
-        include: {
-          hospitalStaff: { select: { firstName: true, lastName: true } },
-        },
-      },
+      user: { select: doctorUserSelect },
     },
   },
   hospital: { select: { id: true, name: true, address: true } },
+  triageVitals: true,
 };

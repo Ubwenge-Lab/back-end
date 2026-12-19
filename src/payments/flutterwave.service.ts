@@ -58,6 +58,8 @@ export class FlutterwaveService implements OnModuleInit {
 
   async initializePayment(data: {
     orderId: string;
+    /** Server-generated, stored on the Payment before the charge (Daybreak C3). */
+    txRef: string;
     amount: number;
     customerEmail: string;
     customerName: string;
@@ -75,7 +77,7 @@ export class FlutterwaveService implements OnModuleInit {
     }
 
     const payload = {
-      tx_ref: `${data.orderId}-${Date.now()}`,
+      tx_ref: data.txRef,
       amount: data.amount,
       currency: 'RWF',
       redirect_url: `${this.configService.get('FRONTEND_URL')}/patient/orders/${data.orderId}`,
@@ -114,7 +116,19 @@ export class FlutterwaveService implements OnModuleInit {
   // VERIFY PAYMENT
   // ========================================
 
-  async verifyPayment(transactionId: string) {
+  async verifyPayment(
+    transactionId: string,
+    /**
+     * Mock mode only (local dev, no real provider): echo the payment's own
+     * expectations so the happy path stays testable. Ignored for real calls.
+     */
+    mockEcho?: {
+      tx_ref?: string | null;
+      amount?: number | string;
+      currency?: string;
+      email?: string | null;
+    },
+  ) {
     if (this.secretKey?.includes('your-secret-key')) {
       return {
         status: 'success',
@@ -122,10 +136,11 @@ export class FlutterwaveService implements OnModuleInit {
         data: {
           status: 'successful',
           id: Number(transactionId) || 123456,
-          tx_ref: `mock-tx-ref-${transactionId}`,
+          tx_ref: mockEcho?.tx_ref ?? `mock-tx-ref-${transactionId}`,
           flw_ref: `mock-flw-ref-${transactionId}`,
-          amount: 1000,
-          currency: 'RWF',
+          amount: mockEcho?.amount ?? 1000,
+          currency: mockEcho?.currency ?? 'RWF',
+          customer: { email: mockEcho?.email },
         },
       };
     }
@@ -156,6 +171,8 @@ export class FlutterwaveService implements OnModuleInit {
 
   async chargeMobileMoney(data: {
     orderId: string;
+    /** Server-generated, stored on the Payment before the charge (Daybreak C3). */
+    txRef: string;
     amount: number;
     phoneNumber: string;
     provider: 'MTN' | 'AIRTEL';
@@ -178,7 +195,7 @@ export class FlutterwaveService implements OnModuleInit {
     }
 
     const payload = {
-      tx_ref: `${data.orderId}-${Date.now()}`,
+      tx_ref: data.txRef,
       amount: data.amount,
       currency: 'RWF',
       email: data.customerEmail,
@@ -220,7 +237,7 @@ export class FlutterwaveService implements OnModuleInit {
         message: 'Mock OTP validated successfully',
         data: {
           status: 'successful',
-          id: 123456,
+          id: `mock-tx-${data.flw_ref}`,
           tx_ref: data.flw_ref.replace('mock-flw-ref-', ''),
           flw_ref: data.flw_ref,
           amount: 1000,

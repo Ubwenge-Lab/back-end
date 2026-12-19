@@ -20,6 +20,7 @@ import { Role } from '../common/constants/role.enum';
 import { MtnCallbackDto } from './dto/mtn-callback.dto';
 import { HospitalPaymentWebhookDto } from './dto/hospital-payment-webhook.dto';
 import { Public } from '../auth/decorators/public.decorator';
+import { WebhookAuthGuard } from '../prescriptions/guards/webhook-auth.guard';
 import {
   InitiatePaymentDto,
   VerifyPaymentDto,
@@ -46,15 +47,15 @@ export class PaymentsController {
   @Post('verify')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Verify payment' })
-  verifyPayment(@Body() dto: VerifyPaymentDto) {
-    return this.paymentsService.verifyPayment(dto);
+  verifyPayment(@Body() dto: VerifyPaymentDto, @Req() req) {
+    return this.paymentsService.verifyPayment(dto, req.user.sub);
   }
 
   @Post('validate-otp')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Validate mobile money OTP' })
-  validateOTP(@Body() dto: MobileMoneyPaymentDto) {
-    return this.paymentsService.validateOTP(dto.paymentId, dto.otp);
+  validateOTP(@Body() dto: MobileMoneyPaymentDto, @Req() req) {
+    return this.paymentsService.validateOTP(dto.paymentId, dto.otp, req.user.sub);
   }
 
   @Get('verify/:orderId')
@@ -69,14 +70,17 @@ export class PaymentsController {
     return this.paymentsService.getRecentSuccessfulPayments();
   }
 
+  // Daybreak C3: provider callbacks are public to JWT but must prove they come
+  // from the provider (shared secret or HMAC; fails closed if unconfigured).
   @Public()
+  @UseGuards(WebhookAuthGuard)
   @Post('webhook/mtn')
   async handleMtnWebhook(@Body() data: MtnCallbackDto) {
-    console.log('Received MTN Webhook:', data);
     return this.paymentsService.processMtnPayment(data);
   }
 
   @Public()
+  @UseGuards(WebhookAuthGuard)
   @Post('webhook/hospital')
   @ApiOperation({ summary: 'Mock hospital invoice payment webhook' })
   async handleHospitalWebhook(@Body() data: HospitalPaymentWebhookDto) {
@@ -102,13 +106,24 @@ export class PaymentsController {
 
 
   @Post('checkout-session')
+  @Roles(
+    Role.PATIENT,
+    Role.RECEPTIONIST,
+    Role.CASHIER,
+    Role.HOSPITAL_ADMIN,
+    Role.SUPER_ADMIN,
+  )
   @HttpCode(HttpStatus.CREATED)
-  createSession(@Body() dto: CreateCheckoutSessionDto) {
-    return this.paymentsService.createCheckoutSession(dto);
+  createSession(@Body() dto: CreateCheckoutSessionDto, @Req() req: any) {
+    return this.paymentsService.createCheckoutSession(dto, {
+      userId: req.user.sub,
+      role: req.user.role,
+    });
   }
 
   @Post('webhook/mock-callback')
   @Public()
+  @UseGuards(WebhookAuthGuard)
   @HttpCode(HttpStatus.OK)
   handleCallback(@Body() dto: MockWebhookDto) {
     return this.paymentsService.handleMockWebhookCallback(dto);

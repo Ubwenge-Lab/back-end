@@ -6,6 +6,7 @@ import {
   IsString,
   IsUUID,
 } from 'class-validator';
+import { Matches } from 'class-validator';
 
 export class BookAppointmentDto {
   @ApiProperty({ example: 'uuid-of-doctor' })
@@ -33,4 +34,10 @@ export class BookAppointmentDto {
   @IsOptional()
   @IsString()
   type?: 'ONLINE' | 'IN_PERSON';
+}
+
+export class ReceptionistBookAppointmentDto extends BookAppointmentDto {
+  @ApiProperty({ example: 'uuid-of-patient' })
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, { message: 'patientId must be a UUID' })
+  patientId: string;
 }

@@ -1,0 +1,74 @@
+# Security notes: decisions and known residual risks
+
+Last reviewed: 14 Dec 2026. Each entry says what the behaviour is, why it was accepted or left alone, and what to do about it.
+
+## 1. Logout does not revoke the access token (accepted risk, 15 minutes)
+
+**Behaviour.** `POST /auth/logout` clears the stored refresh token (`user.refreshToken = null`). The access token already issued stays valid until it expires (`JWT_EXPIRATION`, 15m in staging and CI). Within that window a copied access token still works.
+
+**Decision.** Accepted. We checked the options and none is both safe and small:
+
+- Bumping `tokenVersion` on logout would revoke the access token, but it also signs the user out of every other device (the version check covers all of the user's tokens). Rejected: logging out on a phone must not log out the web session.
+- A per-token denylist (jti) would revoke exactly one token, but needs a shared store checked on every request. Explicitly out of scope: no global denylist.
+- Shortening `JWT_EXPIRATION` shrinks the window but increases refresh traffic; it is a config choice, not a code change, and can be made later if the risk is judged too high.
+
+What does revoke everything today: password change, password reset and staff deactivation bump `tokenVersion`, clear the refresh token and (for password change) drop the user's notification sockets. The branch manager temp-to-permanent password change now does the same.
+
+Note on refresh tokens: only one refresh token hash is stored per user, so signing in on a second device replaces the first device's refresh token. A user is therefore already effectively limited to one refreshable session; the 15 minute access token is the only thing that outlives logout.
+
+**Recommendation if the window must close.** Add a short-lived per-session id to the token and check it, or lower `JWT_EXPIRATION`. Revisit if sessions ever need to be killed individually (for example a "sign out this device" screen).
+
+## 2. CORS allows any `*.vercel.app` origin with credentials (not changed)
+
+**Behaviour.** `src/main.ts` enables CORS with `credentials: true` and the origin allow-list includes the regex `/^https:\/\/.*\.vercel\.app$/`, in addition to `FRONTEND_URL` and `http://localhost:3000`.
+
+**Risk.** Anyone can deploy a site on `*.vercel.app`. A page on such a domain is an allowed origin, so a browser will let it make credentialed cross-origin calls to the API and read the responses. Authentication here is a bearer token in the `Authorization` header (not a cookie), which limits the damage: a hostile page cannot ride a victim's session unless it also obtains the token (for example via XSS or a phishing page that asks for a login). It does let a hostile site call the API from a victim's browser with a token the victim typed into it, and it widens the surface for any future cookie-based auth.
+
+**Recommended fix.** Remove the wildcard regex and list the exact frontend origins in `FRONTEND_URL` (comma separated), including the specific Vercel production and preview URLs that are really used. If previews must be allowed, restrict the regex to the project's own pattern (for example `^https://e-vuze-[a-z0-9-]+-<team>\.vercel\.app$`) instead of any subdomain.
+
+**Why it was not changed.** The set of origins used by production and preview deployments cannot be verified from this repository, and removing the regex could break the live frontend. Change it together with someone who can confirm the deployed origins, and test on staging first.
+
+## 3. Other known residual risks
+
+- **Default super admin password in source.** `AuthService.login` compares the super admin password with `SUPER_ADMIN_PASSWORD`, falling back to a hard-coded default string, only to set `requiresPasswordChange`. It does not grant access by itself, but the default value is public in the repository. Make sure `SUPER_ADMIN_PASSWORD` is set (and the seeded account changed) in every shared environment, and drop the fallback.
+- **Swagger UI at `/api/docs`.** It is registered unconditionally in `src/main.ts`, so it is also served in production. It exposes the API surface, not data. Consider disabling it in production or putting it behind auth.
+- **Payment status writers.** Several code paths mark a hospital invoice PAID (cashier mark-paid, the secured hospital payment webhook). Only the mock checkout callback and claim reconciliation understand the insurer/patient split. Real payment providers, when added, must reuse `isPatientShareSettled` (`src/common/utils/hospital-settlement.util.ts`).
+- **OTP and contact-change codes in logs.** `OTP_DEV_LOG=true` writes one-time codes to the logs. Boot validation rejects it in staging and production, and the OTP service and profile service each refuse to log it outside development and test on their own.
+
+## 4. Rate limiting (Redis-backed, fail-open)
+
+- Default 100 requests/minute per **user id** (valid JWT) or, without one, per IP. `/auth` routes allow 5 and `/otp` routes 3 per minute per **IP + normalised email/phone** (one IP cannot lock out other accounts); a further ceiling of 15/minute per account across all IPs stops brute force by rotating IPs. Health endpoints are exempt. 429 body and `Retry-After` header are unchanged.
+- Env (defaults in brackets): `THROTTLE_LIMIT` [100], `THROTTLE_TTL_MS` [60000], `THROTTLE_AUTH_LIMIT` [5], `THROTTLE_OTP_LIMIT` [3], `THROTTLE_ACCOUNT_LIMIT` [15].
+- `REDIS_URL` (optional, `redis://` or `rediss://`): counters are shared by every instance (`src/common/throttling/redis-throttler.storage.ts`, atomic Lua script). Unset: in-memory per instance.
+- If Redis is unreachable at boot or goes down, the app keeps serving and counts in memory, with one warning log per outage ("Redis unreachable"), and switches back when Redis returns. Redis being down never blocks traffic.
+- `trust proxy` is set to 1 in `src/main.ts`, so the IP is the real client address behind Render.
+
+
+## Guest medicine search (no login)
+
+`GET /api/availability/public?q=&lat=&lng=&radius=&limit=` is the only unauthenticated availability route.
+- Returns business-public facts only (name, address, phone, price, distance, `inStock`). No exact quantity, no expiry date.
+- `q` 2-60 chars, radius <= 20 km, limit <= 20. The location is used to rank that single request; it is never stored or logged (the logging interceptor does not log query strings).
+- Throttled per IP: `THROTTLE_PUBLIC_SEARCH_LIMIT` (default 30 per minute). Carrier-NAT users share an IP, so raise it if real traffic trips it.
+- The signed-in routes (`/availability`, `/availability/delivery-quote`, `PATCH /availability/location`) are unchanged and still PATIENT-only.
+
+
+## Sessions per device
+
+Each sign-in creates a row in `auth_sessions`; both tokens carry its id (`sid`).
+- Signing in on a second device no longer signs out the first (the old model kept one refresh token per user).
+- `POST /auth/logout` deletes only the calling device's session, and that device's access token stops working immediately (the JWT strategy and the chat/notification sockets look the session up).
+- Refresh rotates the token inside the same session. The stored fingerprint is SHA-256 of the whole token; presenting an older token for that session ends the session (replay detection).
+- Changing or resetting a password still revokes every session (tokenVersion bump plus session rows deleted); the caller gets a fresh session.
+- At most 10 sessions per user (least recently used dropped); expired rows are pruned on sign-in.
+- Tokens issued before this change have no `sid` and keep working until they expire; their first refresh converts them to a session.
+- Cost: one primary-key lookup per authenticated request.
+
+## Cleanup of growth tables
+
+`GrowthCleanupService` (`src/maintenance/`) runs daily at 03:30 (server time, `@nestjs/schedule`) and deletes:
+
+- `order_idempotency_keys`, `appointment_idempotency_keys` and `scan_idempotency_keys` rows older than 24 hours (the replay windows of `POST /orders`, `POST /appointments/book` and `POST /scans`);
+- `auth_sessions` rows whose `expiresAt` is in the past.
+
+Each step is one `deleteMany` with a time predicate, so it is idempotent and safe when several API instances run it at once. It logs only the counts. A failing step is logged by error name and does not stop the other step. `run()` can also be called by hand (for example from a one-off script) to prune on demand.

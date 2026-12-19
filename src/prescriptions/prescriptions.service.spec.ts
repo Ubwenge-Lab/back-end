@@ -5,6 +5,7 @@ import { PatientsService } from '../patients/patients.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MedicationsService } from '../medications/medications.service';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { StaffService } from '../staff/staff.service';
 import { HospitalsService } from '../hospitals/hospitals.service';
 import { OrdersService } from '../orders/orders.service';
@@ -22,13 +23,14 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
   let prismaMock: any;
   let triangulationServiceMock: any;
   let notificationsServiceMock: any;
+  let emitterMock: { emitAsync: jest.Mock };
 
   beforeEach(async () => {
     prismaMock = {
       $transaction: jest.fn((cb) => cb(prismaMock)),
       $queryRaw: jest.fn().mockResolvedValue([]),
       doctor: { findUnique: jest.fn() },
-      appointment: { findUnique: jest.fn() },
+      appointment: { findUnique: jest.fn(), findFirst: jest.fn() },
       hospital: { findUnique: jest.fn() },
       prescription: {
         findUnique: jest.fn(),
@@ -58,11 +60,14 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       order: { create: jest.fn() },
+      patient: { findUnique: jest.fn() },
+      insuranceClaim: { updateMany: jest.fn() },
     };
 
     triangulationServiceMock = {
       getNearbyPharmacies: jest.fn(),
     };
+    emitterMock = { emitAsync: jest.fn().mockResolvedValue([]) };
 
     notificationsServiceMock = {
       create: jest.fn().mockResolvedValue(true),
@@ -80,6 +85,7 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
         { provide: HospitalsService, useValue: {} },
         { provide: OrdersService, useValue: {} },
         { provide: TriangulationService, useValue: triangulationServiceMock },
+        { provide: EventEmitter2, useValue: emitterMock },
       ],
     }).compile();
 
@@ -198,11 +204,24 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
       prismaMock.doctor.findUnique.mockResolvedValue({
         id: 'doc-1',
         licenseNumber: 'LIC123',
+        hospitalId: 'hospital-1',
       });
-      prismaMock.appointment.findUnique.mockResolvedValue({
-        id: 'appointment-1',
-        diagnosisSummary: 'Flu',
-      });
+      // Honours the caller-scope in `where`, like the real query does.
+      prismaMock.appointment.findFirst.mockImplementation(
+        async ({ where }: any) => {
+          const appt = {
+            id: 'appointment-1',
+            doctorId: 'doc-1',
+            patientId: 'patient-1',
+            hospitalId: 'hospital-1',
+            status: 'READY_FOR_DOCTOR',
+            diagnosisSummary: 'Flu',
+          };
+          return where.id === appt.id && where.doctorId === appt.doctorId
+            ? appt
+            : null;
+        },
+      );
       prismaMock.hospital.findUnique.mockResolvedValue({
         id: 'hospital-1',
         latitude: -1.94,
@@ -247,6 +266,112 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
       });
       expect(response.summary.hospitalDispensed).toBe(1);
       expect(response.summary.routedToPharmacy).toBe(0);
+    });
+
+    describe('insurance claim for the encounter invoice', () => {
+      const stockAndMed = () => {
+        prismaMock.hospitalDrugStock.findMany.mockResolvedValue([
+          {
+            drugId: 'drug-1',
+            hospitalId: 'hospital-1',
+            quantity: 20,
+            unitPrice: 500,
+            drug: { brandName: 'Amoxicillin', genericName: 'Amoxicillin' },
+          },
+        ]);
+        prismaMock.prescriptionMedication.create.mockResolvedValue({
+          id: 'pm-1',
+          isHospitalMed: true,
+        });
+      };
+
+      it('new invoice for an insured patient is INSURANCE_PENDING and emits invoice.created once', async () => {
+        stockAndMed();
+        prismaMock.hospitalInvoice.findUnique.mockResolvedValue(null);
+        prismaMock.patient.findUnique.mockResolvedValue({
+          insuranceProvider: 'RSSB',
+          insuranceCoverage: 80,
+        });
+        prismaMock.hospitalInvoice.create.mockResolvedValue({
+          id: 'inv-new',
+          insuranceCovered: true,
+        });
+
+        await service.emitHospitalDigitalPrescription(doctorUserId, dto as any);
+
+        expect(prismaMock.hospitalInvoice.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            insuranceCovered: true,
+            paymentStatus: 'INSURANCE_PENDING',
+          }),
+        });
+        expect(emitterMock.emitAsync).toHaveBeenCalledTimes(1);
+        expect(emitterMock.emitAsync).toHaveBeenCalledWith('invoice.created', {
+          invoiceId: 'inv-new',
+        });
+      });
+
+      it('new invoice for a cash patient stays UNPAID and emits nothing', async () => {
+        stockAndMed();
+        prismaMock.hospitalInvoice.findUnique.mockResolvedValue(null);
+        prismaMock.patient.findUnique.mockResolvedValue({
+          insuranceProvider: null,
+          insuranceCoverage: 0,
+        });
+        prismaMock.hospitalInvoice.create.mockResolvedValue({
+          id: 'inv-new',
+          insuranceCovered: false,
+        });
+
+        await service.emitHospitalDigitalPrescription(doctorUserId, dto as any);
+
+        expect(prismaMock.hospitalInvoice.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            insuranceCovered: false,
+            paymentStatus: 'UNPAID',
+          }),
+        });
+        expect(emitterMock.emitAsync).not.toHaveBeenCalled();
+      });
+
+      it('an existing insured invoice is not re-emitted; its open claim amount follows the new total', async () => {
+        stockAndMed();
+        prismaMock.hospitalInvoice.findUnique.mockResolvedValue({
+          id: 'inv-1',
+          totalAmount: 10000,
+          insuranceCovered: true,
+          patient: { insuranceCoverage: 80 },
+          insuranceClaim: { id: 'claim-1', status: 'PENDING' },
+        });
+
+        await service.emitHospitalDigitalPrescription(doctorUserId, dto as any);
+
+        expect(emitterMock.emitAsync).not.toHaveBeenCalled();
+        expect(prismaMock.insuranceClaim.updateMany).toHaveBeenCalledWith({
+          where: { id: 'claim-1', status: 'PENDING' },
+          data: { claimAmount: 8000 },
+        });
+      });
+
+      it('a claim dispatch failure never fails the prescription', async () => {
+        stockAndMed();
+        prismaMock.hospitalInvoice.findUnique.mockResolvedValue(null);
+        prismaMock.patient.findUnique.mockResolvedValue({
+          insuranceProvider: 'RSSB',
+          insuranceCoverage: 80,
+        });
+        prismaMock.hospitalInvoice.create.mockResolvedValue({
+          id: 'inv-new',
+          insuranceCovered: true,
+        });
+        emitterMock.emitAsync.mockRejectedValue(new Error('boom'));
+
+        const res = await service.emitHospitalDigitalPrescription(
+          doctorUserId,
+          dto as any,
+        );
+        expect(res.summary.totalDrugs).toBe(1);
+      });
     });
 
     it('should route to 10km external pharmacy when hospital stock is out-of-stock', async () => {
@@ -305,6 +430,125 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
         }),
       );
       expect(response.summary.routedToPharmacy).toBe(1);
+    });
+
+    // ---- Daybreak C1: cross-hospital prescription forgery -----------------
+    describe('C1 encounter binding', () => {
+      const expectNoMutations = () => {
+        expect(prismaMock.prescription.create).not.toHaveBeenCalled();
+        expect(prismaMock.hospitalDrugStock.update).not.toHaveBeenCalled();
+        expect(prismaMock.hospitalInvoice.create).not.toHaveBeenCalled();
+        expect(prismaMock.hospitalInvoiceItem.create).not.toHaveBeenCalled();
+        expect(prismaMock.prescriptionMedication.create).not.toHaveBeenCalled();
+      };
+
+      it('403s when the appointment belongs to another doctor/hospital (Hospital A doctor -> Hospital B encounter)', async () => {
+        await expect(
+          service.emitHospitalDigitalPrescription('doc-user-1', {
+            ...dto,
+            hospitalId: 'hospital-B',
+            patientId: 'patient-B',
+            appointmentId: 'appointment-B',
+          } as any),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expectNoMutations();
+      });
+
+      it('scopes the appointment lookup to the calling doctor', async () => {
+        await service
+          .emitHospitalDigitalPrescription('doc-user-1', {
+            ...dto,
+            appointmentId: 'appointment-B',
+          } as any)
+          .catch(() => undefined);
+        expect(prismaMock.appointment.findFirst).toHaveBeenCalledWith({
+          where: { id: 'appointment-B', doctorId: 'doc-1' },
+        });
+      });
+
+      it('403s when the doctor and the encounter are in different hospitals', async () => {
+        prismaMock.doctor.findUnique.mockResolvedValue({
+          id: 'doc-1',
+          licenseNumber: 'LIC123',
+          hospitalId: 'hospital-A',
+        });
+        await expect(
+          service.emitHospitalDigitalPrescription(doctorUserId, dto as any),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expectNoMutations();
+      });
+
+      it('403s when a supplied patientId does not match the encounter', async () => {
+        await expect(
+          service.emitHospitalDigitalPrescription(doctorUserId, {
+            ...dto,
+            patientId: 'someone-elses-patient',
+          } as any),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expectNoMutations();
+      });
+
+      it('403s when a supplied hospitalId does not match the encounter', async () => {
+        await expect(
+          service.emitHospitalDigitalPrescription(doctorUserId, {
+            ...dto,
+            hospitalId: 'hospital-B',
+          } as any),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expectNoMutations();
+      });
+
+      it.each(['CANCELLED', 'NO_SHOW'])(
+        '403s for a %s encounter',
+        async (status) => {
+          prismaMock.appointment.findFirst.mockResolvedValue({
+            id: 'appointment-1',
+            doctorId: 'doc-1',
+            patientId: 'patient-1',
+            hospitalId: 'hospital-1',
+            status,
+          });
+          await expect(
+            service.emitHospitalDigitalPrescription(doctorUserId, dto as any),
+          ).rejects.toBeInstanceOf(ForbiddenException);
+          expectNoMutations();
+        },
+      );
+
+      it('derives patient and hospital from the encounter when the body omits them', async () => {
+        prismaMock.hospitalDrugStock.findMany.mockResolvedValue([]);
+        prismaMock.prescriptionMedication.create.mockResolvedValue({
+          id: 'pm-3',
+          isHospitalMed: false,
+        });
+        const { patientId, hospitalId, ...bare } = dto;
+        await service.emitHospitalDigitalPrescription(doctorUserId, bare as any);
+        expect(prismaMock.prescription.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            patientId: 'patient-1',
+            hospitalId: 'hospital-1',
+            doctorId: 'doc-1',
+          }),
+        });
+        expect(prismaMock.hospitalDrugStock.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { hospitalId: 'hospital-1' } }),
+        );
+      });
+
+      it("stores the doctor's diagnosis from the request when provided", async () => {
+        prismaMock.hospitalDrugStock.findMany.mockResolvedValue([]);
+        prismaMock.prescriptionMedication.create.mockResolvedValue({
+          id: 'pm-4',
+          isHospitalMed: false,
+        });
+        await service.emitHospitalDigitalPrescription(doctorUserId, {
+          ...dto,
+          diagnosis: '  Hypertension ',
+        } as any);
+        expect(prismaMock.prescription.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ diagnosis: 'Hypertension' }),
+        });
+      });
     });
   });
 
@@ -650,6 +894,7 @@ describe('PrescriptionsService', () => {
         { provide: HospitalsService, useValue: {} },
         { provide: OrdersService, useValue: ordersService },
         { provide: TriangulationService, useValue: {} },
+        { provide: EventEmitter2, useValue: { emitAsync: jest.fn() } },
       ],
     }).compile();
 

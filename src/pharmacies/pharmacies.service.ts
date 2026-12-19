@@ -10,7 +10,11 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdatePharmacyDto } from './dto/update-pharmacy.dto';
 import { EmailService } from '../notifications/email.service';
-import { toPharmacyLocationDto } from './utils/pharmacy.mapper';
+import {
+  getPharmacyStatus,
+  toPharmacyLocationDto,
+} from './utils/pharmacy.mapper';
+import { PublicBranchLocationDto } from './dto/public-branch-location.dto';
 import { getDistrict } from '../triangulation/triangulation.helpers';
 
 @Injectable()
@@ -196,6 +200,127 @@ export class PharmaciesService {
       revenueByBranch,
       inventoryDistribution,
       alerts,
+    };
+  }
+
+
+  // ========================================
+  // TODAY — one call for the owner's home
+  // ========================================
+
+  /**
+   * Everything the owner's dashboard shows for today, in one round-trip:
+   * the day's orders (with patient and payment method), the payment mix,
+   * per-branch totals and the stock state.
+   *
+   * Payment mix is aggregated here rather than in the client because the
+   * client only ever receives the orders it asked for; a mix computed from
+   * one page of a list is a lie as soon as there are more than 20 orders.
+   */
+  async getToday(userId: string) {
+    const pharmacy = await this.findByUserId(userId);
+
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+
+    const [orders, branches, stock] = await Promise.all([
+      this.prisma.order.findMany({
+        where: { pharmacyId: pharmacy.id, createdAt: { gte: start, lt: end } },
+        select: {
+          id: true,
+          orderNumber: true,
+          status: true,
+          total: true,
+          paymentMethod: true,
+          branchId: true,
+          createdAt: true,
+          type: true,
+          patient: { select: { firstName: true, lastName: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.branch.findMany({
+        where: { pharmacyId: pharmacy.id },
+        select: { id: true, name: true },
+      }),
+      this.prisma.medication.findMany({
+        where: { pharmacyId: pharmacy.id },
+        select: { id: true, name: true, quantity: true, lowStockThreshold: true, branchId: true },
+      }),
+    ]);
+
+    const settled = orders.filter((o) => o.status === 'COMPLETED');
+    const revenue = settled.reduce((sum, o) => sum + Number(o.total ?? 0), 0);
+
+    const byStatus = orders.reduce<Record<string, number>>((acc, o) => {
+      acc[o.status] = (acc[o.status] ?? 0) + 1;
+      return acc;
+    }, {});
+
+    // payment mix — only settled orders move money
+    const mixMap = new Map<string, { method: string; count: number; amount: number }>();
+    for (const order of settled) {
+      const method = order.paymentMethod ?? 'UNRECORDED';
+      const row = mixMap.get(method) ?? { method, count: 0, amount: 0 };
+      row.count += 1;
+      row.amount += Number(order.total ?? 0);
+      mixMap.set(method, row);
+    }
+    const paymentMix = [...mixMap.values()].sort((a, b) => b.amount - a.amount);
+
+    const branchRows = branches.map((branch) => {
+      const branchOrders = orders.filter((o) => o.branchId === branch.id);
+      return {
+        id: branch.id,
+        name: branch.name,
+        orders: branchOrders.length,
+        revenue: branchOrders
+          .filter((o) => o.status === 'COMPLETED')
+          .reduce((sum, o) => sum + Number(o.total ?? 0), 0),
+      };
+    });
+
+    const zeroStock = stock.filter((m) => m.quantity <= 0);
+    const lowStock = stock.filter((m) => m.quantity > 0 && m.quantity <= m.lowStockThreshold);
+
+    return {
+      date: start.toISOString(),
+      pharmacy: { id: pharmacy.id, name: pharmacy.name, branches: branches.length },
+      orders: {
+        total: orders.length,
+        settled: settled.length,
+        waiting: orders.filter((o) => !['COMPLETED', 'CANCELLED'].includes(o.status)).length,
+        cancelled: byStatus.CANCELLED ?? 0,
+        revenue,
+        averageBasket: settled.length ? revenue / settled.length : 0,
+        byStatus,
+      },
+      paymentMix,
+      branches: branchRows,
+      stock: {
+        lines: stock.length,
+        healthy: stock.length - zeroStock.length - lowStock.length,
+        zero: zeroStock.length,
+        low: lowStock.length,
+        zeroLines: zeroStock.slice(0, 6).map((m) => ({
+          id: m.id,
+          name: m.name,
+          quantity: m.quantity,
+          threshold: m.lowStockThreshold,
+        })),
+      },
+      recent: orders.slice(0, 20).map((o) => ({
+        id: o.id,
+        orderNumber: o.orderNumber,
+        status: o.status,
+        total: Number(o.total ?? 0),
+        paymentMethod: o.paymentMethod,
+        type: o.type,
+        createdAt: o.createdAt,
+        branchId: o.branchId,
+        patient: o.patient ? `${o.patient.firstName ?? ''} ${o.patient.lastName ?? ''}`.trim() : null,
+      })),
     };
   }
 
@@ -1078,6 +1203,59 @@ export class PharmaciesService {
 
     return all;
   }
+
+  /**
+   * Guest map: approved, active branches with coordinates. Public fields only
+   * (no pharmacy/owner ids, licence fields, stock counts or staff).
+   */
+  async getPublicBranchLocations(): Promise<PublicBranchLocationDto[]> {
+    const dayOfWeek = new Date()
+      .toLocaleString('en-US', { timeZone: 'Africa/Kigali', weekday: 'long' })
+      .toLowerCase();
+
+    const branches = await this.prisma.branch.findMany({
+      where: {
+        isActive: true,
+        branchStatus: 'APPROVED',
+        latitude: { not: null },
+        longitude: { not: null },
+        pharmacy: { status: 'APPROVED', user: { isActive: true } },
+      },
+      select: {
+        id: true,
+        name: true,
+        address: true,
+        phone: true,
+        latitude: true,
+        longitude: true,
+        operatingHours: true,
+        pharmacy: { select: { name: true } },
+      },
+      orderBy: { name: 'asc' },
+      take: 1000,
+    });
+
+    return branches.map((b) => {
+      const today = b.operatingHours
+        ? (b.operatingHours as any)[dayOfWeek]
+        : null;
+      const hours =
+        today && today.open && today.close
+          ? `${today.open}-${today.close}`
+          : null;
+      return {
+        id: b.id,
+        name: `${b.pharmacy.name} - ${b.name}`,
+        address: b.address,
+        phone: b.phone || null,
+        latitude: b.latitude as number,
+        longitude: b.longitude as number,
+        status: getPharmacyStatus(hours as string),
+        hours,
+      };
+    });
+  }
+
   // ========================================
   // ADMIN&PATIENT: GET PHARMACY DETAILS (FOR MAP VIEW)
   // ========================================

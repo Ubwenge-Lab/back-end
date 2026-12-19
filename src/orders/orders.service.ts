@@ -1,10 +1,20 @@
 // backend/src/orders/orders.service.ts
 
+import { decryptDeterministic } from '../common/utils/encryption.util';
+import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
+import {
+  IDEMPOTENCY_WINDOW_MS,
+  isIdempotencyKeyConflict,
+  normalizeForFingerprint,
+  sha256Hex,
+} from '../common/idempotency/idempotency.util';
 import {
   Injectable,
+  UnprocessableEntityException,
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PatientsService } from '../patients/patients.service';
@@ -13,9 +23,30 @@ import { MedicationsService } from '../medications/medications.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StaffService } from '../staff/staff.service';
 import { CreateOrderDto, UpdateOrderStatusDto, CancelOrderDto } from './dto';
+import { FLAT_DELIVERY_FEE_RWF } from './orders.constants';
+import { obsMetrics } from '../observability/metrics';
+
+export { IDEMPOTENCY_WINDOW_MS };
+
+/** Stable fingerprint of the order request (key order and item order do not matter). */
+export function fingerprintOrderRequest(dto: CreateOrderDto): string {
+  const body: any = normalizeForFingerprint(dto);
+  if (Array.isArray(body.items)) {
+    body.items = [...body.items].sort((a: any, b: any) =>
+      String(a.medicationId).localeCompare(String(b.medicationId)),
+    );
+  }
+  return sha256Hex(JSON.stringify(body));
+}
+
+function isKeyConflict(e: any): boolean {
+  return isIdempotencyKeyConflict(e, 'order_idempotency_keys');
+}
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     private prisma: PrismaService,
     private patientsService: PatientsService,
@@ -29,7 +60,57 @@ export class OrdersService {
   // CREATE ORDER (Patient places order)
   // ========================================
 
-  async create(userId: string, dto: CreateOrderDto) {
+  getQuote(type?: string) {
+    const isDelivery = type === 'DELIVERY';
+    return {
+      type: isDelivery ? 'DELIVERY' : 'PICKUP',
+      deliveryFee: isDelivery ? FLAT_DELIVERY_FEE_RWF : 0,
+      flatDeliveryFee: FLAT_DELIVERY_FEE_RWF,
+      currency: 'RWF',
+    };
+  }
+
+  private readonly orderInclude = {
+    orderItems: { include: { medication: true } },
+    pharmacy: true,
+    prescription: true,
+  } as const;
+
+  /** Returns the original order for a live key, 422 if the body differs, null if no live claim. */
+  private async replayIfClaimed(
+    userId: string,
+    key: string,
+    requestHash: string,
+  ) {
+    const claim = await this.prisma.orderIdempotencyKey.findUnique({
+      where: { userId_key: { userId, key } },
+    });
+    if (!claim || Date.now() - claim.createdAt.getTime() > IDEMPOTENCY_WINDOW_MS) {
+      return null;
+    }
+    if (claim.requestHash !== requestHash) {
+      throw new UnprocessableEntityException(
+        'Idempotency-Key was already used with a different request body',
+      );
+    }
+    if (!claim.orderId) return null;
+    return this.prisma.order.findUnique({
+      where: { id: claim.orderId },
+      include: this.orderInclude,
+    });
+  }
+
+  async create(userId: string, dto: CreateOrderDto, idempotencyKey?: string) {
+    const requestHash = idempotencyKey ? fingerprintOrderRequest(dto) : '';
+    if (idempotencyKey) {
+      const original = await this.replayIfClaimed(
+        userId,
+        idempotencyKey,
+        requestHash,
+      );
+      if (original) return original;
+    }
+
     // Resolve patient: self-ordering patient or POS staff providing patientId
     let patient: Awaited<ReturnType<typeof this.patientsService.findByUserId>>;
     try {
@@ -70,8 +151,82 @@ export class OrdersService {
     }
 
     // Validate items and calculate subtotal
-    const order = await this.prisma.$transaction(
+    let order: Awaited<ReturnType<typeof this.createInTx>>;
+    try {
+      order = await this.createInTx(
+        userId,
+        dto,
+        patient,
+        idempotencyKey,
+        requestHash,
+      );
+    } catch (e: any) {
+      // A concurrent request with the same key committed first: the unique
+      // (userId, key) constraint is the arbiter. Return its order.
+      if (idempotencyKey && e?.code === 'P2002' && isKeyConflict(e)) {
+        const original = await this.replayIfClaimed(
+          userId,
+          idempotencyKey,
+          requestHash,
+        );
+        if (original) return original;
+      }
+      throw e;
+    }
+
+
+    // FIX: Send notifications AFTER transaction commits to avoid foreign key issues
+    // This ensures the order exists in the database before creating notifications
+    try {
+      // Send notification to pharmacy
+      await this.notificationsService.create({
+        pharmacyId: pharmacy.id,
+        orderId: order.id,
+        type: 'ORDER_PLACED',
+        title: 'New Order Received',
+        message: `New order #${order.orderNumber} from ${patient.firstName} ${patient.lastName}`,
+      });
+
+      // Send notification to patient
+      await this.notificationsService.create({
+        patientId: patient.id,
+        orderId: order.id,
+        type: 'ORDER_PLACED',
+        title: 'Order Placed Successfully',
+        message: `Your order #${order.orderNumber} has been placed and is awaiting pharmacy confirmation.`,
+      });
+    } catch (notificationError) {
+      // Log error but don't fail the order creation
+      console.error('Failed to send notifications:', notificationError);
+    }
+
+    obsMetrics.orderCreated();
+    return order;
+  }
+
+  private createInTx(
+    userId: string,
+    dto: CreateOrderDto,
+    patient: { id: string; insuranceProvider?: string | null; insuranceCoverage?: number | null },
+    idempotencyKey: string | undefined,
+    requestHash: string,
+  ) {
+    return this.prisma.$transaction(
       async (tx) => {
+        if (idempotencyKey) {
+          // Claim the key first: a concurrent twin blocks here on the unique
+          // index until we commit (then gets P2002) or roll back (then proceeds).
+          await tx.orderIdempotencyKey.deleteMany({
+            where: {
+              userId,
+              key: idempotencyKey,
+              createdAt: { lt: new Date(Date.now() - IDEMPOTENCY_WINDOW_MS) },
+            },
+          });
+          await tx.orderIdempotencyKey.create({
+            data: { userId, key: idempotencyKey, requestHash },
+          });
+        }
         let subtotal = 0;
         const orderItems: {
           medicationId: string;
@@ -151,7 +306,7 @@ export class OrdersService {
 
           // For MVP, use fixed delivery zones
           // In production, calculate based on actual coordinates
-          deliveryFee = 2000; // Fixed delivery fee for MVP
+          deliveryFee = FLAT_DELIVERY_FEE_RWF; // Fixed delivery fee for MVP
           deliveryZone = 'Zone 1';
         }
 
@@ -169,8 +324,10 @@ export class OrdersService {
             );
           }
 
-          insuranceCoverage = (subtotal * patient.insuranceCoverage) / 100;
-          patientPayment = subtotal - insuranceCoverage + deliveryFee;
+          // Coverage is clamped to [0, 100]; payable can never go negative.
+          const split = splitInsuredAmount(subtotal, patient.insuranceCoverage);
+          insuranceCoverage = split.covered;
+          patientPayment = split.patientShare + deliveryFee;
         }
 
         // Generate unique order number
@@ -209,39 +366,18 @@ export class OrdersService {
             prescription: true,
           },
         });
+        if (idempotencyKey) {
+          await tx.orderIdempotencyKey.update({
+            where: { userId_key: { userId, key: idempotencyKey } },
+            data: { orderId: createdOrder.id },
+          });
+        }
         return createdOrder;
       },
       {
         timeout: 20000, // Increased for remote Supabase latency
       },
     );
-
-    // FIX: Send notifications AFTER transaction commits to avoid foreign key issues
-    // This ensures the order exists in the database before creating notifications
-    try {
-      // Send notification to pharmacy
-      await this.notificationsService.create({
-        pharmacyId: pharmacy.id,
-        orderId: order.id,
-        type: 'ORDER_PLACED',
-        title: 'New Order Received',
-        message: `New order #${order.orderNumber} from ${patient.firstName} ${patient.lastName}`,
-      });
-
-      // Send notification to patient
-      await this.notificationsService.create({
-        patientId: patient.id,
-        orderId: order.id,
-        type: 'ORDER_PLACED',
-        title: 'Order Placed Successfully',
-        message: `Your order #${order.orderNumber} has been placed and is awaiting pharmacy confirmation.`,
-      });
-    } catch (notificationError) {
-      // Log error but don't fail the order creation
-      console.error('Failed to send notifications:', notificationError);
-    }
-
-    return order;
   }
 
   // ========================================
@@ -371,7 +507,7 @@ export class OrdersService {
       where.status = status;
     }
 
-    return this.prisma.order.findMany({
+    const orders = await this.prisma.order.findMany({
       where,
       include: {
         patient: {
@@ -390,6 +526,16 @@ export class OrdersService {
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    // The Prisma encryption extension does not decrypt nested selects, so the
+    // patient phone arrives as ciphertext. Orders are already scoped above to
+    // the caller's pharmacy / branch, so decrypting here only reveals the phone
+    // to staff of the order's own branch. Never logged.
+    return orders.map((o) =>
+      o.patient?.phone
+        ? { ...o, patient: { ...o.patient, phone: decryptDeterministic(o.patient.phone) } }
+        : o,
+    );
   }
 
   // ========================================
@@ -430,14 +576,31 @@ export class OrdersService {
     // Validate status transition
     this.validateStatusTransition(order.status as any, dto.status as any);
 
-    // Update order
-    const updated = await this.prisma.order.update({
+    // Update order: the status change is a conditional transition (only from
+    // the status we validated) and, for CANCELLED, stock is restored in the
+    // same transaction — so a repeat/concurrent request is rejected and stock
+    // is restored exactly once.
+    await this.prisma.$transaction(async (tx) => {
+      const res = await tx.order.updateMany({
+        where: { id, status: order.status as any },
+        data: {
+          status: dto.status as any,
+          cancellationReason: dto.cancellationReason,
+          cancelledAt: dto.status === 'CANCELLED' ? new Date() : undefined,
+        },
+      });
+      if (res.count !== 1) {
+        throw new BadRequestException(
+          'Order status changed concurrently; reload and retry',
+        );
+      }
+      if (dto.status === 'CANCELLED') {
+        await this.restoreOrderStock(tx, order.orderItems);
+      }
+    });
+
+    const updated = await this.prisma.order.findUniqueOrThrow({
       where: { id },
-      data: {
-        status: dto.status as any,
-        cancellationReason: dto.cancellationReason,
-        cancelledAt: dto.status === 'CANCELLED' ? new Date() : undefined,
-      },
       include: {
         patient: true,
         pharmacy: true,
@@ -448,16 +611,6 @@ export class OrdersService {
         },
       },
     });
-
-    // Restore stock if transitioning to CANCELLED
-    if (dto.status === 'CANCELLED') {
-      for (const item of order.orderItems) {
-        await this.medicationsService.restoreStock(
-          item.medicationId,
-          item.quantity,
-        );
-      }
-    }
 
     // Send notifications based on status
     await this.sendStatusNotification(updated);
@@ -478,39 +631,42 @@ export class OrdersService {
       throw new ForbiddenException('You can only cancel your own orders');
     }
 
-    // Check if cancellation is allowed (only until PREPARING)
-    if (
-      [
-        'PREPARING',
-        'READY',
-        'OUT_FOR_DELIVERY',
-        'READY_FOR_PICKUP',
-        'DELIVERED',
-        'COMPLETED',
-      ].includes(order.status)
-    ) {
+    // Check if cancellation is allowed (only until PREPARING). Anything not
+    // in this list (incl. CANCELLED itself) is rejected.
+    const cancellable = ['PENDING', 'ACCEPTED'];
+    if (!cancellable.includes(order.status)) {
       throw new BadRequestException(
-        'Cannot cancel order at this stage. Please contact the pharmacy.',
+        order.status === 'CANCELLED'
+          ? 'Order is already cancelled'
+          : 'Cannot cancel order at this stage. Please contact the pharmacy.',
       );
     }
 
-    // Cancel order
-    const cancelled = await this.prisma.order.update({
-      where: { id },
-      data: {
-        status: 'CANCELLED',
-        cancellationReason: dto.cancellationReason,
-        cancelledAt: new Date(),
-      },
+    // Cancel atomically: conditional transition + stock restore in one
+    // transaction. Exactly one caller wins; replays get count 0 and are
+    // rejected without touching stock.
+    const cancelled = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.order.updateMany({
+        where: {
+          id,
+          patientId: patient.id,
+          status: { in: cancellable as any },
+        },
+        data: {
+          status: 'CANCELLED',
+          cancellationReason: dto.cancellationReason,
+          cancelledAt: new Date(),
+        },
+      });
+      if (res.count !== 1) {
+        throw new BadRequestException(
+          'Order can no longer be cancelled (already cancelled or in progress)',
+        );
+      }
+      // Restore stock since it was reserved during order creation
+      await this.restoreOrderStock(tx, order.orderItems);
+      return tx.order.findUniqueOrThrow({ where: { id } });
     });
-
-    // Restore stock since it was reserved during order creation
-    for (const item of order.orderItems) {
-      await this.medicationsService.restoreStock(
-        item.medicationId,
-        item.quantity,
-      );
-    }
 
     // Notify pharmacy
     await this.notificationsService.create({
@@ -544,6 +700,18 @@ export class OrdersService {
       .toUpperCase()
       .padStart(4, '0');
     return `ORD-${year}${month}${day}-${suffix}`;
+  }
+
+  private async restoreOrderStock(
+    tx: any,
+    items: { medicationId: string; quantity: number }[],
+  ) {
+    for (const item of items) {
+      await tx.medication.update({
+        where: { id: item.medicationId },
+        data: { quantity: { increment: item.quantity } },
+      });
+    }
   }
 
   private validateStatusTransition(currentStatus: string, newStatus: string) {
@@ -677,16 +845,33 @@ export class OrdersService {
         // Stock was already reserved during order creation (Line 85).
         // No need to reduce it again here.
 
-        // Update order status to PENDING (ready for pharmacy to prepare)
-        const updated = await tx.order.update({
-          where: { id: orderId },
+        // A payment that lands after cancellation must not revive the order:
+        // its stock was already restored, so reviving it would oversell.
+        // Conditional write (not CANCELLED, not already paid) so it also
+        // cannot race a concurrent cancel.
+        const { count } = await tx.order.updateMany({
+          where: {
+            id: orderId,
+            status: { not: 'CANCELLED' },
+            paymentStatus: { not: 'COMPLETED' },
+          },
           data: {
+            // ready for pharmacy to prepare
             status: 'PENDING',
             paymentStatus: 'COMPLETED',
           },
         });
 
-        return updated;
+        const current = await tx.order.findUniqueOrThrow({
+          where: { id: orderId },
+        });
+        if (count === 0 && current.status === 'CANCELLED') {
+          // Money was received for a cancelled order: needs a refund.
+          this.logger.warn(
+            `Payment received for CANCELLED order ${orderId}; order left cancelled, refund required.`,
+          );
+        }
+        return current;
       },
       {
         timeout: 20000, // Increased for remote Supabase latency

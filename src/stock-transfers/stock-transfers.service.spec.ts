@@ -40,6 +40,13 @@ function makePrisma(overrides: any = {}) {
         else if (data.quantity?.increment != null) m.quantity += data.quantity.increment;
         return m;
       }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const m = store.meds?.[where.id];
+        if (!m || (where.branchId && m.branchId !== where.branchId)) return { count: 0 };
+        if (where.quantity?.gte != null && m.quantity < where.quantity.gte) return { count: 0 };
+        if (data.quantity?.decrement != null) m.quantity -= data.quantity.decrement;
+        return { count: 1 };
+      }),
       create: jest.fn(async ({ data }: any) => ({ id: 'new-med', ...data })),
     },
     stockTransfer: {
@@ -47,6 +54,9 @@ function makePrisma(overrides: any = {}) {
       findMany: jest.fn(async () => []),
       create: jest.fn(async ({ data, include }: any) => ({ id: 't1', ...data, items: [] })),
       update: jest.fn(async ({ where, data }: any) => ({ id: where.id, ...data })),
+      updateMany: jest.fn(async ({ where }: any) => ({
+        count: store.transfer && store.transfer.status === where.status ? 1 : 0,
+      })),
     },
     $transaction: jest.fn(async (fn: any) => {
       if (typeof fn === 'function') return fn(store.prisma);
@@ -102,7 +112,7 @@ describe('StockTransfersService', () => {
     const { service: s, prisma } = build({ meds: { m1: med('m1', 10) }, transfer: transfer('PENDING') });
     await s.updateTransferStatus('user-B', 't1', { status: 'APPROVED' });
     expect(prisma.medication.update).not.toHaveBeenCalled();
-    expect(prisma.stockTransfer.update).toHaveBeenCalledWith(
+    expect(prisma.stockTransfer.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'APPROVED' }) }),
     );
   });
@@ -122,10 +132,10 @@ describe('StockTransfersService', () => {
   it('SHIPPED deducts sender stock and marks stockDeducted', async () => {
     const { service: s, prisma } = build({ meds: { m1: med('m1', 10) }, transfer: transfer('APPROVED') });
     await s.updateTransferStatus('user-A', 't1', { status: 'SHIPPED' });
-    expect(prisma.medication.update).toHaveBeenCalledWith(
+    expect(prisma.medication.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ quantity: { decrement: 5 } }) }),
     );
-    expect(prisma.stockTransfer.update).toHaveBeenCalledWith(
+    expect(prisma.stockTransfer.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'SHIPPED', stockDeducted: true }) }),
     );
   });
@@ -134,6 +144,7 @@ describe('StockTransfersService', () => {
     const { service: s, prisma } = build({ meds: { m1: med('m1', 2) }, transfer: transfer('APPROVED') });
     await expect(s.updateTransferStatus('user-A', 't1', { status: 'SHIPPED' })).rejects.toThrow(BadRequestException);
     expect(prisma.medication.update).not.toHaveBeenCalled();
+    expect(prisma.medication.updateMany).toHaveBeenCalled();
   });
 
   it('REJECTED restores sender stock only when it was deducted', async () => {
@@ -154,7 +165,7 @@ describe('StockTransfersService', () => {
     expect(prisma.medication.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ quantity: { increment: 5 } }) }),
     );
-    expect(prisma.stockTransfer.update).toHaveBeenCalledWith(
+    expect(prisma.stockTransfer.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'COMPLETED' }) }),
     );
   });

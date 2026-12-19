@@ -8,6 +8,7 @@ import {
   Body,
   Query,
   Req,
+  Headers,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -17,21 +18,23 @@ import {
   ApiOperation,
   ApiBearerAuth,
   ApiParam,
+  ApiHeader,
   ApiQuery,
   ApiResponse,
 } from '@nestjs/swagger';
 import { AppointmentsService } from './appointments.service';
 import {
   BookAppointmentDto,
+  ReceptionistBookAppointmentDto,
   UpdateAppointmentStatusDto,
   CompleteConsultDto,
   ConsultationSessionDto,
 } from './dto';
-import { Public } from '../auth/decorators/public.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../common/constants/role.enum';
+import { parseIdempotencyKey } from '../common/idempotency/idempotency.util';
 import { TriageVitalsDto } from './dto/triage-vitals.dto';
 
 @ApiTags('Appointments')
@@ -48,8 +51,45 @@ export class AppointmentsController {
   @Post('book')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Book an appointment (Patient only)' })
-  book(@Req() req: any, @Body() dto: BookAppointmentDto) {
-    return this.appointmentsService.book(req.user.sub, dto);
+  @ApiHeader({
+    name: 'idempotency-key',
+    required: false,
+    description:
+      'Optional UUID, generated once per booking intent and reused on retries. The same user + same key + same body within 24 hours returns the ORIGINAL booking (HTTP 201, same shape): no second appointment, email or notification, even for parallel requests. Same key + a different body: 422. A key that is not a UUID: 400. Without the header every call books (a taken slot is still 409).',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  book(
+    @Req() req: any,
+    @Body() dto: BookAppointmentDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.appointmentsService.book(req.user.sub, dto, {
+      idempotencyKey: parseIdempotencyKey(idempotencyKey),
+    });
+  }
+
+  @Post('book-for-patient')
+  @Roles(Role.RECEPTIONIST)
+  @ApiOperation({
+    summary: 'Book an appointment on behalf of a patient (Receptionist only)',
+  })
+  @ApiHeader({
+    name: 'idempotency-key',
+    required: false,
+    description:
+      'Optional UUID, generated once per booking intent and reused on retries. The same user + same key + same body within 24 hours returns the ORIGINAL booking (HTTP 201, same shape): no second appointment, email or notification, even for parallel requests. Same key + a different body: 422. A key that is not a UUID: 400. Without the header every call books (a taken slot is still 409).',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  bookForPatient(
+    @Req() req: any,
+    @Body() dto: ReceptionistBookAppointmentDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.appointmentsService.bookForPatient(
+      req.user.sub,
+      dto,
+      parseIdempotencyKey(idempotencyKey),
+    );
   }
 
   // ========================================
@@ -57,16 +97,37 @@ export class AppointmentsController {
   // ========================================
 
   @Get()
-  @Roles(Role.PATIENT, Role.DOCTOR, Role.HOSPITAL_ADMIN, Role.SUPER_ADMIN, Role.RECEPTIONIST)
+  @Roles(
+    Role.PATIENT,
+    Role.DOCTOR,
+    Role.HOSPITAL_ADMIN,
+    Role.SUPER_ADMIN,
+    Role.RECEPTIONIST,
+  )
   @ApiOperation({ summary: "List appointments (scoped to the caller's role)" })
-  @ApiQuery({ name: 'from', required: false, example: '2026-06-02', description: 'Filter start date (ISO 8601). Applied to DOCTOR role.' })
-  @ApiQuery({ name: 'to',   required: false, example: '2026-06-08', description: 'Filter end date (ISO 8601). Applied to DOCTOR role.' })
+  @ApiQuery({
+    name: 'from',
+    required: false,
+    example: '2026-06-02',
+    description: 'Filter start date (ISO 8601). Applied to DOCTOR role.',
+  })
+  @ApiQuery({
+    name: 'to',
+    required: false,
+    example: '2026-06-08',
+    description: 'Filter end date (ISO 8601). Applied to DOCTOR role.',
+  })
   findAll(
     @Req() req: any,
     @Query('from') from?: string,
-    @Query('to')   to?: string,
+    @Query('to') to?: string,
   ) {
-    return this.appointmentsService.findAll(req.user.sub, req.user.role, from, to);
+    return this.appointmentsService.findAll(
+      req.user.sub,
+      req.user.role,
+      from,
+      to,
+    );
   }
 
   // ========================================
@@ -216,30 +277,35 @@ export class AppointmentsController {
   // GET /appointments/:id/telemedicine-room
   // ========================================
 
-  @Public() // Bypasses mandatory JWT check for easy testing (auth-optional)
   @Get(':id/telemedicine-room')
   @ApiOperation({ summary: 'Get telemedicine consultation room config' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   getTelemedicineRoom(@Req() req: any, @Param('id') id: string) {
-    // If authenticated, we pass user context, otherwise we pass undefined to bypass checks
-    const userId = req.user?.sub;
-    const role = req.user?.role;
-    return this.appointmentsService.getTelemedicineRoom(id, userId, role);
+    return this.appointmentsService.getTelemedicineRoom(
+      id,
+      req.user.sub,
+      req.user.role,
+    );
   }
 
   // ========================================
   // POST /appointments/:id/consultation-session
   // ========================================
 
-  @Public() // Public telemetry hook route to track participant join/leave times
   @Post(':id/consultation-session')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Log participant join/leave telemedicine events' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   logConsultationSession(
+    @Req() req: any,
     @Param('id') id: string,
     @Body() dto: ConsultationSessionDto,
   ) {
-    return this.appointmentsService.logConsultationSession(id, dto);
+    return this.appointmentsService.logConsultationSession(
+      id,
+      dto,
+      req.user.sub,
+      req.user.role,
+    );
   }
 }
