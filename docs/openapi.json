@@ -12518,7 +12518,10 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "Scan stored"
+          },
+          "413": {
+            "description": "The uploaded file is larger than the 8 MB limit (multer rejects it before the handler runs; a bad file type stays 400)."
           }
         },
         "security": [

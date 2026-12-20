@@ -24,6 +24,7 @@ import {
   ApiConsumes,
   ApiHeader,
   ApiOperation,
+  ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -59,6 +60,12 @@ export class ScansController {
   @ApiOperation({
     summary:
       'Upload a prescription scan (PDF/JPEG/PNG/WebP, max 8 MB). Patients own the scan; staff must pass prescriptionId',
+  })
+  @ApiResponse({ status: 201, description: 'Scan stored' })
+  @ApiResponse({
+    status: 413,
+    description:
+      'The uploaded file is larger than the 8 MB limit (multer rejects it before the handler runs; a bad file type stays 400).',
   })
   @ApiHeader({
     name: 'idempotency-key',
