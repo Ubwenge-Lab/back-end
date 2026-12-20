@@ -43,19 +43,26 @@ Note on refresh tokens: only one refresh token hash is stored per user, so signi
 - If Redis is unreachable at boot or goes down, the app keeps serving and counts in memory, with one warning log per outage ("Redis unreachable"), and switches back when Redis returns. Redis being down never blocks traffic.
 - `trust proxy` is set to 1 in `src/main.ts`, so the IP is the real client address behind Render.
 
-
 ## Guest medicine search (no login)
 
 `GET /api/availability/public?q=&lat=&lng=&radius=&limit=` is the only unauthenticated availability route.
+
 - Returns business-public facts only (name, address, phone, price, distance, `inStock`). No exact quantity, no expiry date.
 - `q` 2-60 chars, radius <= 20 km, limit <= 20. The location is used to rank that single request; it is never stored or logged (the logging interceptor does not log query strings).
 - Throttled per IP: `THROTTLE_PUBLIC_SEARCH_LIMIT` (default 30 per minute). Carrier-NAT users share an IP, so raise it if real traffic trips it.
 - The signed-in routes (`/availability`, `/availability/delivery-quote`, `PATCH /availability/location`) are unchanged and still PATIENT-only.
 
+## Public doctor slots
+
+`GET /api/doctors/:id/slots?date=YYYY-MM-DD` needs no login (it feeds the booking picker).
+
+- Throttled per IP: `THROTTLE_PUBLIC_SLOTS_LIMIT` (default 60 per minute).
+- Returns only the doctor's free time labels for the requested day — no patient or appointment data.
 
 ## Sessions per device
 
 Each sign-in creates a row in `auth_sessions`; both tokens carry its id (`sid`).
+
 - Signing in on a second device no longer signs out the first (the old model kept one refresh token per user).
 - `POST /auth/logout` deletes only the calling device's session, and that device's access token stops working immediately (the JWT strategy and the chat/notification sockets look the session up).
 - Refresh rotates the token inside the same session. The stored fingerprint is SHA-256 of the whole token; presenting an older token for that session ends the session (replay detection).
