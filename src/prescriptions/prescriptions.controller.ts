@@ -54,7 +54,10 @@ export class PrescriptionsController {
 
   @Get('branch')
   @Roles(Role.PHARMACIST, Role.BRANCH_MANAGER, Role.CASHIER, Role.NURSE)
-  @ApiOperation({ summary: 'Get prescriptions linked to branch (Pharmacist)' })
+  @ApiOperation({ summary: 'Get prescriptions linked to branch (Pharmacist)',
+    description:
+      'Each row includes branch {id,name} and scans [{id,createdAt}] (no storage keys or URLs).',
+  })
   getBranchPrescriptions(
     @Req() req: RequestWithUser,
     @Query('status') status?: string,

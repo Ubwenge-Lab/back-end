@@ -271,6 +271,7 @@ export class PaymentsService {
 
     await this.notificationsService.create({
       pharmacyId: payment.order.pharmacyId,
+      branchId: payment.order.branchId,
       orderId: payment.orderId,
       type: 'ORDER_PLACED',
       title: 'Payment Received',
