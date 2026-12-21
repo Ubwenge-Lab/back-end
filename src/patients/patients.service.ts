@@ -372,6 +372,17 @@ You must return a JSON object with this exact structure:
           where: { patientId },
           select: { id: true, objectKey: true },
         });
+        // Legacy inline images: `prescriptions.fileUrl` holds a base64 data URI
+        // (and orders.prescriptionImageUrl may hold one). Clear the blob and the
+        // original filename/type; the typed line items stay the source of truth.
+        await tx.prescription.updateMany({
+          where: { patientId },
+          data: { fileUrl: null, fileName: null, fileType: null },
+        });
+        await tx.order.updateMany({
+          where: { patientId },
+          data: { prescriptionImageUrl: null },
+        });
         await tx.cartItem.deleteMany({ where: { patientId } });
         await tx.appointment.updateMany({
           where: { patientId, date: { gte: now }, status: 'SCHEDULED' },

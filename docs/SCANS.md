@@ -37,7 +37,24 @@ Order of operations, designed so a storage failure never undoes the account dele
 
 A prescription that references a scan keeps working: the link lives on the scan row (`PrescriptionScan.prescriptionId`, nullable), so deleting the scan leaves the prescription, its orders and invoices intact; `ScanIdempotencyKey` rows cascade; typed line items remain the source of truth. Other patients' scans are untouched.
 
-Not covered: legacy base64 images still stored in `prescriptions.fileUrl` (see below) are not cleared by account deletion.
+### Inline images in `prescriptions.fileUrl` (cleared on deletion)
+
+`prescriptions.fileUrl` holds a base64 data URI. It is not only legacy: `POST /upload/prescription` still returns a data URI and the web patient checkout stores it with `POST /prescriptions`. Account deletion therefore clears it in the same transaction as the anonymisation, for **every prescription of the patient**:
+
+- `prescriptions.fileUrl`, `fileName`, `fileType` -> `NULL`
+- `orders.prescriptionImageUrl` -> `NULL` (column exists but nothing in `src/` writes or reads it)
+
+Kept on purpose: typed line items (`prescription_medications`), `extractedMedications`, status, diagnosis/notes, orders, invoices (health-record retention; they are tied to the anonymous patient record). Not touched: `diagnostic_orders.fileUrl` and `lab_result_revisions.fileUrl` (lab results written by staff, clinical records, not patient uploads).
+
+**Why nulling is safe (readers of `fileUrl`, checked 21 Dec):**
+
+- Back-end: only `PrescriptionsService.create` / `staffDirectUpload` use it, and they pass the DTO value (not the stored column) to the optional Gemini read, which runs once at creation. No back-end code re-reads the stored column. `GET /prescriptions/my-prescriptions`, `/branch`, `/:id`, and `GET /orders` (branch list, `prescription.fileUrl`) just return it.
+- Web (pharmacy_front): `staff/prescriptions`, `branch/prescriptions`, `patient/orders` and the order workbench render it only behind `fileUrl &&` guards, so `null` shows no preview/link. Mobile (`evuze_api` `Prescription.fileUrl`) is a nullable `String?`.
+- Typed line items stay the source of truth for dispensing; a pharmacist working an open prescription of a deleted patient loses only the picture, not the items.
+
+Proven on a scratch DB with the built app: deleting a patient nulled their prescription `fileUrl`/`fileName`/`fileType` and order `prescriptionImageUrl`, other patients' values were untouched.
+
+Limitation: other copies (database backups, the Gemini request already made) are outside this endpoint.
 
 ## Legacy base64 scans
 
