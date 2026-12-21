@@ -1002,6 +1002,7 @@ export class PharmaciesService {
 
     await this.prisma.notification.create({
       data: {
+        userId: pharmacy.userId,
         pharmacyId: pharmacy.id,
         type: approved ? 'PHARMACY_APPROVED' : 'PHARMACY_REJECTED',
         title: approved ? 'Application Approved' : 'Application Rejected',
@@ -1076,6 +1077,7 @@ export class PharmaciesService {
     for (const admin of superAdmins) {
       await this.prisma.notification.create({
         data: {
+          userId: admin.id,
           type: 'PHARMACY_APPROVED',
           title: 'Pharmacy Profile Update',
           message: `${pharmacyName} has submitted profile updates for review.`,
@@ -1095,6 +1097,7 @@ export class PharmaciesService {
     for (const admin of superAdmins) {
       await this.prisma.notification.create({
         data: {
+          userId: admin.id,
           type: 'PHARMACY_APPROVED',
           title: 'Pharmacy Application Resubmitted',
           message: `${pharmacyName} has resubmitted their application with updated documents for review.`,

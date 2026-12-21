@@ -527,6 +527,7 @@ export class MedicationsService {
       try {
         await this.notificationsService.create({
           pharmacyId: medication.pharmacy.id,
+          branchId: medication.branchId,
           type: 'LOW_STOCK',
           title: 'Low Stock Alert',
           message: `Warning: ${medication.name}${medication.chemicalName ? ` (${medication.chemicalName})` : ''} is running low. Only ${updated.quantity} left in ${medication.branch.name}.`,
@@ -541,6 +542,7 @@ export class MedicationsService {
       try {
         await this.notificationsService.create({
           pharmacyId: medication.pharmacy.id,
+          branchId: medication.branchId,
           type: 'LOW_STOCK',
           title: 'Out of Stock Alert',
           message: `${medication.name}${medication.chemicalName ? ` (${medication.chemicalName})` : ''} is now OUT OF STOCK in ${medication.branch.name}. Please restock immediately.`,

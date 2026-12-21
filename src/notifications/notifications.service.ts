@@ -2,13 +2,27 @@ import {
   Injectable,
   ForbiddenException,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsGateway } from './notifications.gateway';
 import { EmailService } from './email.service';
 
+export interface CreateNotificationInput {
+  userId?: string | null;
+  pharmacyId?: string | null;
+  patientId?: string | null;
+  branchId?: string | null;
+  orderId?: string | null;
+  type: any;
+  title: string;
+  message: string;
+}
+
 @Injectable()
 export class NotificationsService {
+  private readonly logger = new Logger(NotificationsService.name);
+
   constructor(
     private prisma: PrismaService,
     private gateway: NotificationsGateway,
@@ -20,22 +34,88 @@ export class NotificationsService {
     this.gateway.disconnectUser(userId);
   }
 
-  async create(data: any) {
-    const notification = await this.prisma.notification.create({
-      data: {
-        userId: data.userId,
-        type: data.type,
-        title: data.title,
-        message: data.message,
-      },
-    });
+  /**
+   * Resolve who should receive a notification. `userId` wins; otherwise the
+   * pharmacy side (owner, branch manager(s) and the branch's active
+   * pharmacists) or the patient's user is looked up from the context ids.
+   */
+  private async resolveRecipients(data: CreateNotificationInput) {
+    const ids = new Set<string>();
+    if (data.userId) ids.add(data.userId);
 
-    // Emit real-time notification via WebSocket
-    if (data.userId) {
-      this.gateway.sendNotificationToUser(data.userId, notification);
+    if (data.pharmacyId) {
+      const pharmacy = await this.prisma.pharmacy.findUnique({
+        where: { id: data.pharmacyId },
+        select: { userId: true },
+      });
+      if (pharmacy?.userId) ids.add(pharmacy.userId);
+
+      const branches = await this.prisma.branch.findMany({
+        where: {
+          pharmacyId: data.pharmacyId,
+          ...(data.branchId ? { id: data.branchId } : {}),
+        },
+        select: { managerId: true },
+      });
+      for (const b of branches) if (b.managerId) ids.add(b.managerId);
+
+      if (data.branchId) {
+        const staff = await this.prisma.staff.findMany({
+          where: {
+            branchId: data.branchId,
+            status: 'ACTIVE',
+            user: { role: { in: ['PHARMACIST', 'BRANCH_MANAGER'] } },
+          },
+          select: { userId: true },
+        });
+        for (const s of staff) ids.add(s.userId);
+      }
     }
 
-    return notification;
+    if (data.patientId) {
+      const patient = await this.prisma.patient.findUnique({
+        where: { id: data.patientId },
+        select: { userId: true },
+      });
+      if (patient?.userId) ids.add(patient.userId);
+    }
+
+    return [...ids];
+  }
+
+  /**
+   * Persist one notification per recipient and push it over the socket.
+   * Never throws: a notification failure must not fail the calling request.
+   * Returns the first created notification (or null).
+   */
+  async create(data: CreateNotificationInput) {
+    try {
+      const recipients = await this.resolveRecipients(data);
+      let first: any = null;
+      for (const userId of recipients) {
+        const notification = await this.prisma.notification.create({
+          data: {
+            userId,
+            patientId: data.patientId ?? null,
+            pharmacyId: data.pharmacyId ?? null,
+            orderId: data.orderId ?? null,
+            type: data.type,
+            title: data.title,
+            message: data.message,
+          },
+        });
+        first ??= notification;
+        try {
+          this.gateway.sendNotificationToUser(userId, notification);
+        } catch (err) {
+          this.logger.warn(`Notification push failed: ${(err as Error).name}`);
+        }
+      }
+      return first;
+    } catch (err) {
+      this.logger.error(`Notification create failed: ${(err as Error).name}`);
+      return null;
+    }
   }
 
   async findByUser(userId: string, userType?: string) {
