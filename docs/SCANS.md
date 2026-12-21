@@ -24,6 +24,21 @@ Without configuration every scan upload answers **503** (no database fallback). 
 
 Keys and signed URLs are never logged.
 
+## Account deletion (`DELETE /patients/me`)
+
+Deleting a patient account deletes that patient's prescription scans: the stored objects and the `prescription_scans` rows. Storage here is R2/S3 only (there is no local-storage backend).
+
+Order of operations, designed so a storage failure never undoes the account deletion or leaves a row pointing at nothing:
+
+1. In the same transaction as the anonymisation, every scan row of the patient is soft-deleted (`deletedAt = now`), so it is unreachable immediately.
+2. After the transaction commits, each object is removed from storage. **Only when the object is gone is its row hard-deleted.**
+3. If an object removal fails (or storage is unconfigured), the row stays soft-deleted with its key. The error is logged as counts and error names only, never keys. The request still succeeds.
+4. The daily `GrowthCleanupService` job (03:30) retries soft-deleted scans older than 10 minutes (batch of 200) the same way. A repeat `DELETE /patients/me` retries leftovers too. S3 `DeleteObject` is idempotent, so a missing object counts as gone. This also covers `DELETE /scans/:id` whose object removal failed.
+
+A prescription that references a scan keeps working: the link lives on the scan row (`PrescriptionScan.prescriptionId`, nullable), so deleting the scan leaves the prescription, its orders and invoices intact; `ScanIdempotencyKey` rows cascade; typed line items remain the source of truth. Other patients' scans are untouched.
+
+Not covered: legacy base64 images still stored in `prescriptions.fileUrl` (see below) are not cleared by account deletion.
+
 ## Legacy base64 scans
 
 `prescriptions.fileUrl` held data URIs. Migrate with a script (dry run is the default):
