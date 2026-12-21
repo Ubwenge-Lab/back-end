@@ -8,6 +8,8 @@ import { PrescriptionRequestsService } from './prescription-requests.service';
 
 const BRANCH_OK = {
   id: 'b1',
+  name: 'Main',
+  managerId: 'mgr1',
   isActive: true,
   branchStatus: 'APPROVED',
   pharmacy: { status: 'APPROVED' },
@@ -33,6 +35,8 @@ function build(
     rows?: any[];
     existing?: any;
     scanAfter?: any;
+    staff?: any[];
+    notifyFails?: boolean;
   } = {},
 ) {
   const tx: any = {
@@ -76,13 +80,24 @@ function build(
         ),
       findMany: jest.fn().mockResolvedValue(opts.rows ?? [rxRow()]),
     },
+    staff: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue(opts.staff ?? [{ userId: 'ph-u1' }, { userId: 'ph-u2' }]),
+    },
     $transaction: jest.fn(async (cb: any) => cb(tx)),
+  };
+  const notifications: any = {
+    create: opts.notifyFails
+      ? jest.fn().mockRejectedValue(new Error('ws down'))
+      : jest.fn().mockResolvedValue({}),
   };
   const patients: any = {
     findByUserId: jest.fn().mockResolvedValue({ id: 'pat1' }),
   };
   return {
-    svc: new PrescriptionRequestsService(prisma, patients),
+    svc: new PrescriptionRequestsService(prisma, patients, notifications),
+    notifications,
     prisma,
     tx,
     patients,
@@ -90,6 +105,58 @@ function build(
 }
 
 const dto: any = { scanId: 's1', branchId: 'b1', notes: ' please ' };
+
+describe('PrescriptionRequestsService.create notifications', () => {
+  it('notifies the branch pharmacists and manager once for a new request, without patient data', async () => {
+    const { svc, prisma, notifications } = build();
+    await svc.create('u1', dto);
+    expect(prisma.staff.findMany).toHaveBeenCalledWith({
+      where: { branchId: 'b1', status: 'ACTIVE', user: { role: 'PHARMACIST' } },
+      select: { userId: true },
+    });
+    const calls = notifications.create.mock.calls.map((c: any[]) => c[0]);
+    expect(calls.map((c: any) => c.userId).sort()).toEqual([
+      'mgr1',
+      'ph-u1',
+      'ph-u2',
+    ]);
+    for (const c of calls) {
+      expect(c.type).toBe('PRESCRIPTION_REQUEST_RECEIVED');
+      expect(c.title).toBe('New prescription request');
+      expect(c.message).toBe(
+        'A new prescription request is waiting for review at Main.',
+      );
+    }
+  });
+
+  it('does not notify the same user twice (manager who is also staff)', async () => {
+    const { svc, notifications } = build({ staff: [{ userId: 'mgr1' }] });
+    await svc.create('u1', dto);
+    expect(notifications.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('a replay (scan already attached) does not notify', async () => {
+    const { svc, notifications } = build({
+      scan: { id: 's1', prescriptionId: 'rx1' },
+    });
+    await svc.create('u1', dto);
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('a request that loses the race on the scan does not notify', async () => {
+    const { svc, notifications } = build({
+      linkCount: 0,
+      scanAfter: { prescriptionId: 'rx1' },
+    });
+    await svc.create('u1', dto);
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('a notification failure does not fail the request', async () => {
+    const { svc } = build({ notifyFails: true });
+    await expect(svc.create('u1', dto)).resolves.toBeDefined();
+  });
+});
 
 describe('PrescriptionRequestsService.create', () => {
   it('creates a PENDING prescription tagged with the branch and links the scan, in one transaction', async () => {

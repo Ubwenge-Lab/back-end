@@ -2,10 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PatientsService } from '../patients/patients.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreatePrescriptionRequestDto } from './dto/create-prescription-request.dto';
 
 class ScanAlreadyAttached extends Error {}
@@ -41,9 +43,12 @@ const REQUEST_SELECT = {
  */
 @Injectable()
 export class PrescriptionRequestsService {
+  private readonly logger = new Logger(PrescriptionRequestsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly patients: PatientsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async create(userId: string, dto: CreatePrescriptionRequestDto) {
@@ -67,6 +72,8 @@ export class PrescriptionRequestsService {
       where: { id: dto.branchId },
       select: {
         id: true,
+        name: true,
+        managerId: true,
         isActive: true,
         branchStatus: true,
         pharmacy: { select: { status: true } },
@@ -104,6 +111,8 @@ export class PrescriptionRequestsService {
         if (linked.count !== 1) throw new ScanAlreadyAttached();
         return rx;
       });
+      // Only a newly created request notifies; replays return above/below.
+      await this.notifyBranchStaff(branch);
       return this.getOne(patient.id, created.id);
     } catch (e) {
       if (!(e instanceof ScanAlreadyAttached)) throw e;
@@ -116,6 +125,42 @@ export class PrescriptionRequestsService {
         patient.id,
         again.prescriptionId,
         dto.branchId,
+      );
+    }
+  }
+
+  /**
+   * Tell the branch's pharmacists and its manager that a request is waiting.
+   * Best effort: a notification failure never fails the patient's request.
+   * Text carries no patient data (staff open the queue to see the request).
+   */
+  private async notifyBranchStaff(branch: {
+    id: string;
+    name: string;
+    managerId: string | null;
+  }) {
+    try {
+      const staff = await this.prisma.staff.findMany({
+        where: {
+          branchId: branch.id,
+          status: 'ACTIVE',
+          user: { role: 'PHARMACIST' },
+        },
+        select: { userId: true },
+      });
+      const userIds = new Set(staff.map((s) => s.userId));
+      if (branch.managerId) userIds.add(branch.managerId);
+      for (const userId of userIds) {
+        await this.notifications.create({
+          userId,
+          type: 'PRESCRIPTION_REQUEST_RECEIVED',
+          title: 'New prescription request',
+          message: `A new prescription request is waiting for review at ${branch.name}.`,
+        });
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Failed to notify branch staff of prescription request: ${(err as Error).message}`,
       );
     }
   }
