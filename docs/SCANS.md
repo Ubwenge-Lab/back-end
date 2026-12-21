@@ -19,6 +19,7 @@ Without configuration every scan upload answers **503** (no database fallback). 
 - `POST /scans` multipart `file` (+ `prescriptionId`). Max 8 MB; PDF, JPEG, PNG, WebP checked by magic bytes (header and filename ignored). Key `scans/<patientId>/<uuid>`. Patients upload for themselves; staff (pharmacist, cashier, branch manager, nurse, doctor, hospital admin) must pass a `prescriptionId` they can already read, which fixes the patient and tenant.
 - `GET /scans/mine` (patient), `GET /scans/prescription/:id` (anyone who may read that prescription).
 - `GET /scans/:id/url` returns `{ url, mimeType, expiresInSeconds: 300 }` for the owner, the uploader, or anyone allowed by `PrescriptionsService.findByIdForCaller` on the linked prescription (prescribing doctor, same-hospital staff, pharmacy with a dispensing/order link, admins). 403 otherwise.
+- Send a scan to a pharmacy branch as a prescription request: see `docs/RX-ORDERING.md` (`POST /prescription-requests`).
 - `PATCH /scans/:id/link` `{ prescriptionId }` (owner, own prescription only).
 - `DELETE /scans/:id` (owner): soft delete plus object removal.
 

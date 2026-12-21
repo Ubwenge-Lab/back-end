@@ -638,8 +638,22 @@ Do not include any explanation, only the JSON array.`,
     });
   }
 
-  async updateStatus(id: string, dto: UpdatePrescriptionStatusDto) {
+  async updateStatus(
+    id: string,
+    dto: UpdatePrescriptionStatusDto,
+    caller?: { sub: string; role: string },
+  ) {
     const prescription = await this.findById(id);
+    // Same tenancy rule as reading it: only staff with a real link to this
+    // prescription (its branch, pharmacy, hospital) may change its status.
+    if (caller && !(await this.canReadPrescription(prescription, caller))) {
+      throw new ForbiddenException(
+        'You do not have access to this prescription',
+      );
+    }
+    if (dto.status === 'REJECTED' && !dto.rejectionReason?.trim()) {
+      throw new BadRequestException('A rejection reason is required');
+    }
 
     const updated = await this.prisma.prescription.update({
       where: { id },

@@ -157,3 +157,34 @@ describe('PrescriptionsService.findByPatientMrn tenant scoping', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 });
+
+describe('PrescriptionsService.updateStatus tenancy', () => {
+  const dto: any = { status: 'APPROVED' };
+  const setup = (opts: Parameters<typeof build>[0]) => {
+    const b = build(opts);
+    (b.prisma.prescription as any).update = jest.fn().mockResolvedValue({ id: 'RX1', status: 'APPROVED' });
+    (b.svc as any).notificationsService = { create: jest.fn().mockResolvedValue({}) };
+    return b;
+  };
+
+  it('403 for a pharmacist with no link to the prescription, nothing written', async () => {
+    const { svc, prisma } = setup({ staff: { branchId: 'B9' }, branch: { pharmacyId: 'PH9' }, linked: null });
+    await expect(svc.updateStatus('RX1', dto, { sub: 'pharm', role: 'PHARMACIST' })).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect((prisma.prescription as any).update).not.toHaveBeenCalled();
+  });
+
+  it('allows the branch the prescription was sent to', async () => {
+    const { svc, prisma } = setup({ staff: { branchId: 'B1' }, branch: { pharmacyId: 'PH1' }, linked: { id: 'RX1' } });
+    await expect(svc.updateStatus('RX1', dto, { sub: 'pharm', role: 'PHARMACIST' })).resolves.toBeDefined();
+    expect((prisma.prescription as any).update).toHaveBeenCalled();
+  });
+
+  it('a rejection needs a reason the patient can read', async () => {
+    const { svc } = setup({ staff: { branchId: 'B1' }, branch: { pharmacyId: 'PH1' }, linked: { id: 'RX1' } });
+    await expect(
+      svc.updateStatus('RX1', { status: 'REJECTED' } as any, { sub: 'pharm', role: 'PHARMACIST' }),
+    ).rejects.toThrow('A rejection reason is required');
+  });
+});

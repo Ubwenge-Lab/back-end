@@ -14,6 +14,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  ConflictException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -100,6 +101,70 @@ export class OrdersService {
     });
   }
 
+  /**
+   * One order per prescription (also enforced by the unique index on
+   * orders.prescriptionId). A prescription sent to a branch (patient request or
+   * counter upload, `branchId` set) can only be ordered from that branch, and its
+   * prescription-only items must be typed lines of the prescription, within the
+   * prescribed quantity. Prescriptions without a branch keep the older rules.
+   */
+  private async assertPrescriptionUsable(
+    prescription: {
+      id: string;
+      branchId: string | null;
+      prescriptionMedications: { matchedMedicationId: string | null; quantity: number }[];
+    },
+    dto: CreateOrderDto,
+  ) {
+    const used = await this.prisma.order.findFirst({
+      where: { prescriptionId: prescription.id },
+      select: { id: true },
+    });
+    if (used) {
+      throw new ConflictException(
+        'This prescription has already been used for an order',
+      );
+    }
+    if (!prescription.branchId) return;
+
+    if (dto.branchId !== prescription.branchId) {
+      throw new BadRequestException(
+        'This prescription was sent to a different branch; order from that branch',
+      );
+    }
+    const branch = await this.prisma.branch.findUnique({
+      where: { id: dto.branchId },
+      select: { pharmacyId: true },
+    });
+    if (!branch || branch.pharmacyId !== dto.pharmacyId) {
+      throw new BadRequestException('Branch does not belong to this pharmacy');
+    }
+
+    const rxItems = await this.prisma.medication.findMany({
+      where: {
+        id: { in: dto.items.map((i) => i.medicationId) },
+        requiresPrescription: true,
+      },
+      select: { id: true, name: true },
+    });
+    for (const med of rxItems) {
+      const prescribed = prescription.prescriptionMedications
+        .filter((l) => l.matchedMedicationId === med.id)
+        .reduce((sum, l) => sum + l.quantity, 0);
+      const ordered = dto.items
+        .filter((i) => i.medicationId === med.id)
+        .reduce((sum, i) => sum + i.quantity, 0);
+      if (prescribed === 0) {
+        throw new BadRequestException(`${med.name} is not on this prescription`);
+      }
+      if (ordered > prescribed) {
+        throw new BadRequestException(
+          `${med.name}: prescribed quantity is ${prescribed}`,
+        );
+      }
+    }
+  }
+
   async create(userId: string, dto: CreateOrderDto, idempotencyKey?: string) {
     const requestHash = idempotencyKey ? fingerprintOrderRequest(dto) : '';
     if (idempotencyKey) {
@@ -132,6 +197,11 @@ export class OrdersService {
     if (dto.prescriptionId) {
       const prescription = await this.prisma.prescription.findUnique({
         where: { id: dto.prescriptionId },
+        include: {
+          prescriptionMedications: {
+            select: { matchedMedicationId: true, quantity: true },
+          },
+        },
       });
       if (!prescription)
         throw new NotFoundException('Prescription not found');
@@ -141,6 +211,7 @@ export class OrdersService {
         throw new BadRequestException(
           'Prescription must be approved by a pharmacist before placing an order',
         );
+      await this.assertPrescriptionUsable(prescription, dto);
     }
 
     const pharmacy = await this.pharmaciesService.findById(dto.pharmacyId);
@@ -170,6 +241,15 @@ export class OrdersService {
           requestHash,
         );
         if (original) return original;
+      }
+      // Two requests used the same prescription at once: the unique index decides.
+      if (
+        e?.code === 'P2002' &&
+        String(e?.meta?.target ?? '').includes('prescriptionId')
+      ) {
+        throw new ConflictException(
+          'This prescription has already been used for an order',
+        );
       }
       throw e;
     }

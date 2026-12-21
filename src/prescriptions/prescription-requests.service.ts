@@ -1,0 +1,225 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { PatientsService } from '../patients/patients.service';
+import { CreatePrescriptionRequestDto } from './dto/create-prescription-request.dto';
+
+class ScanAlreadyAttached extends Error {}
+
+const REQUEST_SELECT = {
+  id: true,
+  status: true,
+  rejectionReason: true,
+  reviewedAt: true,
+  createdAt: true,
+  branchId: true,
+  scans: { where: { deletedAt: null }, select: { id: true } },
+  prescriptionMedications: {
+    select: {
+      id: true,
+      medicationName: true,
+      dosage: true,
+      frequency: true,
+      duration: true,
+      quantity: true,
+      matchedMedicationId: true,
+      available: true,
+    },
+  },
+  order: { select: { id: true, orderNumber: true, status: true } },
+} as const;
+
+/**
+ * Patient side of the prescription-ordering flow: attach one of my scans to a
+ * prescription request for a chosen branch, and see where each of my
+ * prescriptions stands. Approval stays with the pharmacist
+ * (POST /prescriptions/:id/confirm-transcription, PUT /prescriptions/:id/status).
+ */
+@Injectable()
+export class PrescriptionRequestsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly patients: PatientsService,
+  ) {}
+
+  async create(userId: string, dto: CreatePrescriptionRequestDto) {
+    const patient = await this.patients.findByUserId(userId);
+
+    // Another patient's, deleted or unknown scan all look the same.
+    const scan = await this.prisma.prescriptionScan.findFirst({
+      where: { id: dto.scanId, patientId: patient.id, deletedAt: null },
+      select: { id: true, prescriptionId: true },
+    });
+    if (!scan) throw new NotFoundException('Scan not found');
+    if (scan.prescriptionId) {
+      return this.replayOrConflict(
+        patient.id,
+        scan.prescriptionId,
+        dto.branchId,
+      );
+    }
+
+    const branch = await this.prisma.branch.findUnique({
+      where: { id: dto.branchId },
+      select: {
+        id: true,
+        isActive: true,
+        branchStatus: true,
+        pharmacy: { select: { status: true } },
+      },
+    });
+    if (
+      !branch ||
+      !branch.isActive ||
+      branch.branchStatus !== 'APPROVED' ||
+      branch.pharmacy?.status !== 'APPROVED'
+    ) {
+      throw new NotFoundException(
+        'Branch not found or not accepting prescriptions',
+      );
+    }
+
+    try {
+      const created = await this.prisma.$transaction(async (tx) => {
+        const rx = await tx.prescription.create({
+          data: {
+            patientId: patient.id,
+            branchId: branch.id,
+            notes: dto.notes?.trim() || null,
+            status: 'PENDING',
+            // No OCR/VLM: a pharmacist types the line items from the scan.
+            aiProcessingStatus: null,
+          },
+          select: { id: true },
+        });
+        // The conditional update is the arbiter when two requests race on one scan.
+        const linked = await tx.prescriptionScan.updateMany({
+          where: { id: scan.id, prescriptionId: null, deletedAt: null },
+          data: { prescriptionId: rx.id },
+        });
+        if (linked.count !== 1) throw new ScanAlreadyAttached();
+        return rx;
+      });
+      return this.getOne(patient.id, created.id);
+    } catch (e) {
+      if (!(e instanceof ScanAlreadyAttached)) throw e;
+      const again = await this.prisma.prescriptionScan.findUnique({
+        where: { id: scan.id },
+        select: { prescriptionId: true },
+      });
+      if (!again?.prescriptionId) throw new NotFoundException('Scan not found');
+      return this.replayOrConflict(
+        patient.id,
+        again.prescriptionId,
+        dto.branchId,
+      );
+    }
+  }
+
+  async listMine(userId: string, status?: string) {
+    if (status && !['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
+      throw new BadRequestException(
+        'status must be PENDING, APPROVED or REJECTED',
+      );
+    }
+    const patient = await this.patients.findByUserId(userId);
+    const rows = await this.prisma.prescription.findMany({
+      where: {
+        patientId: patient.id,
+        ...(status
+          ? { status: status as 'PENDING' | 'APPROVED' | 'REJECTED' }
+          : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: REQUEST_SELECT,
+    });
+    return this.present(rows);
+  }
+
+  private async getOne(patientId: string, id: string) {
+    const row = await this.prisma.prescription.findFirst({
+      where: { id, patientId },
+      select: REQUEST_SELECT,
+    });
+    if (!row) throw new NotFoundException('Prescription not found');
+    return (await this.present([row]))[0];
+  }
+
+  /** Same scan + same branch answers with the existing request; anything else is a 409. */
+  private async replayOrConflict(
+    patientId: string,
+    prescriptionId: string,
+    branchId: string,
+  ) {
+    const row = await this.prisma.prescription.findFirst({
+      where: { id: prescriptionId, patientId },
+      select: REQUEST_SELECT,
+    });
+    if (row && row.branchId === branchId && row.status !== 'REJECTED') {
+      return (await this.present([row]))[0];
+    }
+    throw new ConflictException(
+      'This scan is already attached to a prescription. Upload a new scan to send another request.',
+    );
+  }
+
+  private async present(
+    rows: Array<{
+      id: string;
+      status: string;
+      rejectionReason: string | null;
+      reviewedAt: Date | null;
+      createdAt: Date;
+      branchId: string | null;
+      scans: { id: string }[];
+      prescriptionMedications: unknown[];
+      order: { id: string; orderNumber: string | null; status: string } | null;
+    }>,
+  ) {
+    const ids = [
+      ...new Set(rows.map((r) => r.branchId).filter(Boolean)),
+    ] as string[];
+    const branches = ids.length
+      ? await this.prisma.branch.findMany({
+          where: { id: { in: ids } },
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            pharmacyId: true,
+            pharmacy: { select: { name: true } },
+          },
+        })
+      : [];
+    const byId = new Map(branches.map((b) => [b.id, b]));
+    return rows.map((r) => {
+      const b = r.branchId ? byId.get(r.branchId) : undefined;
+      return {
+        id: r.id,
+        status: r.status,
+        rejectionReason: r.rejectionReason,
+        reviewedAt: r.reviewedAt,
+        createdAt: r.createdAt,
+        branch: b
+          ? {
+              id: b.id,
+              name: b.name,
+              address: b.address,
+              pharmacyId: b.pharmacyId,
+              pharmacyName: b.pharmacy?.name ?? null,
+            }
+          : null,
+        scanIds: r.scans.map((s) => s.id),
+        items: r.prescriptionMedications,
+        order: r.order,
+        // Ready for POST /orders: approved and not yet used by an order.
+        canOrder: r.status === 'APPROVED' && !r.order,
+      };
+    });
+  }
+}
