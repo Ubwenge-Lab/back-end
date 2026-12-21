@@ -103,6 +103,9 @@ describe('OrdersService.create idempotency', () => {
           createdAt: new Date(Date.now() - IDEMPOTENCY_WINDOW_MS - 1000),
         }),
       },
+      branch: {
+        findUnique: jest.fn().mockResolvedValue({ pharmacyId: 'ph1' }),
+      },
       prescription: { findUnique: jest.fn() },
       $transaction: jest.fn(),
     };
@@ -125,6 +128,9 @@ describe('OrdersService.create idempotency', () => {
         createdAt: new Date(),
       });
     const prisma: any = {
+      branch: {
+        findUnique: jest.fn().mockResolvedValue({ pharmacyId: 'ph1' }),
+      },
       orderIdempotencyKey: { findUnique: find },
       order: { findUnique: jest.fn().mockResolvedValue({ id: 'winner' }) },
       $transaction: jest.fn().mockRejectedValue(
@@ -143,15 +149,16 @@ describe('OrdersService.create idempotency', () => {
 
   it('does not treat other unique violations (e.g. prescription) as a replay, answers 409', async () => {
     const prisma: any = {
+      branch: {
+        findUnique: jest.fn().mockResolvedValue({ pharmacyId: 'ph1' }),
+      },
       orderIdempotencyKey: { findUnique: jest.fn().mockResolvedValue(null) },
-      $transaction: jest
-        .fn()
-        .mockRejectedValue(
-          Object.assign(new Error('unique'), {
-            code: 'P2002',
-            meta: { target: ['prescriptionId'] },
-          }),
-        ),
+      $transaction: jest.fn().mockRejectedValue(
+        Object.assign(new Error('unique'), {
+          code: 'P2002',
+          meta: { target: ['prescriptionId'] },
+        }),
+      ),
     };
     const svc: any = makeService(prisma);
     svc.pharmaciesService = {
@@ -164,6 +171,9 @@ describe('OrdersService.create idempotency', () => {
 
   it('without a key, never touches the idempotency table', async () => {
     const prisma: any = {
+      branch: {
+        findUnique: jest.fn().mockResolvedValue({ pharmacyId: 'ph1' }),
+      },
       orderIdempotencyKey: { findUnique: jest.fn() },
       $transaction: jest.fn().mockRejectedValue(new Error('reached tx')),
     };
