@@ -1109,6 +1109,35 @@ describe('PrescriptionsService', () => {
   });
 
   describe('findByBranch', () => {
+    it('adds branch {id,name} and scans {id,createdAt} only (no storage keys)', async () => {
+      staffService.findByUserId = jest
+        .fn()
+        .mockResolvedValue({ branch: { id: 'b1' } });
+      prisma.prescription.findMany = jest.fn().mockResolvedValue([
+        { id: 'rx1', branchId: 'b1', scans: [{ id: 's1', createdAt: 'd' }] },
+        { id: 'rx2', branchId: null, scans: [] },
+      ]);
+      prisma.branch.findMany = jest
+        .fn()
+        .mockResolvedValue([{ id: 'b1', name: 'Kigali Main' }]);
+
+      const rows = await service.findByBranch('u1', 'PENDING');
+
+      expect(rows[0].branch).toEqual({ id: 'b1', name: 'Kigali Main' });
+      expect(rows[1].branch).toBeNull();
+      expect(prisma.branch.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['b1'] } },
+        select: { id: true, name: true },
+      });
+      const include = prisma.prescription.findMany.mock.calls[0][0].include;
+      expect(include.scans).toEqual(
+        expect.objectContaining({
+          where: { deletedAt: null },
+          select: { id: true, createdAt: true },
+        }),
+      );
+    });
+
     it('queries prescriptions tagged with branchId OR linked through matched inventory', async () => {
       staffService.findByUserId = jest
         .fn()

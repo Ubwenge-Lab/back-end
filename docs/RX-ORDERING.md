@@ -73,6 +73,13 @@ Errors: 400 not approved / other branch / item not on the prescription / quantit
 
 `GET /scans/:id/url` (owner) as before.
 
+### `GET /prescriptions/branch` response additions (web review page)
+
+Each row now also carries:
+
+- `branch`: `{ id, name }` of the prescription's `branchId`, or `null` when it has none (AI-matched older uploads).
+- `scans`: the live (not deleted) scans linked to the prescription, newest first, as `{ id, createdAt }` only. A scan has no status of its own: its presence is the "has a scan" signal, and the prescription's `status` stays the review status. No object keys, hashes or URLs are returned; fetch the image through `GET /scans/prescription/:id` and `GET /scans/:id/url` as before.
+
 ## 4. Gaps and dangers (report, not built)
 
 - **The web portal cannot reject.** `branch/prescriptions` only has "approve" (`confirm-transcription`); `PUT /prescriptions/:id/status` with a reason exists but no screen calls it. Until it does, a patient request the pharmacist cannot honour stays `PENDING` forever. Needs a small web change (reject + reason).

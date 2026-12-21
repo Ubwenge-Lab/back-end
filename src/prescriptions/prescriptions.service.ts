@@ -610,10 +610,17 @@ Do not include any explanation, only the JSON array.`,
       where.status = statusStr;
     }
 
-    return this.prisma.prescription.findMany({
+    const rows = await this.prisma.prescription.findMany({
       where,
       orderBy: { createdAt: 'desc' },
       include: {
+        // Review page needs to know whether a scan is attached and when it
+        // arrived; never expose objectKey/sha256/URLs here.
+        scans: {
+          where: { deletedAt: null },
+          select: { id: true, createdAt: true },
+          orderBy: { createdAt: 'desc' },
+        },
         patient: {
           select: { firstName: true, lastName: true, phone: true },
         },
@@ -636,6 +643,22 @@ Do not include any explanation, only the JSON array.`,
         },
       },
     });
+
+    // Prescription has no branch relation: resolve names in one query.
+    const branchIds = [
+      ...new Set(rows.map((r) => r.branchId).filter((b): b is string => !!b)),
+    ];
+    const branches = branchIds.length
+      ? await this.prisma.branch.findMany({
+          where: { id: { in: branchIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const byId = new Map(branches.map((b) => [b.id, b]));
+    return rows.map((r) => ({
+      ...r,
+      branch: r.branchId ? (byId.get(r.branchId) ?? null) : null,
+    }));
   }
 
   async updateStatus(
