@@ -1977,12 +1977,22 @@ Do not include any explanation, only the JSON array.`,
       );
     }
 
-    // Persist the confirmed (corrected) transcription
-    await this.prisma.$transaction([
-      this.prisma.prescriptionMedication.deleteMany({
+    // Persist the confirmed (corrected) transcription. Once an order exists
+    // for this prescription its typed lines are what the order was priced and
+    // checked against, so they must not be replaced or re-approved: the check
+    // and the replacement share one transaction.
+    await this.prisma.$transaction(async (tx) => {
+      const existingOrder = await tx.order.findFirst({
         where: { prescriptionId },
-      }),
-      this.prisma.prescriptionMedication.createMany({
+        select: { id: true },
+      });
+      if (existingOrder) {
+        throw new ConflictException(
+          'This prescription already has an order; its items can no longer be changed',
+        );
+      }
+      await tx.prescriptionMedication.deleteMany({ where: { prescriptionId } });
+      await tx.prescriptionMedication.createMany({
         data: dto.items.map((item) => ({
           prescriptionId,
           medicationName: item.name,
@@ -1993,8 +2003,8 @@ Do not include any explanation, only the JSON array.`,
           matchedMedicationId: item.medicationId,
           available: Boolean(item.medicationId),
         })),
-      }),
-    ]);
+      });
+    });
 
     const updated = await this.prisma.prescription.update({
       where: { id: prescriptionId },
