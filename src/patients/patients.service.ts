@@ -3,6 +3,7 @@
 import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import {
   Injectable,
+  Logger,
   NotFoundException,
   ForbiddenException,
   BadRequestException,
@@ -13,13 +14,18 @@ import { ConfigService } from '@nestjs/config';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { getLocalSymptomFallback } from '../utils/symptom-fallback.util';
 import { GrantConsentDto } from './dto/grant-consent.dto';
+import { ScanStorageService } from '../scans/scan-storage.service';
+import { purgeScanObjects } from '../scans/scan-purge.util';
 
 @Injectable()
 export class PatientsService {
   constructor(
     private prisma: PrismaService,
     private configService: ConfigService,
+    private scanStorage: ScanStorageService,
   ) {}
+
+  private readonly logger = new Logger(PatientsService.name);
 
   // ========================================
   // AI SYMPTOM CHECKER (FREE TIER & FALLBACK)
@@ -320,6 +326,7 @@ You must return a JSON object with this exact structure:
     // A syntactically valid, undeliverable address keeps the unique index happy.
     const anonymizedEmail = `deleted-${user.id}@deleted.evuze.invalid`;
     const now = new Date();
+    let scansToPurge: { id: string; objectKey: string }[] = [];
 
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -354,6 +361,17 @@ You must return a JSON object with this exact structure:
       await tx.scanIdempotencyKey.deleteMany({ where: { userId: user.id } });
 
       if (patientId) {
+        // Scans: hide every row now (also rows left soft-deleted by an earlier
+        // failed object removal, so a repeat call retries them); objects and rows
+        // are removed after commit.
+        await tx.prescriptionScan.updateMany({
+          where: { patientId, deletedAt: null },
+          data: { deletedAt: now },
+        });
+        scansToPurge = await tx.prescriptionScan.findMany({
+          where: { patientId },
+          select: { id: true, objectKey: true },
+        });
         await tx.cartItem.deleteMany({ where: { patientId } });
         await tx.appointment.updateMany({
           where: { patientId, date: { gte: now }, status: 'SCHEDULED' },
@@ -380,11 +398,25 @@ You must return a JSON object with this exact structure:
       }
     });
 
+    // After commit: a storage failure can neither undo the deletion nor orphan a row.
+    if (scansToPurge.length > 0) {
+      try {
+        await purgeScanObjects(
+          this.prisma,
+          this.scanStorage,
+          scansToPurge,
+          this.logger,
+        );
+      } catch (e) {
+        this.logger.warn(`scan purge errored: ${(e as Error)?.name}`);
+      }
+    }
+
     return {
       deleted: true,
       anonymized: true,
       message:
-        'Your account has been deleted. Clinical and billing records are kept under an anonymous record, as health-record rules require.',
+        'Your account and your uploaded prescription scans have been deleted. Clinical and billing records are kept under an anonymous record, as health-record rules require.',
     };
   }
 

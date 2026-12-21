@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
+import { ScanStorageService } from '../scans/scan-storage.service';
+import { purgeScanObjects, SCAN_PURGE_BATCH } from '../scans/scan-purge.util';
+
+/** Soft-deleted scans younger than this are left to the request that deleted them. */
+export const SCAN_PURGE_GRACE_MS = 10 * 60 * 1000;
 
 export const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -9,6 +14,8 @@ export const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
  *  - order_idempotency_keys, appointment_idempotency_keys and scan_idempotency_keys
  *    older than 24h (the replay window of POST /orders, /appointments/book, /scans)
  *  - auth_sessions whose expiresAt is in the past
+ *  - soft-deleted prescription_scans (account deletion or DELETE /scans/:id whose object
+ *    removal failed): retries the object delete, then hard-deletes the row
  *
  * Safe with several API instances: each step is a single idempotent
  * deleteMany with a time predicate, so concurrent runs just delete disjoint or
@@ -19,7 +26,10 @@ export const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 export class GrowthCleanupService {
   private readonly logger = new Logger(GrowthCleanupService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scanStorage: ScanStorageService,
+  ) {}
 
   @Cron('30 3 * * *', { name: 'growth-table-cleanup' })
   async handleCron(): Promise<void> {
@@ -53,6 +63,23 @@ export class GrowthCleanupService {
       expiredSessions = r.count;
     } catch (e) {
       this.logger.error(`auth_sessions cleanup failed: ${(e as Error).name}`);
+    }
+    try {
+      if (this.scanStorage.isConfigured()) {
+        const stale = await this.prisma.prescriptionScan.findMany({
+          where: {
+            deletedAt: { not: null, lt: new Date(now.getTime() - SCAN_PURGE_GRACE_MS) },
+          },
+          select: { id: true, objectKey: true },
+          take: SCAN_PURGE_BATCH,
+        });
+        if (stale.length > 0) {
+          const r = await purgeScanObjects(this.prisma, this.scanStorage, stale, this.logger);
+          this.logger.log(`scan purge retry: ${r.removed} removed, ${r.failed} failed`);
+        }
+      }
+    } catch (e) {
+      this.logger.error(`scan purge retry failed: ${(e as Error).name}`);
     }
     this.logger.log(
       `growth cleanup: deleted ${idempotencyKeys} idempotency keys, ${expiredSessions} expired sessions`,

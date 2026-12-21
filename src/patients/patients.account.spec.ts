@@ -6,9 +6,33 @@ function build(
   opts: {
     user?: any;
     patient?: any;
+    scans?: { id: string; patientId: string; objectKey: string; deletedAt: Date | null }[];
+    removeImpl?: (key: string) => Promise<void>;
   } = {},
 ) {
+  const scans = opts.scans ?? [];
   const prisma: any = {
+    prescriptionScan: {
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        let count = 0;
+        for (const r of scans)
+          if (r.patientId === where.patientId && r.deletedAt === null) {
+            r.deletedAt = data.deletedAt;
+            count++;
+          }
+        return { count };
+      }),
+      findMany: jest.fn(async ({ where }: any) =>
+        scans
+          .filter((r) => r.patientId === where.patientId)
+          .map((r) => ({ id: r.id, objectKey: r.objectKey })),
+      ),
+      deleteMany: jest.fn(async ({ where }: any) => {
+        const i = scans.findIndex((r) => r.id === where.id);
+        if (i >= 0) scans.splice(i, 1);
+        return { count: i >= 0 ? 1 : 0 };
+      }),
+    },
     user: {
       findUnique: jest
         .fn()
@@ -34,8 +58,11 @@ function build(
     appointment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     $transaction: jest.fn(async (cb: any) => cb(prisma)),
   };
-  const svc = new (PatientsService as any)(prisma, {});
-  return { svc: svc as PatientsService, prisma };
+  const storage = {
+    remove: jest.fn(opts.removeImpl ?? (async () => undefined)),
+  };
+  const svc = new (PatientsService as any)(prisma, {}, storage);
+  return { svc: svc as PatientsService, prisma, storage, scans };
 }
 
 const account = {
@@ -149,5 +176,66 @@ describe('patient account deletion', () => {
     await expect(ghost.svc.deleteMyAccount('nope')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+});
+
+describe('patient account deletion: prescription scans', () => {
+  const user = { id: 'u1', role: 'PATIENT', patient: { id: 'p1' } };
+  const mk = () => [
+    { id: 's1', patientId: 'p1', objectKey: 'scans/p1/a', deletedAt: null },
+    { id: 's2', patientId: 'p1', objectKey: 'scans/p1/b', deletedAt: null },
+    { id: 's3', patientId: 'p2', objectKey: 'scans/p2/c', deletedAt: null },
+  ];
+
+  it('removes the objects and rows of the caller only', async () => {
+    const { svc, storage, scans } = build({ user, scans: mk() });
+    await svc.deleteMyAccount('u1');
+    expect(storage.remove.mock.calls.map((c) => c[0]).sort()).toEqual([
+      'scans/p1/a',
+      'scans/p1/b',
+    ]);
+    expect(scans.map((r) => r.id)).toEqual(['s3']);
+    expect(scans[0].deletedAt).toBeNull();
+  });
+
+  it('tolerates a storage failure: account still deleted, failed row kept soft-deleted for retry', async () => {
+    const { svc, storage, scans } = build({
+      user,
+      scans: mk(),
+      removeImpl: async (k) => {
+        if (k.endsWith('/a')) throw new Error('R2 down');
+      },
+    });
+    const out = await svc.deleteMyAccount('u1');
+    expect(out.deleted).toBe(true);
+    expect(storage.remove).toHaveBeenCalledTimes(2);
+    const left = scans.find((r) => r.id === 's1');
+    expect(left?.deletedAt).toBeInstanceOf(Date);
+    expect(scans.map((r) => r.id).sort()).toEqual(['s1', 's3']);
+  });
+
+  it('a second call retries leftovers and is otherwise a no-op', async () => {
+    let fail = true;
+    const { svc, storage, scans } = build({
+      user,
+      scans: mk(),
+      removeImpl: async () => {
+        if (fail) throw new Error('down');
+      },
+    });
+    await svc.deleteMyAccount('u1');
+    expect(scans.filter((r) => r.patientId === 'p1')).toHaveLength(2);
+    fail = false;
+    await svc.deleteMyAccount('u1');
+    expect(scans.map((r) => r.id)).toEqual(['s3']);
+    storage.remove.mockClear();
+    await svc.deleteMyAccount('u1');
+    expect(storage.remove).not.toHaveBeenCalled();
+  });
+
+  it('makes no storage call when the patient has no scans', async () => {
+    const { svc, storage } = build({ user, scans: [] });
+    await svc.deleteMyAccount('u1');
+    expect(storage.remove).not.toHaveBeenCalled();
   });
 });
