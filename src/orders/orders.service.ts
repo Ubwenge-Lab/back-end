@@ -273,6 +273,7 @@ export class OrdersService {
       // Send notification to pharmacy
       await this.notificationsService.create({
         pharmacyId: pharmacy.id,
+        branchId: order.branchId,
         orderId: order.id,
         type: 'ORDER_PLACED',
         title: 'New Order Received',
@@ -767,6 +768,7 @@ export class OrdersService {
     // Notify pharmacy
     await this.notificationsService.create({
       pharmacyId: order.pharmacyId,
+      branchId: order.branchId,
       orderId: order.id,
       type: 'ORDER_CANCELLED',
       title: 'Order Cancelled',
