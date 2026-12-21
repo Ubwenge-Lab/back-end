@@ -11756,6 +11756,7 @@
     },
     "/api/prescriptions/branch": {
       "get": {
+        "description": "Each row includes branch {id,name} and scans [{id,createdAt}] (no storage keys or URLs).",
         "operationId": "PrescriptionsController_getBranchPrescriptions",
         "parameters": [
           {
