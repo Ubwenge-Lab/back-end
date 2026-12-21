@@ -54,6 +54,8 @@ function build(
     scanIdempotencyKey: {
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
+    prescription: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    order: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     cartItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     appointment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     $transaction: jest.fn(async (cb: any) => cb(prisma)),
@@ -153,6 +155,42 @@ describe('patient account deletion', () => {
     });
   });
 
+  it('clears legacy inline prescription images and order image fields for the patient only, inside the transaction', async () => {
+    const { svc, prisma } = build({
+      user: { id: 'u1', role: 'PATIENT', patient: { id: 'p1' } },
+    });
+    let inTx = false;
+    prisma.$transaction.mockImplementation(async (cb: any) => {
+      inTx = true;
+      try {
+        return await cb(prisma);
+      } finally {
+        inTx = false;
+      }
+    });
+    const seen: boolean[] = [];
+    prisma.prescription.updateMany.mockImplementation(async () => {
+      seen.push(inTx);
+      return { count: 2 };
+    });
+    prisma.order.updateMany.mockImplementation(async () => {
+      seen.push(inTx);
+      return { count: 1 };
+    });
+
+    await svc.deleteMyAccount('u1');
+
+    expect(prisma.prescription.updateMany).toHaveBeenCalledWith({
+      where: { patientId: 'p1' },
+      data: { fileUrl: null, fileName: null, fileType: null },
+    });
+    expect(prisma.order.updateMany).toHaveBeenCalledWith({
+      where: { patientId: 'p1' },
+      data: { prescriptionImageUrl: null },
+    });
+    expect(seen).toEqual([true, true]);
+  });
+
   it('still deletes the account when there is no patient profile row', async () => {
     const { svc, prisma } = build({
       user: { id: 'u1', role: 'PATIENT', patient: null },
@@ -163,6 +201,7 @@ describe('patient account deletion', () => {
     expect(prisma.user.update).toHaveBeenCalled();
     expect(prisma.patient.update).not.toHaveBeenCalled();
     expect(prisma.cartItem.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.prescription.updateMany).not.toHaveBeenCalled();
   });
 
   it('refuses non-patient roles and unknown users', async () => {
