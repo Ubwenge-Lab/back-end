@@ -141,7 +141,7 @@ describe('OrdersService.create idempotency', () => {
     expect(await svc.create('u1', dto, KEY)).toEqual({ id: 'winner' });
   });
 
-  it('does not treat other unique violations (e.g. prescription) as a replay', async () => {
+  it('does not treat other unique violations (e.g. prescription) as a replay, answers 409', async () => {
     const prisma: any = {
       orderIdempotencyKey: { findUnique: jest.fn().mockResolvedValue(null) },
       $transaction: jest
@@ -157,7 +157,9 @@ describe('OrdersService.create idempotency', () => {
     svc.pharmaciesService = {
       findById: jest.fn().mockResolvedValue({ id: 'ph1', status: 'APPROVED' }),
     };
-    await expect(svc.create('u1', dto, KEY)).rejects.toThrow('unique');
+    await expect(svc.create('u1', dto, KEY)).rejects.toThrow(
+      'already been used',
+    );
   });
 
   it('without a key, never touches the idempotency table', async () => {

@@ -1013,6 +1013,28 @@
         ],
         "type": "object"
       },
+      "CreatePrescriptionRequestDto": {
+        "properties": {
+          "branchId": {
+            "description": "Pharmacy branch that should review the prescription",
+            "type": "string"
+          },
+          "notes": {
+            "description": "Optional note for the pharmacist",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "scanId": {
+            "description": "One of the caller's own scans (POST /scans), not yet attached to a prescription",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scanId",
+          "branchId"
+        ],
+        "type": "object"
+      },
       "CreateReceptionistLeaveDto": {
         "properties": {
           "endDate": {
@@ -11637,6 +11659,68 @@
         "summary": "Get a POS sale by ID",
         "tags": [
           "POS"
+        ]
+      }
+    },
+    "/api/prescription-requests": {
+      "get": {
+        "operationId": "PrescriptionRequestsController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "PENDING",
+                "APPROVED",
+                "REJECTED"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "My prescriptions with status, rejection reason, branch, typed items and order link",
+        "tags": [
+          "Prescription requests"
+        ]
+      },
+      "post": {
+        "operationId": "PrescriptionRequestsController_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePrescriptionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Send one of my scans to a pharmacy branch as a prescription request (idempotent per scan)",
+        "tags": [
+          "Prescription requests"
         ]
       }
     },

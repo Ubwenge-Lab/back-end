@@ -101,10 +101,11 @@ export class PrescriptionsController {
   @Roles(Role.PHARMACY, Role.PHARMACIST, Role.CASHIER, Role.NURSE)
   @ApiOperation({ summary: 'Update prescription status (Pharmacy)' })
   updateStatus(
+    @Req() req: RequestWithUser,
     @Param('id') id: string,
     @Body() dto: UpdatePrescriptionStatusDto,
   ) {
-    return this.prescriptionsService.updateStatus(id, dto);
+    return this.prescriptionsService.updateStatus(id, dto, req.user);
   }
 
   @Post('hospital-issue')

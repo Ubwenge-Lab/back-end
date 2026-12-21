@@ -1,0 +1,84 @@
+# Prescription-only ordering
+
+How a prescription-only (Rx) medicine gets from a patient's phone to a pharmacy order, what exists, and what the mobile app needs. Typed line items are the source of truth; there is no OCR/VLM step for scan requests.
+
+## 1. The flow today (mapped 21 Dec 2026)
+
+| Step | Who | Route | Result |
+| --- | --- | --- | --- |
+| a. Photo/PDF stored | patient | `POST /scans` (multipart, R2) | `PrescriptionScan` row, no prescription yet |
+| b. Prescription row created | patient | **new:** `POST /prescription-requests` `{scanId, branchId, notes?}` | `Prescription` `PENDING`, `branchId` = chosen branch, scan linked |
+|  | patient (web checkout, older) | `POST /prescriptions` `{fileUrl, fileName, fileType}` (base64 from `POST /upload/prescription`) | `PENDING`, no branch; branch queue only sees it if AI matching tags stock |
+|  | doctor | `POST /prescriptions/hospital-issue` | digital prescription with typed items |
+|  | counter staff | `POST /prescriptions/staff-direct-upload` | `PENDING`, `branchId` = staff branch |
+| c. Review in the queue | pharmacist, cashier, branch manager, nurse | `GET /prescriptions/branch?status=PENDING` (rows with `branchId` = my branch, or AI-matched stock at my branch); scan viewed with `GET /scans/prescription/:id` + `GET /scans/:id/url` | |
+| d. Approve (the web portal's path) | same staff | `POST /prescriptions/:id/confirm-transcription` `{items[], createOrder?, type?, paymentMethod?}` | replaces the typed items, sets `APPROVED`, `reviewedAt`; with `createOrder: true` also places the order for the patient at that branch. 403 unless the prescription is in the caller's branch queue |
+| e. Reject | same staff (+ `PHARMACY` owner) | `PUT /prescriptions/:id/status` `{status:'REJECTED', rejectionReason}` | `REJECTED`, patient notified. **The web portal has no button for this** (see section 4) |
+| f. Order | patient | `POST /orders` with `prescriptionId` (`Idempotency-Key` supported) | order `PENDING` at the branch |
+
+Order validation (`OrdersService.create`) for a `prescriptionId`:
+
+1. prescription exists (404), belongs to the caller (403), is `APPROVED` (400);
+2. **(added)** no order exists for it yet (409); the unique index `orders.prescriptionId` also decides concurrent attempts (409);
+3. **(added)** when the prescription carries a `branchId` (patient request, counter upload): the order's `branchId` must equal it and belong to `pharmacyId` (400), and every prescription-only item must be a typed line with a matched medication and within the prescribed quantity (400);
+4. existing: pharmacy approved, each item belongs to the pharmacy, stock, and a prescription-only item without any `prescriptionId` is refused.
+
+Tenancy: patients only see and use their own prescriptions; staff see a prescription only through a real link (its branch, a matched stock line, an order, its hospital) via `canReadPrescription`, now also enforced on `PUT /prescriptions/:id/status` (it was open to any pharmacist/cashier/nurse/pharmacy owner before).
+
+Statuses: `PENDING` -> `APPROVED` | `REJECTED`. A rejected request stays rejected; the patient uploads a new scan and sends a new request.
+
+## 2. What was missing and was added
+
+- `POST /prescription-requests`: attach a scan of mine to a request for a branch. Idempotent per scan (see contract).
+- `GET /prescription-requests`: my prescriptions with status, rejection reason, branch, typed items, order link and a `canOrder` flag; no base64, no user data.
+- `POST /orders` rules 2 and 3 above, and the 409 for a prescription that already has an order.
+- `PUT /prescriptions/:id/status`: tenancy check; a rejection needs a reason.
+
+No new approval workflow: the pharmacist approves through the existing `confirm-transcription` (web: Branch -> Prescriptions).
+
+## 3. Contract for the mobile team
+
+All routes need a patient JWT. Base path `/api`.
+
+### Send a scan to a branch
+
+`POST /prescription-requests`  body `{ "scanId": uuid, "branchId": uuid, "notes"?: string (<= 500) }` -> **201** a request object (below).
+
+- `scanId` must be one of the caller's own undeleted scans; anything else is **404** (no hint whether it exists).
+- `branchId` must be an approved, active branch of an approved pharmacy (public list: `GET /pharmacies/locations/public`), else **404**.
+- Idempotent: repeating the call for the same scan and the same branch (retry, double tap, concurrent calls) returns the same request, never a second one. No `Idempotency-Key` header is needed: the scan is the idempotency anchor. A scan already attached to another branch's request, to another prescription, or to a rejected request answers **409**: upload a new scan (`POST /scans`) to send another request.
+
+### List my prescriptions
+
+`GET /prescription-requests?status=PENDING|APPROVED|REJECTED` (optional; latest 100, newest first) -> **200** array of:
+
+```
+{ id, status: PENDING|APPROVED|REJECTED, rejectionReason: string|null, reviewedAt: iso|null, createdAt: iso,
+  branch: { id, name, address, pharmacyId, pharmacyName } | null,
+  scanIds: [uuid],
+  items: [{ id, medicationName, dosage, frequency, duration, quantity, matchedMedicationId: uuid|null, available }],
+  order: { id, orderNumber, status } | null,
+  canOrder: boolean }          // APPROVED and no order yet
+```
+
+`items` stay empty until the pharmacist has typed them. Show `rejectionReason` for `REJECTED`. `GET /prescriptions/my-prescriptions` still exists but returns whole rows including any base64 image; prefer the route above.
+
+### Order with an approved prescription
+
+`POST /orders` (header `Idempotency-Key: <uuid>`) with `prescriptionId`, `branchId` = `branch.id`, `pharmacyId` = `branch.pharmacyId`, items from `items[].matchedMedicationId` (quantity <= `items[].quantity`; skip lines with a null `matchedMedicationId`, the pharmacist sells those at the counter).
+
+Errors: 400 not approved / other branch / item not on the prescription / quantity above prescribed; 403 not yours; 404 unknown; **409** `This prescription has already been used for an order` (one order per prescription).
+
+### Viewing the scan
+
+`GET /scans/:id/url` (owner) as before.
+
+## 4. Gaps and dangers (report, not built)
+
+- **The web portal cannot reject.** `branch/prescriptions` only has "approve" (`confirm-transcription`); `PUT /prescriptions/:id/status` with a reason exists but no screen calls it. Until it does, a patient request the pharmacist cannot honour stays `PENDING` forever. Needs a small web change (reject + reason).
+- **One order per prescription, even if the order is cancelled.** `orders.prescriptionId` is unique; relaxing it needs a non-additive migration, so a cancelled order burns the prescription and the patient must send a new request.
+- **No pharmacist notification** for a new request (the queue shows it; web polls). A `Notification` for the branch is a follow-up.
+- Prescriptions without a `branchId` (web checkout, hospital-issued) keep the older, looser rules: an approved one can still be used for any prescription-only item at one pharmacy.
+- `POST /orders` does not check in general that `branchId` belongs to `pharmacyId` (only for branch-bound prescriptions). A patient can name a branch of another pharmacy on ordinary orders.
+- `confirm-transcription` can re-approve a prescription at any time, even after an order exists; it replaces the typed items under that order.
+- Request rows have `aiProcessingStatus = null`; the web branch page prints "AI: null" for them (cosmetic).
