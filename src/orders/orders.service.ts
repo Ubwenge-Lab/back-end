@@ -679,6 +679,9 @@ export class OrdersService {
           status: dto.status as any,
           cancellationReason: dto.cancellationReason,
           cancelledAt: dto.status === 'CANCELLED' ? new Date() : undefined,
+          ...(dto.status === 'CANCELLED'
+            ? this.releasePrescriptionData(order)
+            : {}),
         },
       });
       if (res.count !== 1) {
@@ -748,6 +751,7 @@ export class OrdersService {
           status: 'CANCELLED',
           cancellationReason: dto.cancellationReason,
           cancelledAt: new Date(),
+          ...this.releasePrescriptionData(order),
         },
       });
       if (res.count !== 1) {
@@ -804,6 +808,30 @@ export class OrdersService {
         data: { quantity: { increment: item.quantity } },
       });
     }
+  }
+
+  /**
+   * orders.prescriptionId is unique, so a cancelled order would burn its
+   * prescription. When an order is cancelled before anything was handed out
+   * (PENDING, ACCEPTED, PREPARING; stock is restored) the live link is nulled
+   * in the cancel transaction and kept in `releasedPrescriptionId` for audit,
+   * so the patient can order again. Later cancellations (ready, out for
+   * delivery) keep the link: the medicine may already have left the pharmacy.
+   */
+  private releasePrescriptionData(order: {
+    status: string;
+    prescriptionId?: string | null;
+  }) {
+    if (
+      !order.prescriptionId ||
+      !['PENDING', 'ACCEPTED', 'PREPARING'].includes(order.status)
+    ) {
+      return {};
+    }
+    return {
+      prescriptionId: null,
+      releasedPrescriptionId: order.prescriptionId,
+    };
   }
 
   private validateStatusTransition(currentStatus: string, newStatus: string) {

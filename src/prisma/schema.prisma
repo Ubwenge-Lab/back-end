@@ -704,6 +704,7 @@ model Order {
   deliveryFee             Float?                @default(0)
   deliveryZone            String?
   prescriptionId          String?               @unique
+  releasedPrescriptionId  String?
   subtotal                Float?                @default(0)
   total                   Float
   paymentMethod           PaymentMethod?
