@@ -73,6 +73,16 @@ Errors: 400 not approved / other branch / item not on the prescription / quantit
 
 `GET /scans/:id/url` (owner) as before.
 
+## 3a. New notification type `PRESCRIPTION_REQUEST_RECEIVED`
+
+`POST /prescription-requests` now notifies the branch's active pharmacists and its manager with `type: "PRESCRIPTION_REQUEST_RECEIVED"` (title "New prescription request"). Any web or mobile notification screen that switches on `type` (icon, colour, deep link) can now receive a value it has never seen. Clients need a default branch:
+
+- render title and message with a generic icon (no crash on an unknown enum value, no blank row);
+- for pharmacy users, deep-link to the branch prescription queue (`/prescriptions/branch?status=PENDING`) when the type is recognised, otherwise just open the notification list;
+- do not filter unknown types out of the unread badge count.
+
+The clients are not edited by this change.
+
 ## 4. Gaps and dangers (report, not built)
 
 - **The web portal cannot reject.** `branch/prescriptions` only has "approve" (`confirm-transcription`); `PUT /prescriptions/:id/status` with a reason exists but no screen calls it. Until it does, a patient request the pharmacist cannot honour stays `PENDING` forever. Needs a small web change (reject + reason).
