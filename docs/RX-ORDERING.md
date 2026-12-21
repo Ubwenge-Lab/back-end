@@ -80,5 +80,5 @@ Errors: 400 not approved / other branch / item not on the prescription / quantit
 - **No pharmacist notification** for a new request (the queue shows it; web polls). A `Notification` for the branch is a follow-up.
 - Prescriptions without a `branchId` (web checkout, hospital-issued) keep the older, looser rules: an approved one can still be used for any prescription-only item at one pharmacy.
 - ~~`POST /orders` did not check that `branchId` belongs to `pharmacyId`.~~ Fixed: every order now needs a branch of the named pharmacy (404 unknown branch, 400 mismatch).
-- `confirm-transcription` can re-approve a prescription at any time, even after an order exists; it replaces the typed items under that order.
+- ~~`confirm-transcription` could re-approve a prescription after an order existed.~~ Fixed: 409 `This prescription already has an order; its items can no longer be changed` (check and item replacement in one transaction). PENDING prescriptions and re-edits before an order still work.
 - Request rows have `aiProcessingStatus = null`; the web branch page prints "AI: null" for them (cosmetic).

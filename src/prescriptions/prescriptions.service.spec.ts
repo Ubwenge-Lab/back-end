@@ -850,6 +850,7 @@ describe('PrescriptionsService', () => {
         update: jest.fn().mockResolvedValue({ id: 'rx1', status: 'APPROVED' }),
         findMany: jest.fn().mockResolvedValue([]),
       },
+      order: { findFirst: jest.fn().mockResolvedValue(null) },
       prescriptionMedication: {
         findFirst: jest.fn().mockResolvedValue(null),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -866,7 +867,7 @@ describe('PrescriptionsService', () => {
       $transaction: jest
         .fn()
         .mockImplementation((arg: any) =>
-          Array.isArray(arg) ? Promise.all(arg) : arg({}),
+          Array.isArray(arg) ? Promise.all(arg) : arg(prisma),
         ),
     };
     staffService = {
@@ -1075,6 +1076,20 @@ describe('PrescriptionsService', () => {
           items: [{ medicationId: 'm1', quantity: 10 }],
         }),
       );
+    });
+
+    it('409 when the prescription already has an order; items are not replaced and nothing is re-approved', async () => {
+      prisma.order.findFirst = jest.fn().mockResolvedValue({ id: 'ord1' });
+      await expect(
+        service.confirmTranscription('u1', 'rx1', confirmDto as any),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.order.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { prescriptionId: 'rx1' } }),
+      );
+      expect(prisma.prescriptionMedication.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.prescriptionMedication.createMany).not.toHaveBeenCalled();
+      expect(prisma.prescription.update).not.toHaveBeenCalled();
+      expect(ordersService.create).not.toHaveBeenCalled();
     });
 
     it('forbids confirming a prescription that belongs to another branch', async () => {
