@@ -221,6 +221,18 @@ export class OrdersService {
       throw new BadRequestException('Pharmacy is not approved');
     }
 
+    // Tenancy: the branch must exist and belong to the named pharmacy, so a
+    // caller cannot route an order (and its notifications) to another
+    // pharmacy's branch.
+    const orderBranch = await this.prisma.branch.findUnique({
+      where: { id: dto.branchId },
+      select: { pharmacyId: true },
+    });
+    if (!orderBranch) throw new NotFoundException('Branch not found');
+    if (orderBranch.pharmacyId !== dto.pharmacyId) {
+      throw new BadRequestException('Branch does not belong to this pharmacy');
+    }
+
     // Validate items and calculate subtotal
     let order: Awaited<ReturnType<typeof this.createInTx>>;
     try {

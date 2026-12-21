@@ -79,6 +79,6 @@ Errors: 400 not approved / other branch / item not on the prescription / quantit
 - **One order per prescription, even if the order is cancelled.** `orders.prescriptionId` is unique; relaxing it needs a non-additive migration, so a cancelled order burns the prescription and the patient must send a new request.
 - **No pharmacist notification** for a new request (the queue shows it; web polls). A `Notification` for the branch is a follow-up.
 - Prescriptions without a `branchId` (web checkout, hospital-issued) keep the older, looser rules: an approved one can still be used for any prescription-only item at one pharmacy.
-- `POST /orders` does not check in general that `branchId` belongs to `pharmacyId` (only for branch-bound prescriptions). A patient can name a branch of another pharmacy on ordinary orders.
+- ~~`POST /orders` did not check that `branchId` belongs to `pharmacyId`.~~ Fixed: every order now needs a branch of the named pharmacy (404 unknown branch, 400 mismatch).
 - `confirm-transcription` can re-approve a prescription at any time, even after an order exists; it replaces the typed items under that order.
 - Request rows have `aiProcessingStatus = null`; the web branch page prints "AI: null" for them (cosmetic).
