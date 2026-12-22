@@ -20,6 +20,7 @@ const EXPECTED_PUBLIC = [
   'GET /medications/:id',
   'GET /medications/registry/search',
   'GET /medications/search',
+  'GET /medications/suggest',
   'GET /pharmacies',
   'GET /pharmacies/locations/public',
   'GET /support/tickets/settings',
