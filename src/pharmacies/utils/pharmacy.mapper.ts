@@ -31,21 +31,30 @@ function mapRegion(pharmacy: any): string {
   }
   return 'Unknown';
 }
-export function getPharmacyStatus(hours: string): 'OPEN' | 'CLOSED' {
+/** Rwanda (Africa/Kigali) is UTC+2 all year: no daylight saving time. */
+const KIGALI_UTC_OFFSET_MINUTES = 120;
+const MINUTES_PER_DAY = 24 * 60;
+
+/**
+ * Minutes since local midnight in Africa/Kigali. Plain arithmetic instead of
+ * `toLocaleString({ timeZone })`, which builds a new Intl formatter on every call
+ * and made this function ~35% of all CPU on the map endpoints (one call per branch).
+ */
+export function kigaliMinutesOfDay(now: Date = new Date()): number {
+  const utcMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  return (utcMinutes + KIGALI_UTC_OFFSET_MINUTES) % MINUTES_PER_DAY;
+}
+
+export function getPharmacyStatus(
+  hours: string,
+  now: Date = new Date(),
+): 'OPEN' | 'CLOSED' {
   if (!hours) return 'CLOSED';
 
   const [openTimeStr, closedTimeStr] = hours.split('-');
   if (!openTimeStr || !closedTimeStr) return 'CLOSED';
 
-  const nowString = new Date().toLocaleString('en-US', {
-    timeZone: 'Africa/Kigali',
-  });
-  const kigaliDate = new Date(nowString);
-
-  const currentHour = kigaliDate.getHours();
-  const currentMin = kigaliDate.getMinutes();
-
-  const currentTotalMinutes = currentHour * 60 + currentMin;
+  const currentTotalMinutes = kigaliMinutesOfDay(now);
 
   const [openHour, openMin] = openTimeStr.split(':').map(Number);
   const openTotalMinutes = openHour * 60 + openMin;
