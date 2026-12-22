@@ -5361,7 +5361,7 @@
             "bearer": []
           }
         ],
-        "summary": "Store the patient’s last known location — only with explicit consent in the request",
+        "summary": "Deprecated no-op: the server never stores location. Returns { stored: false }; send lat/lng with each search instead",
         "tags": [
           "Availability"
         ]

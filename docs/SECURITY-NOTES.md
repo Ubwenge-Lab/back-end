@@ -50,7 +50,7 @@ Note on refresh tokens: only one refresh token hash is stored per user, so signi
 - Returns business-public facts only (name, address, phone, price, distance, `inStock`). No exact quantity, no expiry date.
 - `q` 2-60 chars, radius <= 20 km, limit <= 20. The location is used to rank that single request; it is never stored or logged (the logging interceptor does not log query strings).
 - Throttled per IP: `THROTTLE_PUBLIC_SEARCH_LIMIT` (default 30 per minute). Carrier-NAT users share an IP, so raise it if real traffic trips it.
-- The signed-in routes (`/availability`, `/availability/delivery-quote`, `PATCH /availability/location`) are unchanged and still PATIENT-only.
+- The signed-in routes (`/availability`, `/availability/delivery-quote`, `PATCH /availability/location`) are still PATIENT-only. `PATCH /availability/location` is now a no-op that answers `{ stored: false, reason }` and writes nothing (owner rule: location is never saved server-side). Remaining readers/writers of `Patient.lastLat/lastLng`: `AuthService.registerPatient` still copies optional `latitude/longitude` from the sign-up form into those columns, and `TriangulationService` (super-admin map, `view=live`) reads them; with no other writer, `live` points come only from sign-up coordinates. Decide whether to drop the sign-up write and the column.
 
 ## Public doctor slots
 
