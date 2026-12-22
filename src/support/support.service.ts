@@ -34,6 +34,13 @@ export class SupportService {
   async getSettings() {
     let settings = await this.prisma.platformSettings.findUnique({
       where: { id: 'singleton' },
+      select: {
+        id: true,
+        supportEmail: true,
+        supportPhone: true,
+        supportName: true,
+        updatedAt: true,
+      },
     });
 
     // Fallback if DB is not seeded

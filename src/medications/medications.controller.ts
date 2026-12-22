@@ -15,6 +15,8 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { MedicationsService } from './medications.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { publicSearchLimit } from '../common/throttling/throttle.config';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../common/constants/role.enum';
@@ -37,8 +39,9 @@ export class MedicationsController {
   @Get('search')
   @Throttle({ default: { limit: 20, ttl: 60000 } }) // Limit to 20 requests per 1 minute for this route
   @ApiOperation({ summary: 'Search medications across all pharmacies' })
-  search(@Query() dto: SearchMedicationsDto) {
-    return this.medicationsService.search(dto);
+  @UseGuards(OptionalJwtAuthGuard)
+  search(@Query() dto: SearchMedicationsDto, @Req() req: any) {
+    return this.medicationsService.searchPublic(dto, req.user);
   }
 
   // Registry - Search official FDA database (Public)
@@ -99,9 +102,14 @@ export class MedicationsController {
 
   // Get medication by ID
   @Get(':id')
-  @ApiOperation({ summary: 'Get medication by ID' })
-  getMedicationById(@Param('id') id: string) {
-    return this.medicationsService.findById(id);
+  @Throttle({ default: { limit: () => publicSearchLimit(), ttl: 60000 } })
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary:
+      'Get medication by ID. Public fields for everyone; stock-management fields only for the owning pharmacy side',
+  })
+  getMedicationById(@Param('id') id: string, @Req() req: any) {
+    return this.medicationsService.findDetailForViewer(id, req.user);
   }
 
   // Pharmacy - Bulk create/upsert medications from CSV upload

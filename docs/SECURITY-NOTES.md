@@ -45,7 +45,7 @@ Note on refresh tokens: only one refresh token hash is stored per user, so signi
 
 ## Guest medicine search (no login)
 
-`GET /api/availability/public?q=&lat=&lng=&radius=&limit=` is the only unauthenticated availability route.
+`GET /api/availability/public?q=&lat=&lng=&radius=&limit=` is the only unauthenticated *availability* route (see "Public (unauthenticated) routes" below for every other open route).
 
 - Returns business-public facts only (name, address, phone, price, distance, `inStock`). No exact quantity, no expiry date.
 - `q` 2-60 chars, radius <= 20 km, limit <= 20. The location is used to rank that single request; it is never stored or logged (the logging interceptor does not log query strings).
@@ -79,3 +79,29 @@ Each sign-in creates a row in `auth_sessions`; both tokens carry its id (`sid`).
 - `auth_sessions` rows whose `expiresAt` is in the past.
 
 Each step is one `deleteMany` with a time predicate, so it is idempotent and safe when several API instances run it at once. It logs only the counts. A failing step is logged by error name and does not stop the other step. `run()` can also be called by hand (for example from a one-off script) to prune on demand.
+
+## Public (unauthenticated) routes
+
+The JWT guard is applied per controller/handler (it is not a global guard), so "public" means: `@Public()`, or no JWT guard on the class or handler. `src/common/testing/public-routes.spec.ts` fails if this set changes, so a new open route cannot slip in unreviewed. Last audited 22 Dec 2026. All of them sit behind the global throttler (default 100/min per IP); the stricter per-route limits are noted.
+
+| Route | Returns / does | Throttle |
+|---|---|---|
+| `GET /` | static HTML hello | global |
+| `GET /health/live`, `/health/ready` | liveness/readiness | exempt |
+| `GET /availability/public` | guest medicine search: name, address, phone, price, distance, `inStock` | `THROTTLE_PUBLIC_SEARCH_LIMIT` (30) |
+| `GET /pharmacies/locations/public` | approved active branches: name, address, phone, coordinates, open/closed, hours | 30 |
+| `GET /pharmacies` | approved pharmacies, **allow-list**: id, name, address, phone, latitude, longitude, operatingHours, logoUrl, status, isLocationVerified, medication count | 30 |
+| `GET /medications/search` | in-stock medications of approved pharmacies, **allow-list**: id, name, chemicalName, description, category, price, requiresPrescription, imageUrl, `inStock`, pharmacyId/branchId, pharmacy and branch name/address/phone/coordinates. Exact `quantity` only with a valid login | 20 |
+| `GET /medications/:id` | same public projection (404 unless pharmacy APPROVED and branch active). The owning pharmacy, its branch manager/staff and super admins (valid token) also get quantity, lowStockThreshold, batchNumber, expiryDate, manufacturer, timestamps; the inventory edit pages need these | 30 |
+| `GET /medications/registry/search` | national medicine registry (public regulatory data) | 20 |
+| `GET /doctors/:id/slots` | free time labels for a day | `THROTTLE_PUBLIC_SLOTS_LIMIT` (60) |
+| `GET /insurance/providers` | list of insurer names | global |
+| `GET /leave/types` | static leave type list | global |
+| `GET /support/tickets/settings` | support name/email/phone | 30 |
+| `POST /support/tickets` | anonymous support ticket (auth optional) | 5/min per IP |
+| `POST /auth/login`, `/auth/register/{patient,pharmacy,hospital}`, `/auth/hospital-staff/activate`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/forgot-password`, `/auth/reset-password` | account flows | auth limits (section 4) |
+| `POST /auth/otp/{request,verify,resend}` | OTP flows | OTP limits (section 4) |
+| `POST /payments/webhook/{mtn,hospital,mock-callback}`, `POST /prescriptions/webhook/external-fulfillment` | provider callbacks, protected by `WebhookAuthGuard` (signature/secret), not a login | global |
+| `GET /auth/crash` | Sentry test. Returns 404 unless `ENABLE_SENTRY_TEST_ROUTE=true` (it used to throw for anyone, letting anyone flood Sentry) | global |
+
+Rules for public responses: use `select` allow-lists, never `include: true` or a whole Prisma row. Never return licence numbers/documents, manager or owner emails, temp-password hashes/expiry, owner user ids, cost or supplier data, batch/expiry, or exact stock to anonymous callers. `medications.public-response.spec.ts` deep-scans the responses for keys matching `/password|hash|token|secret|license|email/i`.

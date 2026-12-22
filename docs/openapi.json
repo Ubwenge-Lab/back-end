@@ -9893,7 +9893,7 @@
             "description": ""
           }
         },
-        "summary": "Get medication by ID",
+        "summary": "Get medication by ID. Public fields for everyone; stock-management fields only for the owning pharmacy side",
         "tags": [
           "Medications"
         ]
@@ -10975,7 +10975,7 @@
             "description": ""
           }
         },
-        "summary": "Get all approved pharmacies (Public)",
+        "summary": "Get all approved pharmacies (Public): name, address, phone, coordinates, hours, logo only",
         "tags": [
           "Pharmacies"
         ]
