@@ -75,7 +75,11 @@ export class PharmaciesController {
   // ========================================
 
   @Get()
-  @ApiOperation({ summary: 'Get all approved pharmacies (Public)' })
+  @Throttle({ default: { limit: () => publicSearchLimit(), ttl: 60000 } })
+  @ApiOperation({
+    summary:
+      'Get all approved pharmacies (Public): name, address, phone, coordinates, hours, logo only',
+  })
   getApprovedPharmacies() {
     return this.pharmaciesService.getApprovedPharmacies();
   }

@@ -10,6 +10,7 @@ import {
   HttpCode,
   HttpStatus,
   Put,
+  NotFoundException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Request } from 'express';
@@ -48,6 +49,10 @@ export class AuthController {
 
   @Get('crash')
   testCrash() {
+    // Unauthenticated; would otherwise let anyone flood Sentry/500s. Off unless explicitly enabled.
+    if (process.env.ENABLE_SENTRY_TEST_ROUTE !== 'true') {
+      throw new NotFoundException();
+    }
     throw new Error('Sentry Test Crash from Backend!');
   }
 

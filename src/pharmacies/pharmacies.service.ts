@@ -955,9 +955,21 @@ export class PharmaciesService {
   // ========================================
 
   async getApprovedPharmacies() {
+    // Public (no login) listing: explicit allow-list. Never add licence/registration documents,
+    // owner userId, representative name, rejection reason or any User relation here.
     return this.prisma.pharmacy.findMany({
       where: { status: 'APPROVED' },
-      include: {
+      select: {
+        id: true,
+        name: true,
+        address: true,
+        phone: true,
+        latitude: true,
+        longitude: true,
+        operatingHours: true,
+        logoUrl: true,
+        status: true,
+        isLocationVerified: true,
         _count: {
           select: { medications: true },
         },
