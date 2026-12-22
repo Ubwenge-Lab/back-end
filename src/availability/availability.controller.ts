@@ -71,7 +71,7 @@ export class AvailabilityController {
   @Roles(Role.PATIENT)
   @ApiOperation({
     summary:
-      'Store the patient’s last known location — only with explicit consent in the request',
+      'Deprecated no-op: the server never stores location. Returns { stored: false }; send lat/lng with each search instead',
   })
   updateLocation(@Req() req: any, @Body() dto: UpdateLocationDto) {
     return this.availability.storeLocation(req.user.sub, dto);

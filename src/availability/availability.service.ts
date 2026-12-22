@@ -257,38 +257,19 @@ export class AvailabilityService {
   }
 
   /**
-   * Location is only persisted when the caller explicitly consents.
-   * Search itself does not write it — see the removal in TriangulationService.
+   * Owner rule: location is never saved server-side. The endpoint is kept so existing clients
+   * keep working, but it validates the request and stores nothing: no write to the patient row,
+   * and the coordinates are neither logged nor echoed back. (Search ranks per request from the
+   * coordinates sent with that request.)
    */
-  async storeLocation(
-    userId: string,
-    dto: { lat: number; lng: number; consent?: boolean },
+  storeLocation(
+    _userId: string,
+    _dto: { lat: number; lng: number; consent?: boolean },
   ) {
-    if (dto.consent !== true) {
-      return {
-        stored: false,
-        reason:
-          'Location was not saved: consent was not given for this request.',
-      };
-    }
-
-    const patient = await this.prisma.patient.findFirst({
-      where: { userId },
-      select: { id: true },
-    });
-    if (!patient)
-      return { stored: false, reason: 'No patient profile for this account.' };
-
-    await this.prisma.patient.update({
-      where: { id: patient.id },
-      data: { lastLat: dto.lat, lastLng: dto.lng },
-    });
-
     return {
-      stored: true,
-      lat: dto.lat,
-      lng: dto.lng,
-      note: 'Saved as your last known location. Cleared when you update it or ask support to remove it.',
+      stored: false,
+      reason:
+        'Location is not saved on the server. Send lat/lng with each search request instead.',
     };
   }
 }
