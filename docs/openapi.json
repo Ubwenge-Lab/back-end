@@ -2578,6 +2578,22 @@
         ],
         "type": "object"
       },
+      "SendChatMessageDto": {
+        "properties": {
+          "clientMessageId": {
+            "description": "Client-generated id for retry-safe sends (same as the Idempotency-Key header)",
+            "type": "string"
+          },
+          "content": {
+            "description": "Message text, trimmed server-side, 1-2000 characters",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
       "SendHospitalMessageDto": {
         "properties": {
           "content": {
@@ -5617,6 +5633,26 @@
         ]
       }
     },
+    "/api/chat/unread-count": {
+      "get": {
+        "operationId": "ChatController_getUnreadCount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Unread chat messages per appointment for the signed-in user, plus a total",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
     "/api/chat/{appointmentId}/history": {
       "get": {
         "operationId": "ChatController_getHistory",
@@ -5641,7 +5677,64 @@
             "bearer": []
           }
         ],
-        "summary": "Get chat history for a specific appointment",
+        "summary": "Get chat history for an appointment; marks the other party's messages as read",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/api/chat/{appointmentId}/messages": {
+      "post": {
+        "operationId": "ChatController_sendMessage",
+        "parameters": [
+          {
+            "description": "The id of the appointment",
+            "in": "path",
+            "name": "appointmentId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Retry-safe key, 1-100 chars [A-Za-z0-9._:-]",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendChatMessageDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Send a chat message (REST fallback for the socket); idempotent with Idempotency-Key or clientMessageId",
         "tags": [
           "Chat"
         ]
