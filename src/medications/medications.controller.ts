@@ -11,6 +11,7 @@ import {
   Query,
   UseGuards,
   Req,
+  Header,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { MedicationsService } from './medications.service';
@@ -42,6 +43,18 @@ export class MedicationsController {
   @UseGuards(OptionalJwtAuthGuard)
   search(@Query() dto: SearchMedicationsDto, @Req() req: any) {
     return this.medicationsService.searchPublic(dto, req.user);
+  }
+
+  // Public - autocomplete suggestions (text only, cacheable)
+  @Get('suggest')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @Header('Cache-Control', 'public, max-age=60')
+  @ApiOperation({
+    summary:
+      'Medicine autocomplete: up to 8 { text, kind, medicationId? }; q min 2 / max 60 chars',
+  })
+  suggest(@Query('q') q: string) {
+    return this.medicationsService.suggest(q);
   }
 
   // Registry - Search official FDA database (Public)

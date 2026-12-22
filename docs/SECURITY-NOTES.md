@@ -94,6 +94,7 @@ The JWT guard is applied per controller/handler (it is not a global guard), so "
 | `GET /medications/search` | in-stock medications of approved pharmacies, **allow-list**: id, name, chemicalName, description, category, price, requiresPrescription, imageUrl, `inStock`, pharmacyId/branchId, pharmacy and branch name/address/phone/coordinates. Exact `quantity` only with a valid login | 20 |
 | `GET /medications/:id` | same public projection (404 unless pharmacy APPROVED and branch active). The owning pharmacy, its branch manager/staff and super admins (valid token) also get quantity, lowStockThreshold, batchNumber, expiryDate, manufacturer, timestamps; the inventory edit pages need these | 30 |
 | `GET /medications/registry/search` | national medicine registry (public regulatory data) | 20 |
+| `GET /medications/suggest` | autocomplete: `{ suggestions: [{ text, kind, medicationId? }] }` (max 8). Only names of in-stock medications at APPROVED pharmacies / active branches, and registry generic names. No prices, stock, pharmacy data. `Cache-Control: public, max-age=60`. See docs/MEDICINE-SUGGEST.md | 60 |
 | `GET /doctors/:id/slots` | free time labels for a day | `THROTTLE_PUBLIC_SLOTS_LIMIT` (60) |
 | `GET /insurance/providers` | list of insurer names | global |
 | `GET /leave/types` | static leave type list | global |

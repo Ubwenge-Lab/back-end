@@ -19,6 +19,60 @@ import {
   BulkCreateMedicationDto,
 } from './dto';
 
+export const SUGGEST_MIN_LEN = 2;
+export const SUGGEST_MAX_LEN = 60;
+export const SUGGEST_LIMIT = 8;
+const SUGGEST_CANDIDATES = 100;
+
+export interface MedicineSuggestion {
+  text: string;
+  kind: 'medicine' | 'registry';
+  medicationId?: string;
+}
+
+/** 0 = starts with q, 1 = a later word starts with q, 2 = contains q, -1 = no match. */
+function matchTier(text: string, q: string): number {
+  const t = text.toLowerCase();
+  const i = t.indexOf(q);
+  if (i < 0) return -1;
+  if (i === 0) return 0;
+  return /[\s\-/(,]/.test(t[i - 1]) ? 1 : 2;
+}
+
+/** Rank, dedupe case-insensitively (a stocked medicine wins over a registry entry), cap at 8. */
+export function rankSuggestions(
+  candidates: MedicineSuggestion[],
+  rawQuery: string,
+): MedicineSuggestion[] {
+  const q = rawQuery.trim().toLowerCase();
+  const best = new Map<string, { s: MedicineSuggestion; tier: number }>();
+  for (const c of candidates) {
+    const text = c.text?.trim();
+    if (!text) continue;
+    const tier = matchTier(text, q);
+    if (tier < 0) continue;
+    const key = text.toLowerCase();
+    const prev = best.get(key);
+    if (!prev || (prev.s.kind === 'registry' && c.kind === 'medicine')) {
+      // explicit allow-list copy: nothing but text/kind/medicationId can leave this function
+      const s: MedicineSuggestion = { text, kind: c.kind };
+      if (c.kind === 'medicine' && c.medicationId)
+        s.medicationId = c.medicationId;
+      best.set(key, { s, tier });
+    }
+  }
+  return [...best.values()]
+    .sort(
+      (a, b) =>
+        a.tier - b.tier ||
+        (a.s.kind === b.s.kind ? 0 : a.s.kind === 'medicine' ? -1 : 1) ||
+        a.s.text.length - b.s.text.length ||
+        a.s.text.localeCompare(b.s.text),
+    )
+    .slice(0, SUGGEST_LIMIT)
+    .map((x) => x.s);
+}
+
 const PUBLIC_PHARMACY_SELECT = {
   id: true,
   name: true,
@@ -706,6 +760,60 @@ export class MedicationsService {
     }
 
     return updated;
+  }
+
+  /**
+   * Autocomplete for the medicine search box. Public: returns ONLY { text, kind, medicationId? }
+   * (no prices, stock counts, pharmacies). Matching is Prisma `contains` (parameterised; Prisma
+   * escapes LIKE wildcards), case-insensitive. Ranking: prefix, then word-prefix, then contains.
+   */
+  async suggest(
+    rawQuery: unknown,
+  ): Promise<{ suggestions: MedicineSuggestion[] }> {
+    const q = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+    if (q.length < SUGGEST_MIN_LEN || q.length > SUGGEST_MAX_LEN) {
+      return { suggestions: [] };
+    }
+
+    const [stocked, registry] = await Promise.all([
+      this.prisma.medication.findMany({
+        where: {
+          quantity: { gt: 0 },
+          pharmacy: { status: 'APPROVED' },
+          branch: { isActive: true },
+          OR: [
+            { name: { contains: q, mode: 'insensitive' } },
+            { chemicalName: { contains: q, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true, name: true, chemicalName: true },
+        orderBy: { name: 'asc' },
+        take: SUGGEST_CANDIDATES,
+      }),
+      this.prisma.medicationRegistry.findMany({
+        where: { genericName: { contains: q, mode: 'insensitive' } },
+        select: { genericName: true },
+        orderBy: { genericName: 'asc' },
+        take: SUGGEST_CANDIDATES,
+      }),
+    ]);
+
+    const candidates: MedicineSuggestion[] = [];
+    for (const m of stocked) {
+      if (m.name)
+        candidates.push({ text: m.name, kind: 'medicine', medicationId: m.id });
+      if (m.chemicalName)
+        candidates.push({
+          text: m.chemicalName,
+          kind: 'medicine',
+          medicationId: m.id,
+        });
+    }
+    for (const r of registry) {
+      if (r.genericName)
+        candidates.push({ text: r.genericName, kind: 'registry' });
+    }
+    return { suggestions: rankSuggestions(candidates, q) };
   }
 
   // Search official FDA registry

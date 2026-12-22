@@ -9848,6 +9848,30 @@
         ]
       }
     },
+    "/api/medications/suggest": {
+      "get": {
+        "operationId": "MedicationsController_suggest",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Medicine autocomplete: up to 8 { text, kind, medicationId? }; q min 2 / max 60 chars",
+        "tags": [
+          "Medications"
+        ]
+      }
+    },
     "/api/medications/{id}": {
       "delete": {
         "operationId": "MedicationsController_delete",
