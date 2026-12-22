@@ -415,6 +415,7 @@ model MedicationRegistry {
 
   @@index([brandName])
   @@index([genericName])
+  @@index([genericName(ops: raw("gin_trgm_ops"))], type: Gin, map: "medication_registry_generic_trgm_idx")
   @@index([registrationNumber])
   @@map("medication_registry")
 }
@@ -450,6 +451,10 @@ model Medication {
   @@index([branchId])
   @@index([pharmacyId, quantity])
   @@index([branchId, quantity])
+  // Trigram GIN indexes back the ILIKE '%x%' (Prisma `contains` + mode: insensitive) searches
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "medications_name_trgm_idx")
+  @@index([chemicalName(ops: raw("gin_trgm_ops"))], type: Gin, map: "medications_chemicalname_trgm_idx")
+  @@index([category(ops: raw("gin_trgm_ops"))], type: Gin, map: "medications_category_trgm_idx")
   @@map("medications")
 }
 
@@ -747,6 +752,7 @@ model Order {
   @@index([branchId, status, createdAt])
   @@index([pharmacyId, createdAt])
   @@index([branchId, createdAt])
+  @@index([patientId, createdAt(sort: Desc)], map: "orders_patientId_createdAt_idx")
   @@map("orders")
 }
 
@@ -829,6 +835,7 @@ model Notification {
   @@index([isRead])
   @@index([pharmacyId, isRead])
   @@index([patientId, isRead])
+  @@index([userId, createdAt(sort: Desc)], map: "notifications_userId_createdAt_idx")
   @@map("notifications")
 }
 
