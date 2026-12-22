@@ -21,6 +21,7 @@ import { EmailService } from './notifications/email.service';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { AuditService } from './audit/audit.service';
 import { QueryLoggerInterceptor } from './common/interceptors/query-logger.interceptor';
+import { buildCorsOptions } from './common/cors.config';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -74,26 +75,7 @@ async function bootstrap() {
   app.use(compression());
 
   // CORS - Allow frontend on port 3000
-  const allowedOrigins = process.env.FRONTEND_URL
-    ? process.env.FRONTEND_URL.split(',')
-    : [];
-
-  app.enableCors({
-    origin: [
-      ...allowedOrigins, // pulls from Render env variable
-      'http://localhost:3000',
-      /^https:\/\/.*\.vercel\.app$/,
-    ],
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'x-request-id',
-      'ngrok-skip-browser-warning',
-    ],
-    exposedHeaders: ['x-request-id'],
-  });
+  app.enableCors(buildCorsOptions(process.env.FRONTEND_URL));
 
   // Run OnModuleDestroy / OnApplicationShutdown hooks (Prisma disconnect) on SIGTERM/SIGINT
   app.enableShutdownHooks();
@@ -114,7 +96,9 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const emailService = app.get(EmailService);
   const auditService = app.get(AuditService);
-  app.useGlobalFilters(new GlobalExceptionFilter(configService, emailService, auditService));
+  app.useGlobalFilters(
+    new GlobalExceptionFilter(configService, emailService, auditService),
+  );
 
   // Request timing & slow-query monitoring (DB Optimization — Sprint 2 Task 3)
   app.useGlobalInterceptors(new QueryLoggerInterceptor());

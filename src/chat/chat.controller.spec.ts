@@ -1,31 +1,59 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { ChatController } from './chat.controller';
-import { ChatService } from './chat.service';
 
 describe('ChatController', () => {
-  let controller: ChatController;
-
-  // 1. Create a mock for ChatService
-  const mockChatService = {
-    getChatHistory: jest.fn(),
+  const chat = {
+    getChatHistoryWithReceipt: jest.fn(),
+    getUnreadCounts: jest.fn(),
   };
+  const gateway = { emitMessagesRead: jest.fn(), dispatchMessage: jest.fn() };
+  const controller = new ChatController(chat as any, gateway as any);
+  const req = { user: { sub: 'u1' } };
 
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [ChatController],
-      providers: [
-        // 2. Provide the mock
-        {
-          provide: ChatService,
-          useValue: mockChatService,
-        },
-      ],
-    }).compile();
+  beforeEach(() => jest.clearAllMocks());
 
-    controller = module.get<ChatController>(ChatController);
+  it('history returns messages and emits messages-read for the signed-in reader', async () => {
+    const readAt = new Date();
+    chat.getChatHistoryWithReceipt.mockResolvedValue({
+      messages: [{ id: 'm' }],
+      markedRead: 2,
+      readAt,
+      readerId: 'u1',
+    });
+    await expect(controller.getHistory('a1', req)).resolves.toEqual([
+      { id: 'm' },
+    ]);
+    expect(chat.getChatHistoryWithReceipt).toHaveBeenCalledWith('u1', 'a1');
+    expect(gateway.emitMessagesRead).toHaveBeenCalledWith(
+      'a1',
+      'u1',
+      readAt,
+      2,
+    );
   });
 
-  it('should be defined', () => {
-    expect(controller).toBeDefined();
+  it('unread-count is scoped to the signed-in user', async () => {
+    chat.getUnreadCounts.mockResolvedValue({ total: 0, items: [] });
+    await controller.getUnreadCount(req);
+    expect(chat.getUnreadCounts).toHaveBeenCalledWith('u1');
+  });
+
+  it('REST send uses the token user, prefers Idempotency-Key and returns the stored message', async () => {
+    gateway.dispatchMessage.mockResolvedValue({
+      message: { id: 'm1' },
+      created: true,
+    });
+    const r = await controller.sendMessage(
+      'a1',
+      { content: 'hi', clientMessageId: 'body' } as any,
+      'hdr',
+      req,
+    );
+    expect(r).toEqual({ id: 'm1' });
+    expect(gateway.dispatchMessage).toHaveBeenCalledWith(
+      'u1',
+      'a1',
+      'hi',
+      'hdr',
+    );
   });
 });
