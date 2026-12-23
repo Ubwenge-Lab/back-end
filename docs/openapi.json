@@ -10064,6 +10064,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Max rows (default 100, max 200). The body stays a plain array, newest first; X-Total-Count and X-Next-Cursor response headers describe the rest.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10238,6 +10256,24 @@
             "in": "query",
             "name": "status",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max rows (default 100, max 200). The body stays a plain array, newest first; X-Total-Count and X-Next-Cursor response headers describe the rest.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
             "schema": {
               "type": "string"
             }

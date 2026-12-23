@@ -7,6 +7,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsGateway } from './notifications.gateway';
 import { EmailService } from './email.service';
+import {
+  DEFAULT_LIST_LIMIT,
+  ListPage,
+  ListPageParams,
+  toListPage,
+} from '../common/utils/pagination';
 
 export interface CreateNotificationInput {
   userId?: string | null;
@@ -118,7 +124,11 @@ export class NotificationsService {
     }
   }
 
-  async findByUser(userId: string, userType?: string) {
+  async findByUser(
+    userId: string,
+    userType?: string,
+    page: ListPageParams = { take: DEFAULT_LIST_LIMIT },
+  ): Promise<ListPage<any>> {
     const hospitalRoles = ['doctor', 'hospital_admin', 'nurse', 'receptionist'];
     if (userType && hospitalRoles.includes(userType)) {
       if (userType === 'doctor') {
@@ -141,10 +151,16 @@ export class NotificationsService {
       }
     }
 
-    return this.prisma.notification.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-    });
+    const [rows, total] = await Promise.all([
+      this.prisma.notification.findMany({
+        where: { userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: page.take + 1,
+        ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+      }),
+      this.prisma.notification.count({ where: { userId } }),
+    ]);
+    return toListPage(rows, page.take, total);
   }
 
   async findAll(userId: string) {

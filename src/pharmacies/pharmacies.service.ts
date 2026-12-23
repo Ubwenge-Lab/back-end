@@ -203,7 +203,6 @@ export class PharmaciesService {
     };
   }
 
-
   // ========================================
   // TODAY — one call for the owner's home
   // ========================================
@@ -246,7 +245,13 @@ export class PharmaciesService {
       }),
       this.prisma.medication.findMany({
         where: { pharmacyId: pharmacy.id },
-        select: { id: true, name: true, quantity: true, lowStockThreshold: true, branchId: true },
+        select: {
+          id: true,
+          name: true,
+          quantity: true,
+          lowStockThreshold: true,
+          branchId: true,
+        },
       }),
     ]);
 
@@ -259,7 +264,10 @@ export class PharmaciesService {
     }, {});
 
     // payment mix — only settled orders move money
-    const mixMap = new Map<string, { method: string; count: number; amount: number }>();
+    const mixMap = new Map<
+      string,
+      { method: string; count: number; amount: number }
+    >();
     for (const order of settled) {
       const method = order.paymentMethod ?? 'UNRECORDED';
       const row = mixMap.get(method) ?? { method, count: 0, amount: 0 };
@@ -282,15 +290,23 @@ export class PharmaciesService {
     });
 
     const zeroStock = stock.filter((m) => m.quantity <= 0);
-    const lowStock = stock.filter((m) => m.quantity > 0 && m.quantity <= m.lowStockThreshold);
+    const lowStock = stock.filter(
+      (m) => m.quantity > 0 && m.quantity <= m.lowStockThreshold,
+    );
 
     return {
       date: start.toISOString(),
-      pharmacy: { id: pharmacy.id, name: pharmacy.name, branches: branches.length },
+      pharmacy: {
+        id: pharmacy.id,
+        name: pharmacy.name,
+        branches: branches.length,
+      },
       orders: {
         total: orders.length,
         settled: settled.length,
-        waiting: orders.filter((o) => !['COMPLETED', 'CANCELLED'].includes(o.status)).length,
+        waiting: orders.filter(
+          (o) => !['COMPLETED', 'CANCELLED'].includes(o.status),
+        ).length,
         cancelled: byStatus.CANCELLED ?? 0,
         revenue,
         averageBasket: settled.length ? revenue / settled.length : 0,
@@ -319,7 +335,9 @@ export class PharmaciesService {
         type: o.type,
         createdAt: o.createdAt,
         branchId: o.branchId,
-        patient: o.patient ? `${o.patient.firstName ?? ''} ${o.patient.lastName ?? ''}`.trim() : null,
+        patient: o.patient
+          ? `${o.patient.firstName ?? ''} ${o.patient.lastName ?? ''}`.trim()
+          : null,
       })),
     };
   }
@@ -1170,12 +1188,33 @@ export class PharmaciesService {
     const [pharmacies, branches] = await Promise.all([
       this.prisma.pharmacy.findMany({
         where: { status: 'APPROVED' },
-        include: { user: { select: { isActive: true } } },
+        // Only the columns toPharmacyLocationDto reads: the wide `include` used to
+        // pull every pharmacy/branch column (licence and document fields included).
+        select: {
+          id: true,
+          name: true,
+          address: true,
+          phone: true,
+          latitude: true,
+          longitude: true,
+          operatingHours: true,
+          user: { select: { isActive: true } },
+        },
       }),
       this.prisma.branch.findMany({
         where: { branchStatus: 'APPROVED' },
-        include: {
-          pharmacy: { include: { user: { select: { isActive: true } } } },
+        select: {
+          id: true,
+          pharmacyId: true,
+          name: true,
+          address: true,
+          phone: true,
+          latitude: true,
+          longitude: true,
+          operatingHours: true,
+          pharmacy: {
+            select: { name: true, user: { select: { isActive: true } } },
+          },
         },
       }),
     ]);
