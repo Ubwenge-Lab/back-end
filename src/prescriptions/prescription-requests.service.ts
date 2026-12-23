@@ -19,6 +19,19 @@ const REQUEST_SELECT = {
   reviewedAt: true,
   createdAt: true,
   branchId: true,
+  doctorId: true,
+  diagnosis: true,
+  refillsAllowed: true,
+  refillsRemaining: true,
+  doctor: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      user: { select: { firstName: true, lastName: true } },
+    },
+  },
+  hospital: { select: { id: true, name: true } },
   scans: { where: { deletedAt: null }, select: { id: true } },
   prescriptionMedications: {
     select: {
@@ -30,10 +43,67 @@ const REQUEST_SELECT = {
       quantity: true,
       matchedMedicationId: true,
       available: true,
+      dispenseStatus: true,
+      isHospitalMed: true,
+      pharmacyId: true,
+      createdAt: true,
     },
+    orderBy: { createdAt: 'asc' },
   },
   order: { select: { id: true, orderNumber: true, status: true } },
 } as const;
+
+interface PrescriptionLineRow {
+  id: string;
+  medicationName: string;
+  dosage: string | null;
+  frequency: string | null;
+  duration: string | null;
+  quantity: number;
+  matchedMedicationId: string | null;
+  available: boolean;
+  dispenseStatus?: string;
+  isHospitalMed?: boolean;
+  pharmacyId?: string | null;
+}
+
+function doctorName(d: {
+  firstName: string | null;
+  lastName: string | null;
+  user?: { firstName: string | null; lastName: string | null } | null;
+}): string {
+  const own = [d.firstName, d.lastName].filter(Boolean).join(' ').trim();
+  if (own) return own;
+  const acct = [d.user?.firstName, d.user?.lastName]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  return acct || 'Your doctor';
+}
+
+/** Existing fields unchanged; adds instructions, dispenseStatus, isHospitalMed, pharmacyId. */
+function presentLine(l: PrescriptionLineRow) {
+  const parts = [
+    l.dosage,
+    l.frequency,
+    l.duration ? `for ${l.duration}` : null,
+  ].filter((p): p is string => !!p && p.trim().length > 0);
+  return {
+    id: l.id,
+    medicationName: l.medicationName,
+    dosage: l.dosage,
+    frequency: l.frequency,
+    duration: l.duration,
+    quantity: l.quantity,
+    matchedMedicationId: l.matchedMedicationId,
+    available: l.available,
+    // Derived text: the schema has no free-text instructions column.
+    instructions: parts.length ? parts.join(', ') : null,
+    dispenseStatus: l.dispenseStatus ?? 'PENDING',
+    isHospitalMed: l.isHospitalMed ?? false,
+    pharmacyId: l.pharmacyId ?? null,
+  };
+}
 
 /**
  * Patient side of the prescription-ordering flow: attach one of my scans to a
@@ -186,6 +256,19 @@ export class PrescriptionRequestsService {
     return this.present(rows);
   }
 
+  /**
+   * One of my prescriptions. Owner only: someone else's id, an unknown id and a
+   * malformed id all answer the same 404 (never 403). Doctor-issued ids are
+   * `EVUZE-PRESC-<year>-<n>`, not UUIDs, so the id is only charset/length checked.
+   */
+  async getMine(userId: string, id: string) {
+    const patient = await this.patients.findByUserId(userId);
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) {
+      throw new NotFoundException('Prescription not found');
+    }
+    return this.getOne(patient.id, id);
+  }
+
   private async getOne(patientId: string, id: string) {
     const row = await this.prisma.prescription.findFirst({
       where: { id, patientId },
@@ -221,8 +304,19 @@ export class PrescriptionRequestsService {
       reviewedAt: Date | null;
       createdAt: Date;
       branchId: string | null;
+      doctorId?: string | null;
+      diagnosis?: string | null;
+      refillsAllowed?: number;
+      refillsRemaining?: number;
+      doctor?: {
+        id: string;
+        firstName: string | null;
+        lastName: string | null;
+        user?: { firstName: string | null; lastName: string | null } | null;
+      } | null;
+      hospital?: { id: string; name: string } | null;
       scans: { id: string }[];
-      prescriptionMedications: unknown[];
+      prescriptionMedications: PrescriptionLineRow[];
       order: { id: string; orderNumber: string | null; status: string } | null;
     }>,
   ) {
@@ -243,6 +337,7 @@ export class PrescriptionRequestsService {
       : [];
     const byId = new Map(branches.map((b) => [b.id, b]));
     return rows.map((r) => {
+      const isDoctor = !!r.doctorId;
       const b = r.branchId ? byId.get(r.branchId) : undefined;
       return {
         id: r.id,
@@ -260,7 +355,21 @@ export class PrescriptionRequestsService {
             }
           : null,
         scanIds: r.scans.map((s) => s.id),
-        items: r.prescriptionMedications,
+        items: r.prescriptionMedications.map(presentLine),
+        // Additive (doctor-issued prescriptions). The diagnosis is the patient's
+        // own record: these routes are patient-only and owner-scoped.
+        source: isDoctor ? 'DOCTOR' : 'SCAN',
+        doctor: r.doctor
+          ? { id: r.doctor.id, name: doctorName(r.doctor) }
+          : null,
+        hospital: r.hospital
+          ? { id: r.hospital.id, name: r.hospital.name }
+          : null,
+        diagnosis: r.diagnosis ?? null,
+        refillsAllowed: isDoctor ? (r.refillsAllowed ?? null) : null,
+        refillsRemaining: isDoctor ? (r.refillsRemaining ?? null) : null,
+        // No expiry exists in the schema and none is invented (open product decision).
+        expiresAt: null,
         order: r.order,
         // Ready for POST /orders: approved and not yet used by an order.
         canOrder: r.status === 'APPROVED' && !r.order,

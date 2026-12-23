@@ -63,6 +63,25 @@ All routes need a patient JWT. Base path `/api`.
 
 `items` stay empty until the pharmacist has typed them. Show `rejectionReason` for `REJECTED`. `GET /prescriptions/my-prescriptions` still exists but returns whole rows including any base64 image; prefer the route above.
 
+### Doctor-issued prescriptions in the list (additive)
+
+`POST /prescriptions/hospital-issue` creates an `APPROVED` prescription (`branch: null`, id `EVUZE-PRESC-<year>-<6 digits>`, **not a UUID**). It is in the same list. Every item of `GET /prescription-requests` (and the new `GET /prescription-requests/:id`) also carries:
+
+```
+source: "SCAN" | "DOCTOR",
+doctor: { id, name } | null, hospital: { id, name } | null,
+diagnosis: string | null,                       // the patient's own record; these routes are patient-only and owner-scoped
+refillsAllowed: int | null, refillsRemaining: int | null,   // DOCTOR rows only
+expiresAt: null,                                // see "Open decision: expiry"
+items[]: + instructions: string | null,         // derived "<dosage>, <frequency>, for <duration>" (no column exists)
+          + dispenseStatus: PENDING|HOSPITAL_DISPENSED|DISPATCHED_TO_PHARMACY|FULFILLED,
+          + isHospitalMed: boolean, pharmacyId: uuid | null
+```
+
+`GET /prescription-requests/:id`: owner only. Someone else's id, an unknown id and a malformed id are all **404** (never 403). The id is only charset/length checked (`[A-Za-z0-9-]{1,64}`), because doctor ids are not UUIDs and seeded UUIDs have version 0.
+
+**Open decision: expiry.** The schema has no prescription expiry and the owner has not decided one, so `expiresAt` is always `null`. No expiry rule is applied anywhere.
+
 ### Order with an approved prescription
 
 `POST /orders` (header `Idempotency-Key: <uuid>`) with `prescriptionId`, `branchId` = `branch.id`, `pharmacyId` = `branch.pharmacyId`, items from `items[].matchedMedicationId` (quantity <= `items[].quantity`; skip lines with a null `matchedMedicationId`, the pharmacist sells those at the counter).

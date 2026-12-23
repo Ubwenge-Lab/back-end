@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Param,
   HttpCode,
   HttpStatus,
   Post,
@@ -59,5 +60,14 @@ export class PrescriptionRequestsController {
   })
   list(@Req() req: RequestWithUser, @Query('status') status?: string) {
     return this.requests.listMine(req.user.sub, status);
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    summary:
+      'One of my prescriptions (same shape as the list). 404 for anyone else’s or an unknown id',
+  })
+  getOne(@Req() req: RequestWithUser, @Param('id') id: string) {
+    return this.requests.getMine(req.user.sub, id);
   }
 }
