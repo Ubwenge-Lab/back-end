@@ -11916,6 +11916,35 @@
         ]
       }
     },
+    "/api/prescription-requests/{id}": {
+      "get": {
+        "operationId": "PrescriptionRequestsController_getOne",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "One of my prescriptions (same shape as the list). 404 for anyone else’s or an unknown id",
+        "tags": [
+          "Prescription requests"
+        ]
+      }
+    },
     "/api/prescriptions": {
       "post": {
         "operationId": "PrescriptionsController_create",
