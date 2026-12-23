@@ -24,34 +24,57 @@ export class PrincipalValidator {
   async validate(
     userId: string | undefined,
     tokenVersion?: number | null,
-    opts: { checkVersion?: boolean; sessionId?: string } = { checkVersion: true },
+    opts: { checkVersion?: boolean; sessionId?: string } = {
+      checkVersion: true,
+    },
   ) {
     if (!userId) throw new UnauthorizedException();
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        staff: { select: { status: true, branch: { select: { branchStatus: true } } } },
-        hospitalStaff: { select: { status: true } },
-      },
-    });
+    // The user lookup and the per-device session lookup are independent, so they run
+    // concurrently (one round trip saved on every authenticated request). Nothing is
+    // cached: every request still reads the current user, staff and session rows, so
+    // logout, password change, deactivation and role/status changes take effect on the
+    // very next request. Both failures map to the same generic 401 as before.
+    const [user, session] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        include: {
+          staff: {
+            select: {
+              status: true,
+              branch: { select: { branchStatus: true } },
+            },
+          },
+          hospitalStaff: { select: { status: true } },
+        },
+      }),
+      // Per-device session (`sid` claim): logging out deletes the row, which ends
+      // this device's still-unexpired access token immediately. Tokens issued
+      // before sessions existed carry no sid and are not checked.
+      opts.sessionId
+        ? this.prisma.authSession.findUnique({
+            where: { id: opts.sessionId },
+            select: { userId: true, expiresAt: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
     // One generic error for every reason: callers learn nothing about why.
     if (!user || user.isActive === false) throw new UnauthorizedException();
 
-    if (opts.checkVersion !== false && (tokenVersion ?? 0) !== user.tokenVersion) {
+    if (
+      opts.checkVersion !== false &&
+      (tokenVersion ?? 0) !== user.tokenVersion
+    ) {
       throw new UnauthorizedException();
     }
 
-    // Per-device session (`sid` claim): logging out deletes the row, which ends
-    // this device's still-unexpired access token immediately. Tokens issued
-    // before sessions existed carry no sid and are not checked.
     if (opts.sessionId) {
-      const session = await this.prisma.authSession.findUnique({
-        where: { id: opts.sessionId },
-        select: { userId: true, expiresAt: true },
-      });
-      if (!session || session.userId !== userId || session.expiresAt < new Date()) {
+      if (
+        !session ||
+        session.userId !== userId ||
+        session.expiresAt < new Date()
+      ) {
         throw new UnauthorizedException();
       }
     }
