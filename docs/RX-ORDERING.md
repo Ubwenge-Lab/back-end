@@ -90,6 +90,10 @@ items[]: + instructions: string | null,         // derived "<dosage>, <frequency
 
 **Open decision: expiry.** The schema has no prescription expiry and the owner has not decided one, so `expiresAt` is always `null`. No expiry rule is applied anywhere.
 
+### Notification when a doctor issues a prescription
+
+`POST /prescriptions/hospital-issue` now notifies the patient (after the prescription is committed): `type: "PRESCRIPTION_READY"`, title "New prescription", message "Your doctor sent you a prescription." No medicine names, diagnosis, doctor or hospital in the text (privacy). Notification rows (and the socket push) carry a new nullable top-level `prescriptionId` (the prescription's id, e.g. `EVUZE-PRESC-2026-123456`) to deep-link to `GET /prescription-requests/:id`; it is null for every other type. Migration `20261223140000_notification_prescription_ready` (enum value + one nullable column, no FK). A notification failure never fails the prescription.
+
 ### Order with an approved prescription
 
 `POST /orders` (header `Idempotency-Key: <uuid>`) with `prescriptionId`, `branchId` = `branch.id`, `pharmacyId` = `branch.pharmacyId`, items from `items[].matchedMedicationId` (quantity <= `items[].quantity`; skip lines with a null `matchedMedicationId`, the pharmacist sells those at the counter).

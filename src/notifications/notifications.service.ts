@@ -22,6 +22,8 @@ export interface CreateNotificationInput {
   orderId?: string | null;
   /** Deep-link target (ids only, never message text). */
   appointmentId?: string | null;
+  /** Deep-link target for PRESCRIPTION_READY (id only, never message text). */
+  prescriptionId?: string | null;
   type: any;
   title: string;
   message: string;
@@ -108,6 +110,7 @@ export class NotificationsService {
             pharmacyId: data.pharmacyId ?? null,
             orderId: data.orderId ?? null,
             appointmentId: data.appointmentId ?? null,
+            prescriptionId: data.prescriptionId ?? null,
             type: data.type,
             title: data.title,
             message: data.message,

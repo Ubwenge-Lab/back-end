@@ -18,9 +18,7 @@ function build() {
     },
     staff: {
       findMany: jest.fn(async ({ where }: any) =>
-        where.branchId === 'b1'
-          ? [{ userId: 'rx1' }, { userId: 'mgr' }]
-          : [],
+        where.branchId === 'b1' ? [{ userId: 'rx1' }, { userId: 'mgr' }] : [],
       ),
     },
     patient: {
@@ -57,7 +55,9 @@ describe('NotificationsService.create delivery', () => {
     expect(inbox('mgr')).toHaveLength(1);
     expect(inbox('patientUser')).toHaveLength(0);
     expect(inbox('stranger')).toHaveLength(0);
-    expect(rows.every((r) => r.pharmacyId === 'ph1' && r.orderId === 'o1')).toBe(true);
+    expect(
+      rows.every((r) => r.pharmacyId === 'ph1' && r.orderId === 'o1'),
+    ).toBe(true);
     expect(gateway.sendNotificationToUser).toHaveBeenCalledTimes(3);
   });
 
@@ -78,14 +78,24 @@ describe('NotificationsService.create delivery', () => {
 
   it('keeps userId notifications working', async () => {
     const { svc, rows } = build();
-    await svc.create({ userId: 'u9', type: 'LOW_STOCK', title: 't', message: 'm' });
+    await svc.create({
+      userId: 'u9',
+      type: 'LOW_STOCK',
+      title: 't',
+      message: 'm',
+    });
     expect(rows.map((r) => r.userId)).toEqual(['u9']);
   });
 
   it('never throws and creates nothing when the owner cannot be resolved', async () => {
     const { svc, rows } = build();
     await expect(
-      svc.create({ patientId: 'missing', type: 'ORDER_PLACED', title: 't', message: 'm' }),
+      svc.create({
+        patientId: 'missing',
+        type: 'ORDER_PLACED',
+        title: 't',
+        message: 'm',
+      }),
     ).resolves.toBeNull();
     expect(rows).toHaveLength(0);
   });
@@ -96,5 +106,26 @@ describe('NotificationsService.create delivery', () => {
     await expect(
       svc.create({ userId: 'u1', type: 'LOW_STOCK', title: 't', message: 'm' }),
     ).resolves.toBeNull();
+  });
+
+  it('stores the prescriptionId deep link (null when absent)', async () => {
+    const { svc, rows } = build();
+    await svc.create({
+      patientId: 'pt1',
+      prescriptionId: 'EVUZE-PRESC-2026-123456',
+      type: 'PRESCRIPTION_READY',
+      title: 't',
+      message: 'm',
+    });
+    await svc.create({
+      patientId: 'pt1',
+      type: 'ORDER_PLACED',
+      title: 't',
+      message: 'm',
+    });
+    expect(rows.map((r) => r.prescriptionId)).toEqual([
+      'EVUZE-PRESC-2026-123456',
+      null,
+    ]);
   });
 });
