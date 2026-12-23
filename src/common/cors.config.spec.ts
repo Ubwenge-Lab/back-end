@@ -62,5 +62,8 @@ describe('CORS config', () => {
     );
     expect(o.credentials).toBe(true);
     expect(CORS_MAX_AGE_SECONDS).toBe(600);
+    expect(o.exposedHeaders).toEqual(
+      expect.arrayContaining(['X-Total-Count', 'X-Next-Cursor']),
+    );
   });
 });

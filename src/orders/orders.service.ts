@@ -44,6 +44,13 @@ function isKeyConflict(e: any): boolean {
   return isIdempotencyKeyConflict(e, 'order_idempotency_keys');
 }
 
+import {
+  DEFAULT_LIST_LIMIT,
+  ListPage,
+  ListPageParams,
+  toListPage,
+} from '../common/utils/pagination';
+
 @Injectable()
 export class OrdersService {
   private readonly logger = new Logger(OrdersService.name);
@@ -86,7 +93,10 @@ export class OrdersService {
     const claim = await this.prisma.orderIdempotencyKey.findUnique({
       where: { userId_key: { userId, key } },
     });
-    if (!claim || Date.now() - claim.createdAt.getTime() > IDEMPOTENCY_WINDOW_MS) {
+    if (
+      !claim ||
+      Date.now() - claim.createdAt.getTime() > IDEMPOTENCY_WINDOW_MS
+    ) {
       return null;
     }
     if (claim.requestHash !== requestHash) {
@@ -112,7 +122,10 @@ export class OrdersService {
     prescription: {
       id: string;
       branchId: string | null;
-      prescriptionMedications: { matchedMedicationId: string | null; quantity: number }[];
+      prescriptionMedications: {
+        matchedMedicationId: string | null;
+        quantity: number;
+      }[];
     },
     dto: CreateOrderDto,
   ) {
@@ -155,7 +168,9 @@ export class OrdersService {
         .filter((i) => i.medicationId === med.id)
         .reduce((sum, i) => sum + i.quantity, 0);
       if (prescribed === 0) {
-        throw new BadRequestException(`${med.name} is not on this prescription`);
+        throw new BadRequestException(
+          `${med.name} is not on this prescription`,
+        );
       }
       if (ordered > prescribed) {
         throw new BadRequestException(
@@ -203,10 +218,11 @@ export class OrdersService {
           },
         },
       });
-      if (!prescription)
-        throw new NotFoundException('Prescription not found');
+      if (!prescription) throw new NotFoundException('Prescription not found');
       if (prescription.patientId !== patient.id)
-        throw new ForbiddenException('Prescription does not belong to this patient');
+        throw new ForbiddenException(
+          'Prescription does not belong to this patient',
+        );
       if (prescription.status !== 'APPROVED')
         throw new BadRequestException(
           'Prescription must be approved by a pharmacist before placing an order',
@@ -266,7 +282,6 @@ export class OrdersService {
       throw e;
     }
 
-
     // FIX: Send notifications AFTER transaction commits to avoid foreign key issues
     // This ensures the order exists in the database before creating notifications
     try {
@@ -300,7 +315,11 @@ export class OrdersService {
   private createInTx(
     userId: string,
     dto: CreateOrderDto,
-    patient: { id: string; insuranceProvider?: string | null; insuranceCoverage?: number | null },
+    patient: {
+      id: string;
+      insuranceProvider?: string | null;
+      insuranceCoverage?: number | null;
+    },
     idempotencyKey: string | undefined,
     requestHash: string,
   ) {
@@ -539,7 +558,11 @@ export class OrdersService {
   // GET PATIENT ORDERS
   // ========================================
 
-  async findByPatient(userId: string, status?: string) {
+  async findByPatient(
+    userId: string,
+    status?: string,
+    page: ListPageParams = { take: DEFAULT_LIST_LIMIT },
+  ): Promise<ListPage<any>> {
     const patient = await this.patientsService.findByUserId(userId);
 
     const where: any = { patientId: patient.id };
@@ -547,22 +570,30 @@ export class OrdersService {
       where.status = status;
     }
 
-    return this.prisma.order.findMany({
-      where,
-      include: {
-        pharmacy: {
-          select: { name: true, phone: true, address: true },
-        },
-        orderItems: {
-          include: {
-            medication: {
-              select: { name: true, imageUrl: true },
+    const [rows, total] = await Promise.all([
+      this.prisma.order.findMany({
+        where,
+        include: {
+          pharmacy: {
+            select: { name: true, phone: true, address: true },
+          },
+          orderItems: {
+            include: {
+              medication: {
+                select: { name: true, imageUrl: true },
+              },
             },
           },
         },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+        // id is a tiebreaker so cursor paging is stable for equal createdAt
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: page.take + 1,
+        ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+
+    return toListPage(rows, page.take, total);
   }
 
   // ========================================
@@ -626,7 +657,13 @@ export class OrdersService {
     // to staff of the order's own branch. Never logged.
     return orders.map((o) =>
       o.patient?.phone
-        ? { ...o, patient: { ...o.patient, phone: decryptDeterministic(o.patient.phone) } }
+        ? {
+            ...o,
+            patient: {
+              ...o.patient,
+              phone: decryptDeterministic(o.patient.phone),
+            },
+          }
         : o,
     );
   }

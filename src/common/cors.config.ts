@@ -24,7 +24,9 @@ export function buildCorsOptions(frontendUrl?: string): CorsOptions {
       'x-request-id',
       'ngrok-skip-browser-warning',
     ],
-    exposedHeaders: ['x-request-id'],
+    // X-Total-Count / X-Next-Cursor: paging headers of bounded list routes
+    // (/orders/my-orders, /notifications); browsers hide them unless exposed.
+    exposedHeaders: ['x-request-id', 'X-Total-Count', 'X-Next-Cursor'],
     maxAge: CORS_MAX_AGE_SECONDS,
   };
 }
