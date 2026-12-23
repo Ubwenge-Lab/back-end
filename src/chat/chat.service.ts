@@ -369,7 +369,7 @@ export class ChatService {
           >(Prisma.sql`
             SELECT DISTINCT ON ("appointmentId")
               "appointmentId", "senderId", "createdAt",
-              LEFT(content, ${CHAT_PREVIEW_MAX}) AS preview
+              LEFT(content, ${CHAT_PREVIEW_MAX}::int) AS preview
             FROM chat_messages
             WHERE "appointmentId" IN (${Prisma.join(ids)})
             ORDER BY "appointmentId", "createdAt" DESC, id DESC`),
