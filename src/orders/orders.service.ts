@@ -26,6 +26,10 @@ import { StaffService } from '../staff/staff.service';
 import { CreateOrderDto, UpdateOrderStatusDto, CancelOrderDto } from './dto';
 import { FLAT_DELIVERY_FEE_RWF } from './orders.constants';
 import { obsMetrics } from '../observability/metrics';
+import {
+  PRESCRIPTION_EXPIRED_MESSAGE,
+  isPrescriptionExpired,
+} from '../prescriptions/prescription-validity';
 
 export { IDEMPOTENCY_WINDOW_MS };
 
@@ -123,6 +127,7 @@ export class OrdersService {
       id: string;
       branchId: string | null;
       doctorId?: string | null;
+      createdAt?: Date;
       prescriptionMedications: {
         matchedMedicationId: string | null;
         quantity: number;
@@ -140,6 +145,16 @@ export class OrdersService {
       throw new ConflictException(
         'This prescription has already been used for an order',
       );
+    }
+    // Doctor-issued prescriptions are valid for PRESCRIPTION_VALIDITY_DAYS (7)
+    // from issue; checked after the "already used" 409 so a fulfilled
+    // prescription keeps answering 409. Scan requests do not expire.
+    if (
+      prescription.doctorId &&
+      prescription.createdAt &&
+      isPrescriptionExpired(prescription.createdAt)
+    ) {
+      throw new BadRequestException(PRESCRIPTION_EXPIRED_MESSAGE);
     }
     // Doctor-issued prescriptions have no branch (the patient picks one, see
     // `suggestedPharmacy`) but their prescription-only items are still held to

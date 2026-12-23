@@ -15,6 +15,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MedicationsService } from '../medications/medications.service';
 import { HospitalsService } from '../hospitals/hospitals.service';
 import { CreatePrescriptionDto, UpdatePrescriptionStatusDto } from './dto';
+import { isPrescriptionExpired } from './prescription-validity';
 import { HospitalIssuePrescriptionDto } from './dto/hospital-issue-prescription.dto';
 import { StaffService } from '../staff/staff.service';
 import { OrdersService } from '../orders/orders.service';
@@ -1090,11 +1091,8 @@ Do not include any explanation, only the JSON array.`,
       };
     }
 
-    // B. EXPIRED CHECK (30 Days Validity)
-    const daysDifference =
-      (new Date().getTime() - prescription.createdAt.getTime()) /
-      (1000 * 3600 * 24);
-    if (daysDifference > 30) {
+    // B. EXPIRED CHECK: same validity window as ordering (PRESCRIPTION_VALIDITY_DAYS, default 7).
+    if (isPrescriptionExpired(prescription.createdAt)) {
       return {
         status: 'EXPIRED',
         prescriptionDetails: details,
@@ -1312,6 +1310,7 @@ Do not include any explanation, only the JSON array.`,
                 dosage: med.dosage,
                 frequency: med.frequency,
                 duration: med.duration,
+                instructions: med.instructions ?? null,
                 quantity: qty,
                 isHospitalMed: true,
                 hospitalDrugStockDrugId: matchedStock.drugId,
@@ -1372,6 +1371,7 @@ Do not include any explanation, only the JSON array.`,
                 dosage: med.dosage,
                 frequency: med.frequency,
                 duration: med.duration,
+                instructions: med.instructions ?? null,
                 quantity: qty,
                 isHospitalMed: false,
                 pharmacyId: assignedPharmacyId,

@@ -603,6 +603,7 @@ model PrescriptionMedication {
   dosage                      String?
   frequency                   String?
   duration                    String?
+  instructions                String? // free text from the doctor (<= 500 chars); null -> API derives from dosage/frequency/duration
   quantity                    Int                @default(1)
   matchedMedicationId         String?
   available                   Boolean            @default(false)

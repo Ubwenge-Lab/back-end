@@ -8,6 +8,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { PatientsService } from '../patients/patients.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { haversineKm } from '../availability/availability.service';
+import {
+  isPrescriptionExpired,
+  prescriptionExpiresAt,
+} from './prescription-validity';
+import type { Origin } from './prescription-origin';
 import { CreatePrescriptionRequestDto } from './dto/create-prescription-request.dto';
 
 class ScanAlreadyAttached extends Error {}
@@ -40,6 +46,7 @@ const REQUEST_SELECT = {
       dosage: true,
       frequency: true,
       duration: true,
+      instructions: true,
       quantity: true,
       matchedMedicationId: true,
       available: true,
@@ -59,6 +66,7 @@ interface PrescriptionLineRow {
   dosage: string | null;
   frequency: string | null;
   duration: string | null;
+  instructions?: string | null;
   quantity: number;
   matchedMedicationId: string | null;
   available: boolean;
@@ -97,8 +105,9 @@ function presentLine(l: PrescriptionLineRow) {
     quantity: l.quantity,
     matchedMedicationId: l.matchedMedicationId,
     available: l.available,
-    // Derived text: the schema has no free-text instructions column.
-    instructions: parts.length ? parts.join(', ') : null,
+    // Doctor's own text when stored, else derived "<dosage>, <frequency>, for <duration>".
+    instructions:
+      l.instructions?.trim() || (parts.length ? parts.join(', ') : null),
     dispenseStatus: l.dispenseStatus ?? 'PENDING',
     isHospitalMed: l.isHospitalMed ?? false,
     pharmacyId: l.pharmacyId ?? null,
@@ -113,6 +122,8 @@ export interface StockCandidate {
   branch: {
     isActive: boolean;
     branchStatus: string;
+    latitude?: number | null;
+    longitude?: number | null;
     pharmacy: { id: string; name: string; status: string } | null;
   } | null;
 }
@@ -123,9 +134,18 @@ export interface Orderability {
     pharmacyId: string;
     branchId: string;
     name: string;
+    /** only when the caller sent lat/lng; null when that branch has no coordinates */
+    distanceKm?: number | null;
   } | null;
   /** line id -> orderable (at the prescription's branch, or at the suggested one) */
   orderableLineIds: Set<string>;
+}
+
+function compareDistance(a: number | null, b: number | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a - b;
 }
 
 /**
@@ -139,8 +159,10 @@ export interface Orderability {
  *
  * suggestedPharmacy (only for a branchless prescription): group the orderable
  * lines by (pharmacyId, branchId) of the matched stock and take the group
- * covering the MOST lines; ties break on pharmacyId then branchId ascending
- * (plain string order) so the answer never flips between calls. Order from it
+ * covering the MOST lines; ties break on the nearest branch when `origin` (the
+ * caller's lat/lng, in memory only) is given (branches without coordinates
+ * last), then pharmacyId then branchId ascending (plain string order), so the
+ * answer never flips between calls. Order from it
  * with only the lines in that group (`orderable: true`).
  */
 export function computeOrderability(
@@ -149,19 +171,28 @@ export function computeOrderability(
     branchId: string | null;
     order: unknown;
     prescriptionMedications: PrescriptionLineRow[];
+    /** true once the validity window has passed (doctor prescriptions): nothing is orderable */
+    expired?: boolean;
   },
   stock: Map<string, StockCandidate>,
+  origin: Origin | null = null,
 ): Orderability {
   const none: Orderability = {
     canOrder: false,
     suggestedPharmacy: null,
     orderableLineIds: new Set(),
   };
-  if (rx.status !== 'APPROVED' || rx.order) return none;
+  if (rx.status !== 'APPROVED' || rx.order || rx.expired) return none;
 
   const groups = new Map<
     string,
-    { pharmacyId: string; branchId: string; name: string; lines: string[] }
+    {
+      pharmacyId: string;
+      branchId: string;
+      name: string;
+      lines: string[];
+      distanceKm: number | null;
+    }
   >();
   for (const l of rx.prescriptionMedications) {
     if (l.isHospitalMed || (l.dispenseStatus ?? 'PENDING') !== 'PENDING') {
@@ -187,6 +218,15 @@ export function computeOrderability(
       branchId: m.branchId,
       name: m.branch.pharmacy.name,
       lines: [],
+      distanceKm:
+        origin && m.branch.latitude != null && m.branch.longitude != null
+          ? haversineKm(
+              origin.lat,
+              origin.lng,
+              m.branch.latitude,
+              m.branch.longitude,
+            )
+          : null,
     };
     g.lines.push(l.id);
     groups.set(key, g);
@@ -196,6 +236,8 @@ export function computeOrderability(
   const ordered = [...groups.values()].sort(
     (a, b) =>
       b.lines.length - a.lines.length ||
+      // with a position: nearest first; branches without coordinates last
+      compareDistance(a.distanceKm, b.distanceKm) ||
       a.pharmacyId.localeCompare(b.pharmacyId) ||
       a.branchId.localeCompare(b.branchId),
   );
@@ -213,6 +255,14 @@ export function computeOrderability(
       pharmacyId: best.pharmacyId,
       branchId: best.branchId,
       name: best.name,
+      ...(origin
+        ? {
+            distanceKm:
+              best.distanceKm == null
+                ? null
+                : Math.round(best.distanceKm * 10) / 10,
+          }
+        : {}),
     },
     orderableLineIds: new Set(best.lines),
   };
@@ -348,7 +398,11 @@ export class PrescriptionRequestsService {
     }
   }
 
-  async listMine(userId: string, status?: string) {
+  async listMine(
+    userId: string,
+    status?: string,
+    origin: Origin | null = null,
+  ) {
     if (status && !['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
       throw new BadRequestException(
         'status must be PENDING, APPROVED or REJECTED',
@@ -366,7 +420,7 @@ export class PrescriptionRequestsService {
       take: 100,
       select: REQUEST_SELECT,
     });
-    return this.present(rows);
+    return this.present(rows, origin);
   }
 
   /**
@@ -374,21 +428,25 @@ export class PrescriptionRequestsService {
    * malformed id all answer the same 404 (never 403). Doctor-issued ids are
    * `EVUZE-PRESC-<year>-<n>`, not UUIDs, so the id is only charset/length checked.
    */
-  async getMine(userId: string, id: string) {
+  async getMine(userId: string, id: string, origin: Origin | null = null) {
     const patient = await this.patients.findByUserId(userId);
     if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) {
       throw new NotFoundException('Prescription not found');
     }
-    return this.getOne(patient.id, id);
+    return this.getOne(patient.id, id, origin);
   }
 
-  private async getOne(patientId: string, id: string) {
+  private async getOne(
+    patientId: string,
+    id: string,
+    origin: Origin | null = null,
+  ) {
     const row = await this.prisma.prescription.findFirst({
       where: { id, patientId },
       select: REQUEST_SELECT,
     });
     if (!row) throw new NotFoundException('Prescription not found');
-    return (await this.present([row]))[0];
+    return (await this.present([row], origin))[0];
   }
 
   /** Same scan + same branch answers with the existing request; anything else is a 409. */
@@ -432,6 +490,7 @@ export class PrescriptionRequestsService {
       prescriptionMedications: PrescriptionLineRow[];
       order: { id: string; orderNumber: string | null; status: string } | null;
     }>,
+    origin: Origin | null = null,
   ) {
     const ids = [
       ...new Set(rows.map((r) => r.branchId).filter(Boolean)),
@@ -468,6 +527,8 @@ export class PrescriptionRequestsService {
             quantity: true,
             branch: {
               select: {
+                latitude: true,
+                longitude: true,
                 isActive: true,
                 branchStatus: true,
                 pharmacy: { select: { id: true, name: true, status: true } },
@@ -479,9 +540,17 @@ export class PrescriptionRequestsService {
     const stock = new Map<string, StockCandidate>(
       meds.map((m) => [m.id, m as StockCandidate]),
     );
+    const now = new Date();
     return rows.map((r) => {
-      const ord = computeOrderability(r, stock);
       const isDoctor = !!r.doctorId;
+      // Only unused, approved doctor prescriptions can be "expired"; the
+      // status itself stays APPROVED.
+      const expired =
+        isDoctor &&
+        r.status === 'APPROVED' &&
+        !r.order &&
+        isPrescriptionExpired(r.createdAt, now);
+      const ord = computeOrderability({ ...r, expired }, stock, origin);
       const b = r.branchId ? byId.get(r.branchId) : undefined;
       return {
         id: r.id,
@@ -515,8 +584,10 @@ export class PrescriptionRequestsService {
         diagnosis: r.diagnosis ?? null,
         refillsAllowed: isDoctor ? (r.refillsAllowed ?? null) : null,
         refillsRemaining: isDoctor ? (r.refillsRemaining ?? null) : null,
-        // No expiry exists in the schema and none is invented (open product decision).
-        expiresAt: null,
+        // Doctor prescriptions: issue date + PRESCRIPTION_VALIDITY_DAYS (default 7).
+        // Scans: null (no expiry rule).
+        expiresAt: isDoctor ? prescriptionExpiresAt(r.createdAt) : null,
+        expired,
         order: r.order,
         // Ready for POST /orders: approved, no order yet and at least one line
         // orderable at an approved pharmacy (hospital-dispensed lines never count).
