@@ -1516,6 +1516,12 @@
             "example": "3 times daily",
             "type": "string"
           },
+          "instructions": {
+            "description": "Free-text instructions for this line (plain text, trimmed, control characters stripped, max 500). When absent the API derives \"dosage, frequency, for duration\".",
+            "example": "Take after meals. Finish the full course.",
+            "maxLength": 500,
+            "type": "string"
+          },
           "name": {
             "example": "Amoxicillin 500mg",
             "type": "string"
@@ -11870,6 +11876,24 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "Optional, with lng: your position (-90..90). Used in memory only to pick the nearest suggested pharmacy; never stored or logged.",
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Optional, with lat (-180..180).",
+            "in": "query",
+            "name": "lng",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
           }
         ],
         "responses": {
@@ -11926,6 +11950,22 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lng",
+            "required": false,
+            "schema": {
+              "type": "number"
             }
           }
         ],

@@ -72,7 +72,7 @@ source: "SCAN" | "DOCTOR",
 doctor: { id, name } | null, hospital: { id, name } | null,
 diagnosis: string | null,                       // the patient's own record; these routes are patient-only and owner-scoped
 refillsAllowed: int | null, refillsRemaining: int | null,   // DOCTOR rows only
-expiresAt: null,                                // see "Open decision: expiry"
+expiresAt: iso | null, expired: boolean,       // DOCTOR: issue date + 7 days; SCAN: null, false (see "Expiry")
 items[]: + instructions: string | null,         // derived "<dosage>, <frequency>, for <duration>" (no column exists)
           + dispenseStatus: PENDING|HOSPITAL_DISPENSED|DISPATCHED_TO_PHARMACY|FULFILLED,
           + isHospitalMed: boolean, pharmacyId: uuid | null
@@ -88,7 +88,25 @@ items[]: + instructions: string | null,         // derived "<dosage>, <frequency
 
 `POST /orders` with a doctor-issued prescription (no branch) accepts any approved branch, but now holds prescription-only items to the typed lines: not on the prescription, only covered by a hospital-dispensed line, or above the prescribed quantity -> **400**. Web-checkout uploads (no branch, no doctor) keep the older looser rules.
 
-**Open decision: expiry.** The schema has no prescription expiry and the owner has not decided one, so `expiresAt` is always `null`. No expiry rule is applied anywhere.
+### Expiry (owner decision, 24 Dec 2026)
+
+- A doctor/hospital-issued prescription (`source: "DOCTOR"`) is valid for **7 days from issue**. The window is one constant, `PRESCRIPTION_VALIDITY_DAYS` (`src/prescriptions/prescription-validity.ts`, default 7, env override with a whole number 1..365; anything else falls back to 7). Documented in `.env.example`.
+- `expiresAt = createdAt + validity` (the row's `createdAt` is the issue time). Derived on read, no column and no backfill: rows issued before this change get it too.
+- After `expiresAt`: `status` stays `APPROVED`, `expired: true`, `canOrder: false`, every line `orderable: false`, `suggestedPharmacy: null`. `expired` is only true for an approved doctor prescription **without an order**; once an order exists it is `false` (the prescription was used, there is nothing to warn about).
+- `POST /orders` with an expired prescription: **400** `This prescription has expired. Ask your doctor for a new one.` An already-used prescription still answers 409 first.
+- `SCAN` requests (patient photo/PDF) keep `expiresAt: null`, `expired: false` (no expiry rule). Pharmacy medications carry their own expiry handling, unchanged.
+- The pharmacist QR check (`verify`) used a hard-coded 30 days; it now uses the same constant.
+- **Refills.** Ordering does not consume refills in this code (one order per prescription; `refillsRemaining` is only decremented by the pharmacist QR verification), and no refill window is modelled. Chosen rule: every order, refill or not, must fall inside 7 days of the original issue date. A patient with `refillsRemaining > 0` after expiry needs a new prescription. No expiry notification is sent (no reminder, kept out as not trivial).
+
+### Per-line `instructions`
+
+`prescription_medications.instructions` (nullable text, migration `20261224100000_prescription_medication_instructions`). `POST /prescriptions/hospital-issue` accepts an optional `instructions` per medication line: trimmed, control characters stripped (newlines kept), max 500 characters, plain text (HTML tags are rejected with 400; `<` and `>` as comparison signs are fine); blank means absent. The API returns the stored text when present, otherwise the derived "dosage, frequency, for duration" text (or `null`). Clients must escape on output. Scan requests (`confirm-transcription`) do not take this field.
+
+### Location-aware `suggestedPharmacy`
+
+`GET /prescription-requests` and `GET /prescription-requests/:id` accept optional `lat` and `lng` (decimal degrees; lat -90..90, lng -180..180; both or neither, else 400; the error never echoes the values). Rule: among the branches covering the MOST orderable lines, pick the **nearest** (haversine to `branches.latitude/longitude`; branches without coordinates rank after those with); remaining ties fall back to `pharmacyId` then `branchId`. Without `lat`/`lng` the old deterministic rule is unchanged. `suggestedPharmacy` then also carries `distanceKm` (number, 1 decimal; `null` if that branch has no coordinates); the key is absent when no position was sent. Both routes answer `Cache-Control: private, no-store`.
+
+**Privacy (locked rule): the position is never saved server-side.** It is used in memory for that one response only: no DB write, no cache, no logger line (the request logger only prints the route template, never the query string), and `lat`/`lng` are scrubbed from Sentry events (`request.url`, `query_string`) and from OpenTelemetry HTTP span attributes (`http.target`, `http.url`, `url.query`, `url.full`). Tests cover each. Caveat outside the app: Render's own router/access logs may record request URLs including the query string; if that is not acceptable, move the position into a header or POST body.
 
 ### Notification when a doctor issues a prescription
 

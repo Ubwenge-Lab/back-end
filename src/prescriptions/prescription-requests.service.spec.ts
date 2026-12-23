@@ -6,6 +6,14 @@ import {
 } from '@nestjs/common';
 import { PrescriptionRequestsService } from './prescription-requests.service';
 
+// Pin "now" inside the 7-day window of the default fixtures (created 21 Dec 2026).
+beforeAll(() => {
+  jest.useFakeTimers({ now: new Date('2026-12-22T09:00:00Z') });
+});
+afterAll(() => {
+  jest.useRealTimers();
+});
+
 const BRANCH_OK = {
   id: 'b1',
   name: 'Main',
@@ -358,7 +366,8 @@ describe('PrescriptionRequestsService doctor-issued presentation (additive)', ()
       diagnosis: 'Hypertension',
       refillsAllowed: 2,
       refillsRemaining: 2,
-      expiresAt: null,
+      expiresAt: new Date('2026-12-28T10:00:00Z'),
+      expired: false,
       branch: null,
     });
     expect(doc.items[0]).toEqual({
@@ -385,6 +394,7 @@ describe('PrescriptionRequestsService doctor-issued presentation (additive)', ()
       refillsAllowed: null,
       refillsRemaining: null,
       expiresAt: null,
+      expired: false,
     });
   });
 
@@ -641,5 +651,218 @@ describe('canOrder is honest + suggestedPharmacy', () => {
       [stockM({ branchId: 'other' })],
     );
     expect(elsewhere.out.canOrder).toBe(false);
+  });
+});
+
+const geoStock = (id: string, ph: string, br: string, lat: any, lng: any) =>
+  stockM({
+    id,
+    pharmacyId: ph,
+    branchId: br,
+    branch: {
+      isActive: true,
+      branchStatus: 'APPROVED',
+      latitude: lat,
+      longitude: lng,
+      pharmacy: { id: ph, name: `N-${ph}`, status: 'APPROVED' },
+    },
+  });
+
+describe('suggestedPharmacy with the caller position (in memory only)', () => {
+  const KIGALI = { lat: -1.9441, lng: 30.0619 };
+  const run = async (row: any, meds: any[], origin?: any) => {
+    const { svc, prisma } = build({ rows: [row], meds });
+    const [out]: any[] = await svc.listMine('u1', undefined, origin ?? null);
+    return { out, prisma };
+  };
+  const near = geoStock('mN', 'phZ', 'bZ', -1.95, 30.06); // ~0.6 km
+  const far = geoStock('mF', 'phA', 'bA', -1.6, 30.1); // ~38 km
+  const row = (ids: string[]) =>
+    doctorRow({
+      prescriptionMedications: ids.map((m) =>
+        line(`l-${m}`, { matchedMedicationId: m, pharmacyId: null }),
+      ),
+    });
+
+  it('without coordinates keeps the deterministic rule and omits distanceKm', async () => {
+    const { out } = await run(row(['mN', 'mF']), [near, far]);
+    // tie 1 vs 1 -> lowest pharmacyId (phA), not the nearest
+    expect(out.suggestedPharmacy).toEqual({
+      pharmacyId: 'phA',
+      branchId: 'bA',
+      name: 'N-phA',
+    });
+    expect('distanceKm' in out.suggestedPharmacy).toBe(false);
+  });
+
+  it('with coordinates a tie goes to the nearest branch and reports distanceKm (1 decimal)', async () => {
+    const { out } = await run(row(['mN', 'mF']), [near, far], KIGALI);
+    expect(out.suggestedPharmacy).toMatchObject({
+      pharmacyId: 'phZ',
+      branchId: 'bZ',
+    });
+    expect(out.suggestedPharmacy.distanceKm).toBe(0.7);
+    expect(Number.isInteger(out.suggestedPharmacy.distanceKm * 10)).toBe(true);
+  });
+
+  it('most lines still beats nearest', async () => {
+    const far2 = geoStock('mF2', 'phA', 'bA', -1.6, 30.1);
+    const { out } = await run(
+      row(['mN', 'mF', 'mF2']),
+      [near, far, far2],
+      KIGALI,
+    );
+    expect(out.suggestedPharmacy).toMatchObject({
+      pharmacyId: 'phA',
+      branchId: 'bA',
+    });
+    expect(out.items.map((i: any) => i.orderable)).toEqual([false, true, true]);
+  });
+
+  it('a branch without coordinates ranks after one with; distanceKm is null for it', async () => {
+    const noGeo = geoStock('mG', 'phA', 'bA', null, null);
+    const withGeo = geoStock('mN', 'phZ', 'bZ', -1.95, 30.06);
+    const a = await run(row(['mG', 'mN']), [noGeo, withGeo], KIGALI);
+    expect(a.out.suggestedPharmacy.pharmacyId).toBe('phZ');
+    const only = await run(row(['mG']), [noGeo], KIGALI);
+    expect(only.out.suggestedPharmacy.distanceKm).toBeNull();
+  });
+
+  it('equal distances fall back to pharmacyId then branchId', async () => {
+    const x = geoStock('m1', 'phB', 'b2', -1.95, 30.06);
+    const y = geoStock('m2', 'phB', 'b1', -1.95, 30.06);
+    const { out } = await run(row(['m1', 'm2']), [x, y], KIGALI);
+    expect(out.suggestedPharmacy).toMatchObject({
+      pharmacyId: 'phB',
+      branchId: 'b1',
+    });
+  });
+
+  it('privacy: the position is never written, cached or logged', async () => {
+    const { Logger } = await import('@nestjs/common');
+    const spies = [
+      jest.spyOn(Logger.prototype, 'log'),
+      jest.spyOn(Logger.prototype, 'warn'),
+      jest.spyOn(Logger.prototype, 'error'),
+      jest.spyOn(Logger.prototype, 'debug'),
+      jest.spyOn(console, 'log').mockImplementation(() => undefined),
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined),
+    ];
+    const { out, prisma } = await run(row(['mN', 'mF']), [near, far], {
+      lat: -1.94412345,
+      lng: 30.06198765,
+    });
+    expect(out.suggestedPharmacy.distanceKm).toBeDefined();
+    for (const model of ['prescription', 'medication', 'branch', 'patient']) {
+      for (const fn of ['create', 'update', 'updateMany', 'upsert']) {
+        expect(prisma[model]?.[fn]?.mock?.calls ?? []).toHaveLength(0);
+      }
+    }
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    // the coordinates are not in any prisma query argument either
+    const queried = JSON.stringify([
+      prisma.prescription.findMany.mock.calls,
+      prisma.medication.findMany.mock.calls,
+      prisma.branch.findMany.mock.calls,
+    ]);
+    expect(queried).not.toMatch(/1\.9441|30\.0619/);
+    for (const sp of spies) {
+      expect(JSON.stringify(sp.mock.calls)).not.toMatch(/1\.9441|30\.0619/);
+      sp.mockRestore();
+    }
+  });
+});
+
+describe('expiry of doctor-issued prescriptions (7 days)', () => {
+  const orderableRow = (createdAt: string, over: any = {}) =>
+    doctorRow({
+      createdAt: new Date(createdAt),
+      prescriptionMedications: [
+        line('p1', { matchedMedicationId: 'm1', pharmacyId: null }),
+      ],
+      ...over,
+    });
+  const run = async (row: any) => {
+    const { svc } = build({ rows: [row], meds: [stockM()] });
+    return ((await svc.listMine('u1')) as any[])[0];
+  };
+
+  it('valid inside the window: expiresAt = issued + 7 days, expired false, orderable', async () => {
+    const out = await run(orderableRow('2026-12-21T10:00:00Z'));
+    expect(out.expiresAt).toEqual(new Date('2026-12-28T10:00:00Z'));
+    expect(out.expired).toBe(false);
+    expect(out.canOrder).toBe(true);
+  });
+
+  it('after the window: status stays APPROVED, expired true, canOrder false, nothing orderable, no suggestion', async () => {
+    const out = await run(orderableRow('2026-12-10T10:00:00Z'));
+    expect(out.status).toBe('APPROVED');
+    expect(out.expired).toBe(true);
+    expect(out.expiresAt).toEqual(new Date('2026-12-17T10:00:00Z'));
+    expect(out.canOrder).toBe(false);
+    expect(out.suggestedPharmacy).toBeNull();
+    expect(out.items.every((i: any) => i.orderable === false)).toBe(true);
+  });
+
+  it('a prescription that already has an order is not reported as expired', async () => {
+    const out = await run(
+      orderableRow('2026-12-10T10:00:00Z', {
+        order: { id: 'o1', orderNumber: 'N1', status: 'PENDING' },
+      }),
+    );
+    expect(out.expired).toBe(false);
+  });
+
+  it('scan requests never expire', async () => {
+    const out = await run(
+      rxRow({
+        status: 'APPROVED',
+        createdAt: new Date('2025-01-01T00:00:00Z'),
+        prescriptionMedications: [line('p1')],
+      }),
+    );
+    expect(out.expiresAt).toBeNull();
+    expect(out.expired).toBe(false);
+    expect(out.canOrder).toBe(true);
+  });
+
+  it('PRESCRIPTION_VALIDITY_DAYS overrides the window', async () => {
+    process.env.PRESCRIPTION_VALIDITY_DAYS = '30';
+    try {
+      const out = await run(orderableRow('2026-12-10T10:00:00Z'));
+      expect(out.expiresAt).toEqual(new Date('2027-01-09T10:00:00Z'));
+      expect(out.expired).toBe(false);
+    } finally {
+      delete process.env.PRESCRIPTION_VALIDITY_DAYS;
+    }
+  });
+});
+
+describe('per-line instructions', () => {
+  it('returns the stored text when present, else the derived fallback', async () => {
+    const row = doctorRow({
+      prescriptionMedications: [
+        line('a', {
+          dosage: '1 tab',
+          frequency: 'daily',
+          duration: '5 days',
+          instructions: '  After meals.  ',
+        }),
+        line('b', {
+          dosage: '1 tab',
+          frequency: 'daily',
+          duration: '5 days',
+          instructions: null,
+        }),
+        line('c', { instructions: '   ' }),
+      ],
+    });
+    const { svc } = build({ rows: [row] });
+    const [out]: any[] = await svc.listMine('u1');
+    expect(out.items.map((i: any) => i.instructions)).toEqual([
+      'After meals.',
+      '1 tab, daily, for 5 days',
+      null,
+    ]);
   });
 });

@@ -197,5 +197,53 @@ describe('OrdersService.create prescription rules', () => {
         svc.create('u1', dto({ items: [{ medicationId: 'm1', quantity: 3 }] })),
       ).rejects.toThrow('prescribed quantity is 2');
     });
+
+    describe('expiry (7 days from issue)', () => {
+      const line = {
+        matchedMedicationId: 'm1',
+        quantity: 2,
+        isHospitalMed: false,
+        dispenseStatus: 'PENDING',
+      };
+      const ago = (days: number) =>
+        new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+      it('400 with a clear message when expired; nothing is touched', async () => {
+        const { svc, prisma } = build({
+          rx: { ...doctorRx([line]), createdAt: ago(8) },
+        });
+        await expect(svc.create('u1', dto())).rejects.toThrow(
+          'This prescription has expired. Ask your doctor for a new one.',
+        );
+        await expect(svc.create('u1', dto())).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+      });
+
+      it('accepts one issued 6 days ago', async () => {
+        const { svc } = build({
+          rx: { ...doctorRx([line]), createdAt: ago(6) },
+        });
+        await expect(svc.create('u1', dto())).resolves.toMatchObject({
+          id: 'o1',
+        });
+      });
+
+      it('an already-used expired prescription still answers 409', async () => {
+        const { svc } = build({
+          rx: { ...doctorRx([line]), createdAt: ago(30) },
+          used: { id: 'o0' },
+        });
+        await expect(svc.create('u1', dto())).rejects.toBeInstanceOf(
+          ConflictException,
+        );
+      });
+
+      it('a scan request (no doctor) never expires', async () => {
+        const { svc } = build({ rx: rx({ createdAt: ago(400) }) });
+        await expect(svc.create('u1', dto())).resolves.toBeDefined();
+      });
+    });
   });
 });

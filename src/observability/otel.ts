@@ -5,6 +5,7 @@
 import type { NodeSDK } from '@opentelemetry/sdk-node';
 import { hostname } from 'os';
 import { HEALTH_PATH, otelEnabled, resolveAppEnvName } from './config';
+import { scrubSpanLocation } from './location-scrub';
 
 export interface StartOtelOptions {
   /** Extra span processors / propagators etc. contributed by Sentry when it is enabled. */
@@ -82,6 +83,8 @@ export function startOtel(
       new HttpInstrumentation({
         // Never trace health probes.
         ignoreIncomingRequestHook: (req) => HEALTH_PATH.test(req.url ?? ''),
+        // lat/lng query params (caller position) must never reach the trace backend.
+        requestHook: (span, request) => scrubSpanLocation(span, request),
       }),
       new ExpressInstrumentation(),
       new NestInstrumentation(),

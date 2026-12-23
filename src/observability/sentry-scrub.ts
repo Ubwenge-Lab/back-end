@@ -1,5 +1,6 @@
 import type { ErrorEvent, EventHint } from '@sentry/core';
 import { HttpException } from '@nestjs/common';
+import { scrubLocationQuery, scrubLocationUrl } from './location-scrub';
 import { REDACTED, isSensitiveKey, redactDeep } from './redact';
 
 const AUTH_PATH = /\/auth(\/|$|\?)/i;
@@ -36,6 +37,11 @@ export function scrubEvent<T extends ErrorEvent>(event: T, hint?: EventHint): T 
   if (req) {
     if (req.headers) req.headers = scrubHeaders(req.headers) as typeof req.headers;
     if (req.cookies) req.cookies = {};
+    // The caller's position (lat/lng) is never sent anywhere.
+    if (req.url) req.url = scrubLocationUrl(req.url);
+    if (typeof req.query_string === 'string') {
+      req.query_string = scrubLocationQuery(req.query_string);
+    }
     const url = req.url ?? '';
     if (AUTH_PATH.test(url)) {
       delete req.data;
