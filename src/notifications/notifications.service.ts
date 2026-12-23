@@ -20,6 +20,8 @@ export interface CreateNotificationInput {
   patientId?: string | null;
   branchId?: string | null;
   orderId?: string | null;
+  /** Deep-link target (ids only, never message text). */
+  appointmentId?: string | null;
   type: any;
   title: string;
   message: string;
@@ -105,6 +107,7 @@ export class NotificationsService {
             patientId: data.patientId ?? null,
             pharmacyId: data.pharmacyId ?? null,
             orderId: data.orderId ?? null,
+            appointmentId: data.appointmentId ?? null,
             type: data.type,
             title: data.title,
             message: data.message,

@@ -8,7 +8,7 @@ import { ChatService } from './chat.service';
 
 describe('ChatService', () => {
   const prisma: any = {
-    appointment: { findUnique: jest.fn() },
+    appointment: { findUnique: jest.fn(), findMany: jest.fn() },
     chatMessage: {
       create: jest.fn(),
       findMany: jest.fn(),
@@ -18,6 +18,7 @@ describe('ChatService', () => {
       updateMany: jest.fn(),
       groupBy: jest.fn(),
     },
+    $queryRaw: jest.fn(),
   };
   const service = new ChatService(prisma);
   const appt = (over: any = {}) => ({
@@ -184,6 +185,115 @@ describe('ChatService', () => {
         false,
       );
       expect(prisma.chatMessage.update).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('listThreads', () => {
+    const row = (id: string, over: any = {}) => ({
+      id,
+      status: 'CONFIRMED',
+      date: new Date(),
+      patient: { userId: 'pat', firstName: 'Pia', lastName: 'Patient' },
+      doctor: { userId: 'doc', firstName: 'Dan', lastName: 'Doctor' },
+      ...over,
+    });
+
+    it('scopes the query to the signed-in user as patient or doctor', async () => {
+      prisma.appointment.findMany.mockResolvedValue([]);
+      await service.listThreads('pat');
+      const where = prisma.appointment.findMany.mock.calls[0][0].where;
+      expect(where.AND[0]).toEqual({
+        OR: [{ patient: { userId: 'pat' } }, { doctor: { userId: 'pat' } }],
+      });
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('shows the doctor to patients, the patient to doctors, with unread, last message and no writes', async () => {
+      prisma.appointment.findMany.mockResolvedValue([row('a1'), row('a2')]);
+      prisma.chatMessage.groupBy.mockResolvedValue([
+        { appointmentId: 'a1', _count: { _all: 3 } },
+      ]);
+      prisma.$queryRaw.mockResolvedValue([
+        {
+          appointmentId: 'a1',
+          senderId: 'doc',
+          createdAt: new Date('2026-01-01'),
+          preview: 'hello',
+        },
+      ]);
+      const asPatient = await service.listThreads('pat');
+      expect(asPatient.items[0]).toMatchObject({
+        appointmentId: 'a1',
+        otherPartyName: 'Dan Doctor',
+        unreadCount: 3,
+        lastMessage: { preview: 'hello', mine: false },
+        closed: false,
+        closedReason: null,
+      });
+      expect(asPatient.items[1]).toMatchObject({
+        lastMessage: null,
+        unreadCount: 0,
+      });
+      const asDoctor = await service.listThreads('doc');
+      expect(asDoctor.items[0].otherPartyName).toBe('Pia Patient');
+      expect(asDoctor.items[0].lastMessage?.mine).toBe(true);
+      expect(prisma.chatMessage.updateMany).not.toHaveBeenCalled();
+      expect(prisma.chatMessage.update).not.toHaveBeenCalled();
+      expect(
+        prisma.chatMessage.groupBy.mock.calls[0][0].where,
+      ).toMatchObject({ receiverId: 'pat', isRead: false });
+    });
+
+    it('uses a constant number of queries (no N+1)', async () => {
+      prisma.appointment.findMany.mockResolvedValue(
+        Array.from({ length: 30 }, (_, i) => row(`a${i}`)),
+      );
+      prisma.chatMessage.groupBy.mockResolvedValue([]);
+      prisma.$queryRaw.mockResolvedValue([]);
+      await service.listThreads('pat');
+      expect(prisma.appointment.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.chatMessage.groupBy).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('bounds the page: default 50, max 100, nextCursor when more exist', async () => {
+      prisma.appointment.findMany.mockResolvedValue([]);
+      await service.listThreads('pat');
+      expect(prisma.appointment.findMany.mock.calls[0][0].take).toBe(51);
+      await service.listThreads('pat', '1000');
+      expect(prisma.appointment.findMany.mock.calls[1][0].take).toBe(101);
+      await expect(service.listThreads('pat', '0')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      prisma.appointment.findMany.mockResolvedValue([row('a1'), row('a2')]);
+      prisma.chatMessage.groupBy.mockResolvedValue([]);
+      prisma.$queryRaw.mockResolvedValue([]);
+      const page = await service.listThreads('pat', '1', 'c0');
+      expect(page.items).toHaveLength(1);
+      expect(page.nextCursor).toBe('a1');
+      expect(prisma.appointment.findMany.mock.calls[2][0]).toMatchObject({
+        cursor: { id: 'c0' },
+        skip: 1,
+      });
+    });
+
+    it('marks cancelled, no-show and long-completed threads closed with a reason', async () => {
+      const old = new Date(Date.now() - 40 * 86400000);
+      prisma.appointment.findMany.mockResolvedValue([
+        row('c', { status: 'CANCELLED' }),
+        row('n', { status: 'NO_SHOW' }),
+        row('o', { status: 'COMPLETED', date: old }),
+        row('r', { status: 'COMPLETED' }),
+      ]);
+      prisma.chatMessage.groupBy.mockResolvedValue([]);
+      prisma.$queryRaw.mockResolvedValue([]);
+      const { items } = await service.listThreads('pat');
+      expect(items.map((i) => i.closedReason)).toEqual([
+        'CANCELLED',
+        'NO_SHOW',
+        'COMPLETED_OVER_30_DAYS',
+        null,
+      ]);
     });
   });
 });

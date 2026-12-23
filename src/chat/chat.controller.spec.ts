@@ -4,6 +4,7 @@ describe('ChatController', () => {
   const chat = {
     getChatHistoryWithReceipt: jest.fn(),
     getUnreadCounts: jest.fn(),
+    listThreads: jest.fn(),
   };
   const gateway = { emitMessagesRead: jest.fn(), dispatchMessage: jest.fn() };
   const controller = new ChatController(chat as any, gateway as any);
@@ -29,6 +30,13 @@ describe('ChatController', () => {
       readAt,
       2,
     );
+  });
+
+  it('threads is scoped to the token user, never a client-supplied id', async () => {
+    chat.listThreads.mockResolvedValue({ items: [], nextCursor: null });
+    await controller.getThreads(req, '10', 'c1');
+    expect(chat.listThreads).toHaveBeenCalledWith('u1', '10', 'c1');
+    expect(chat.getChatHistoryWithReceipt).not.toHaveBeenCalled();
   });
 
   it('unread-count is scoped to the signed-in user', async () => {

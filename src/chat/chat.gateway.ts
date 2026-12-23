@@ -170,6 +170,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           type: NotificationType.NEW_CHAT_MESSAGE,
           title: 'New message',
           message: 'New message about your appointment',
+          appointmentId,
         });
       }
     } catch (err) {

@@ -6,6 +6,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -22,6 +23,7 @@ import {
   ApiOperation,
   ApiBearerAuth,
   ApiParam,
+  ApiQuery,
   ApiHeader,
 } from '@nestjs/swagger';
 
@@ -34,6 +36,30 @@ export class ChatController {
     private readonly chatService: ChatService,
     private readonly chatGateway: ChatGateway,
   ) {}
+
+  @Get('threads')
+  @Roles(Role.PATIENT, Role.DOCTOR)
+  @ApiOperation({
+    summary:
+      'Chat thread list (own appointments only): other party, last message preview, unread count, closed state. Read-only: marks nothing read.',
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Default 50, max 100',
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'nextCursor from the previous page',
+  })
+  getThreads(
+    @Req() req: any,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    return this.chatService.listThreads(req.user.sub, limit, cursor);
+  }
 
   @Get('unread-count')
   @Roles(Role.PATIENT, Role.DOCTOR)
