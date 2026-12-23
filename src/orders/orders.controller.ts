@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
   Req,
+  Res,
   Headers,
   BadRequestException,
 } from '@nestjs/common';
@@ -19,7 +20,15 @@ import {
   ApiOperation,
   ApiBearerAuth,
   ApiHeader,
+  ApiQuery,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
+import {
+  DEFAULT_LIST_LIMIT,
+  MAX_LIST_LIMIT,
+  parseListPageParams,
+  sendListPage,
+} from '../common/utils/pagination';
 import { OrdersService } from './orders.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -38,8 +47,28 @@ export class OrdersController {
   @Get('my-orders')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Get patient orders' })
-  getMyOrders(@Req() req: any, @Query('status') status?: string) {
-    return this.ordersService.findByPatient(req.user.sub, status);
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: `Max rows (default ${DEFAULT_LIST_LIMIT}, max ${MAX_LIST_LIMIT}). The body stays a plain array, newest first; X-Total-Count and X-Next-Cursor response headers describe the rest.`,
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'Value of the previous response X-Next-Cursor header',
+  })
+  async getMyOrders(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+    @Query('status') status?: string,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    const page = parseListPageParams(limit, cursor);
+    return sendListPage(
+      res,
+      await this.ordersService.findByPatient(req.user.sub, status, page),
+    );
   }
 
   // Pharmacy - Get pharmacy orders (MUST be before :id route)
@@ -80,7 +109,10 @@ export class OrdersController {
     Role.NURSE,
     Role.BRANCH_MANAGER,
   )
-  @ApiOperation({ summary: 'Create order (Patient self-service or POS staff on behalf of patient)' })
+  @ApiOperation({
+    summary:
+      'Create order (Patient self-service or POS staff on behalf of patient)',
+  })
   @ApiHeader({
     name: 'idempotency-key',
     required: false,

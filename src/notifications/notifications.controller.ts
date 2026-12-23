@@ -8,9 +8,22 @@ import {
   Query,
   UseGuards,
   Req,
+  Res,
   Delete,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
+import {
+  DEFAULT_LIST_LIMIT,
+  MAX_LIST_LIMIT,
+  parseListPageParams,
+  sendListPage,
+} from '../common/utils/pagination';
 import { NotificationsService } from './notifications.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -26,8 +39,19 @@ export class NotificationsController {
 
   @Get()
   @ApiOperation({ summary: 'Get user notifications' })
-  getNotifications(
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: `Max rows (default ${DEFAULT_LIST_LIMIT}, max ${MAX_LIST_LIMIT}). The body stays a plain array, newest first; X-Total-Count and X-Next-Cursor response headers describe the rest.`,
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'Value of the previous response X-Next-Cursor header',
+  })
+  async getNotifications(
     @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
     @Query('userType')
     userType:
       | 'patient'
@@ -37,8 +61,14 @@ export class NotificationsController {
       | 'nurse'
       | 'receptionist'
       | 'admin',
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
   ) {
-    return this.notificationsService.findByUser(req.user.sub, userType);
+    const page = parseListPageParams(limit, cursor);
+    return sendListPage(
+      res,
+      await this.notificationsService.findByUser(req.user.sub, userType, page),
+    );
   }
 
   @Put(':id/read')
