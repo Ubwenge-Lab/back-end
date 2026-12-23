@@ -135,4 +135,67 @@ describe('OrdersService.create prescription rules', () => {
       BadRequestException,
     );
   });
+
+  describe('doctor-issued (branchless) prescriptions', () => {
+    const doctorRx = (lines: any[]) =>
+      rx({ branchId: null, doctorId: 'd1', prescriptionMedications: lines });
+
+    it('accepts the suggested branch with a pharmacy line', async () => {
+      const { svc } = build({
+        rx: doctorRx([
+          {
+            matchedMedicationId: 'm1',
+            quantity: 2,
+            isHospitalMed: false,
+            dispenseStatus: 'PENDING',
+          },
+        ]),
+      });
+      await expect(
+        svc.create('u1', dto({ branchId: 'bSuggested' })),
+      ).resolves.toMatchObject({ id: 'o1' });
+    });
+
+    it('400 for a prescription-only item that only a hospital-dispensed line covers', async () => {
+      const { svc, prisma } = build({
+        rx: doctorRx([
+          {
+            matchedMedicationId: 'm1',
+            quantity: 2,
+            isHospitalMed: true,
+            dispenseStatus: 'HOSPITAL_DISPENSED',
+          },
+        ]),
+      });
+      await expect(svc.create('u1', dto())).rejects.toThrow(
+        'Amoxicillin is not on this prescription',
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('400 for a prescription-only item not on a doctor prescription at all', async () => {
+      const { svc } = build({
+        rx: doctorRx([]),
+      });
+      await expect(svc.create('u1', dto())).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('400 when over the prescribed quantity', async () => {
+      const { svc } = build({
+        rx: doctorRx([
+          {
+            matchedMedicationId: 'm1',
+            quantity: 2,
+            isHospitalMed: false,
+            dispenseStatus: 'PENDING',
+          },
+        ]),
+      });
+      await expect(
+        svc.create('u1', dto({ items: [{ medicationId: 'm1', quantity: 3 }] })),
+      ).rejects.toThrow('prescribed quantity is 2');
+    });
+  });
 });

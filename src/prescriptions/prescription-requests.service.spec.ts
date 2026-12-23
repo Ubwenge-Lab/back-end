@@ -37,6 +37,7 @@ function build(
     scanAfter?: any;
     staff?: any[];
     notifyFails?: boolean;
+    meds?: any[];
   } = {},
 ) {
   const tx: any = {
@@ -78,6 +79,7 @@ function build(
         ),
       findMany: jest.fn().mockResolvedValue(opts.rows ?? [rxRow()]),
     },
+    medication: { findMany: jest.fn().mockResolvedValue(opts.meds ?? []) },
     staff: {
       findMany: jest
         .fn()
@@ -287,7 +289,8 @@ describe('PrescriptionRequestsService.listMine', () => {
     for (const k of ['email', 'password', 'phone', 'refreshToken']) {
       expect(sel).not.toContain(k);
     }
-    expect(out.map((r) => r.canOrder)).toEqual([true, false, false, false]);
+    // 'a' is APPROVED with no order but has no orderable line: not orderable.
+    expect(out.map((r) => r.canOrder)).toEqual([false, false, false, false]);
     expect(out[2]).toMatchObject({
       status: 'REJECTED',
       rejectionReason: 'Illegible',
@@ -371,6 +374,7 @@ describe('PrescriptionRequestsService doctor-issued presentation (additive)', ()
       dispenseStatus: 'HOSPITAL_DISPENSED',
       isHospitalMed: true,
       pharmacyId: null,
+      orderable: false,
     });
     // Scan-origin rows: nulls, never invented values.
     expect(scan).toMatchObject({
@@ -452,5 +456,190 @@ describe('PrescriptionRequestsService.getMine (owner only)', () => {
       NotFoundException,
     );
     expect(prisma.prescription.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+const stockM = (over: any = {}) => ({
+  id: 'm1',
+  pharmacyId: 'ph1',
+  branchId: 'b1',
+  quantity: 50,
+  branch: {
+    isActive: true,
+    branchStatus: 'APPROVED',
+    pharmacy: { id: 'ph1', name: 'MedPlus', status: 'APPROVED' },
+  },
+  ...over,
+});
+const line = (id: string, over: any = {}) => ({
+  id,
+  medicationName: id,
+  dosage: null,
+  frequency: null,
+  duration: null,
+  quantity: 2,
+  matchedMedicationId: 'm1',
+  available: true,
+  dispenseStatus: 'PENDING',
+  isHospitalMed: false,
+  pharmacyId: 'ph1',
+  ...over,
+});
+const hospLine = (id: string) =>
+  line(id, {
+    matchedMedicationId: null,
+    isHospitalMed: true,
+    dispenseStatus: 'HOSPITAL_DISPENSED',
+    pharmacyId: null,
+  });
+
+describe('canOrder is honest + suggestedPharmacy', () => {
+  const run = async (row: any, meds: any[]) => {
+    const { svc, prisma } = build({ rows: [row], meds });
+    const [out]: any[] = await svc.listMine('u1');
+    return { out, prisma };
+  };
+
+  it('false when every line is hospital-dispensed (and no stock lookup is needed)', async () => {
+    const { out, prisma } = await run(
+      doctorRow({ prescriptionMedications: [hospLine('h1'), hospLine('h2')] }),
+      [],
+    );
+    expect(out.canOrder).toBe(false);
+    expect(out.suggestedPharmacy).toBeNull();
+    expect(out.items.every((i: any) => i.orderable === false)).toBe(true);
+    expect(prisma.medication.findMany).not.toHaveBeenCalled();
+  });
+
+  it('true for a mixed prescription; only the pharmacy line is orderable', async () => {
+    const { out } = await run(
+      doctorRow({ prescriptionMedications: [hospLine('h1'), line('p1')] }),
+      [stockM()],
+    );
+    expect(out.canOrder).toBe(true);
+    expect(out.suggestedPharmacy).toEqual({
+      pharmacyId: 'ph1',
+      branchId: 'b1',
+      name: 'MedPlus',
+    });
+    expect(out.items.map((i: any) => i.orderable)).toEqual([false, true]);
+  });
+
+  it.each([
+    ['PENDING status', { status: 'PENDING' }],
+    ['REJECTED status', { status: 'REJECTED' }],
+    [
+      'an existing order',
+      { order: { id: 'o', orderNumber: 'N', status: 'PENDING' } },
+    ],
+  ])('false with %s', async (_n, over) => {
+    const { out } = await run(
+      doctorRow({ prescriptionMedications: [line('p1')], ...over }),
+      [stockM()],
+    );
+    expect(out.canOrder).toBe(false);
+    expect(out.suggestedPharmacy).toBeNull();
+  });
+
+  it.each([
+    ['stock below the line quantity', stockM({ quantity: 1 })],
+    [
+      'an unapproved pharmacy',
+      stockM({
+        branch: {
+          isActive: true,
+          branchStatus: 'APPROVED',
+          pharmacy: { id: 'ph1', name: 'X', status: 'PENDING' },
+        },
+      }),
+    ],
+    [
+      'an inactive branch',
+      stockM({
+        branch: {
+          isActive: false,
+          branchStatus: 'APPROVED',
+          pharmacy: { id: 'ph1', name: 'X', status: 'APPROVED' },
+        },
+      }),
+    ],
+    [
+      'stock of another pharmacy than the line names',
+      stockM({
+        pharmacyId: 'ph2',
+        branch: {
+          isActive: true,
+          branchStatus: 'APPROVED',
+          pharmacy: { id: 'ph2', name: 'Y', status: 'APPROVED' },
+        },
+      }),
+    ],
+  ])('false when the matched stock has %s', async (_n, m) => {
+    const { out } = await run(
+      doctorRow({ prescriptionMedications: [line('p1')] }),
+      [m],
+    );
+    expect(out.canOrder).toBe(false);
+  });
+
+  it('suggestedPharmacy: most lines wins; ties break on pharmacyId then branchId', async () => {
+    const mk = (id: string, ph: string, br: string) =>
+      stockM({
+        id,
+        pharmacyId: ph,
+        branchId: br,
+        branch: {
+          isActive: true,
+          branchStatus: 'APPROVED',
+          pharmacy: { id: ph, name: `N-${ph}`, status: 'APPROVED' },
+        },
+      });
+    const lines = [
+      line('a', { matchedMedicationId: 'mA', pharmacyId: 'phB' }),
+      line('b', { matchedMedicationId: 'mB', pharmacyId: 'phB' }),
+      line('c', { matchedMedicationId: 'mC', pharmacyId: 'phA' }),
+    ];
+    const meds = [
+      mk('mA', 'phB', 'b1'),
+      mk('mB', 'phB', 'b1'),
+      mk('mC', 'phA', 'b9'),
+    ];
+    const { out } = await run(
+      doctorRow({ prescriptionMedications: lines }),
+      meds,
+    );
+    expect(out.suggestedPharmacy).toEqual({
+      pharmacyId: 'phB',
+      branchId: 'b1',
+      name: 'N-phB',
+    });
+    expect(out.items.map((i: any) => i.orderable)).toEqual([true, true, false]);
+
+    // tie 1 vs 1: lowest pharmacyId wins, regardless of row order
+    const tie = [
+      lines[2],
+      line('d', { matchedMedicationId: 'mA', pharmacyId: 'phB' }),
+    ];
+    const r1 = await run(doctorRow({ prescriptionMedications: tie }), meds);
+    const r2 = await run(
+      doctorRow({ prescriptionMedications: [...tie].reverse() }),
+      [...meds].reverse(),
+    );
+    expect(r1.out.suggestedPharmacy.pharmacyId).toBe('phA');
+    expect(r2.out.suggestedPharmacy).toEqual(r1.out.suggestedPharmacy);
+  });
+
+  it('a branch-bound (scan) request needs an orderable line at its own branch and has no suggestion', async () => {
+    const ok = await run(
+      rxRow({ status: 'APPROVED', prescriptionMedications: [line('p1')] }),
+      [stockM()],
+    );
+    expect(ok.out.canOrder).toBe(true);
+    expect(ok.out.suggestedPharmacy).toBeNull();
+    const elsewhere = await run(
+      rxRow({ status: 'APPROVED', prescriptionMedications: [line('p1')] }),
+      [stockM({ branchId: 'other' })],
+    );
+    expect(elsewhere.out.canOrder).toBe(false);
   });
 });

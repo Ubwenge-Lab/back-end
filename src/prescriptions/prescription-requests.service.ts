@@ -105,6 +105,119 @@ function presentLine(l: PrescriptionLineRow) {
   };
 }
 
+export interface StockCandidate {
+  id: string;
+  pharmacyId: string | null;
+  branchId: string;
+  quantity: number;
+  branch: {
+    isActive: boolean;
+    branchStatus: string;
+    pharmacy: { id: string; name: string; status: string } | null;
+  } | null;
+}
+
+export interface Orderability {
+  canOrder: boolean;
+  suggestedPharmacy: {
+    pharmacyId: string;
+    branchId: string;
+    name: string;
+  } | null;
+  /** line id -> orderable (at the prescription's branch, or at the suggested one) */
+  orderableLineIds: Set<string>;
+}
+
+/**
+ * Pure rule, no I/O.
+ *
+ * A line is orderable when the hospital did not dispense it (isHospitalMed
+ * false, dispenseStatus PENDING), it has a matched medication whose branch is
+ * active+APPROVED at an APPROVED pharmacy (and, when the line names a
+ * pharmacyId, that pharmacy), and current stock covers the line quantity.
+ * canOrder = APPROVED, no order yet, at least one orderable line.
+ *
+ * suggestedPharmacy (only for a branchless prescription): group the orderable
+ * lines by (pharmacyId, branchId) of the matched stock and take the group
+ * covering the MOST lines; ties break on pharmacyId then branchId ascending
+ * (plain string order) so the answer never flips between calls. Order from it
+ * with only the lines in that group (`orderable: true`).
+ */
+export function computeOrderability(
+  rx: {
+    status: string;
+    branchId: string | null;
+    order: unknown;
+    prescriptionMedications: PrescriptionLineRow[];
+  },
+  stock: Map<string, StockCandidate>,
+): Orderability {
+  const none: Orderability = {
+    canOrder: false,
+    suggestedPharmacy: null,
+    orderableLineIds: new Set(),
+  };
+  if (rx.status !== 'APPROVED' || rx.order) return none;
+
+  const groups = new Map<
+    string,
+    { pharmacyId: string; branchId: string; name: string; lines: string[] }
+  >();
+  for (const l of rx.prescriptionMedications) {
+    if (l.isHospitalMed || (l.dispenseStatus ?? 'PENDING') !== 'PENDING') {
+      continue;
+    }
+    if (!l.matchedMedicationId) continue;
+    const m = stock.get(l.matchedMedicationId);
+    if (!m || !m.pharmacyId || !m.branch?.pharmacy) continue;
+    if (l.pharmacyId && l.pharmacyId !== m.pharmacyId) continue;
+    if (
+      !m.branch.isActive ||
+      m.branch.branchStatus !== 'APPROVED' ||
+      m.branch.pharmacy.status !== 'APPROVED' ||
+      m.branch.pharmacy.id !== m.pharmacyId
+    ) {
+      continue;
+    }
+    if (m.quantity < l.quantity) continue;
+    if (rx.branchId && m.branchId !== rx.branchId) continue;
+    const key = `${m.pharmacyId}|${m.branchId}`;
+    const g = groups.get(key) ?? {
+      pharmacyId: m.pharmacyId,
+      branchId: m.branchId,
+      name: m.branch.pharmacy.name,
+      lines: [],
+    };
+    g.lines.push(l.id);
+    groups.set(key, g);
+  }
+  if (groups.size === 0) return none;
+
+  const ordered = [...groups.values()].sort(
+    (a, b) =>
+      b.lines.length - a.lines.length ||
+      a.pharmacyId.localeCompare(b.pharmacyId) ||
+      a.branchId.localeCompare(b.branchId),
+  );
+  if (rx.branchId) {
+    return {
+      canOrder: true,
+      suggestedPharmacy: null,
+      orderableLineIds: new Set(ordered.flatMap((g) => g.lines)),
+    };
+  }
+  const best = ordered[0];
+  return {
+    canOrder: true,
+    suggestedPharmacy: {
+      pharmacyId: best.pharmacyId,
+      branchId: best.branchId,
+      name: best.name,
+    },
+    orderableLineIds: new Set(best.lines),
+  };
+}
+
 /**
  * Patient side of the prescription-ordering flow: attach one of my scans to a
  * prescription request for a chosen branch, and see where each of my
@@ -336,7 +449,38 @@ export class PrescriptionRequestsService {
         })
       : [];
     const byId = new Map(branches.map((b) => [b.id, b]));
+    const medIds = [
+      ...new Set(
+        rows
+          .filter((r) => r.status === 'APPROVED' && !r.order)
+          .flatMap((r) => r.prescriptionMedications)
+          .filter((l) => !l.isHospitalMed && l.matchedMedicationId)
+          .map((l) => l.matchedMedicationId as string),
+      ),
+    ];
+    const meds = medIds.length
+      ? await this.prisma.medication.findMany({
+          where: { id: { in: medIds } },
+          select: {
+            id: true,
+            pharmacyId: true,
+            branchId: true,
+            quantity: true,
+            branch: {
+              select: {
+                isActive: true,
+                branchStatus: true,
+                pharmacy: { select: { id: true, name: true, status: true } },
+              },
+            },
+          },
+        })
+      : [];
+    const stock = new Map<string, StockCandidate>(
+      meds.map((m) => [m.id, m as StockCandidate]),
+    );
     return rows.map((r) => {
+      const ord = computeOrderability(r, stock);
       const isDoctor = !!r.doctorId;
       const b = r.branchId ? byId.get(r.branchId) : undefined;
       return {
@@ -355,7 +499,10 @@ export class PrescriptionRequestsService {
             }
           : null,
         scanIds: r.scans.map((s) => s.id),
-        items: r.prescriptionMedications.map(presentLine),
+        items: r.prescriptionMedications.map((l) => ({
+          ...presentLine(l),
+          orderable: ord.orderableLineIds.has(l.id),
+        })),
         // Additive (doctor-issued prescriptions). The diagnosis is the patient's
         // own record: these routes are patient-only and owner-scoped.
         source: isDoctor ? 'DOCTOR' : 'SCAN',
@@ -371,8 +518,11 @@ export class PrescriptionRequestsService {
         // No expiry exists in the schema and none is invented (open product decision).
         expiresAt: null,
         order: r.order,
-        // Ready for POST /orders: approved and not yet used by an order.
-        canOrder: r.status === 'APPROVED' && !r.order,
+        // Ready for POST /orders: approved, no order yet and at least one line
+        // orderable at an approved pharmacy (hospital-dispensed lines never count).
+        canOrder: ord.canOrder,
+        // Branchless (doctor) prescriptions only: where to order, see computeOrderability.
+        suggestedPharmacy: ord.suggestedPharmacy,
       };
     });
   }
