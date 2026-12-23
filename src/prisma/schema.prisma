@@ -815,20 +815,21 @@ model HospitalPayment {
 }
 
 model Notification {
-  id            String           @id @default(uuid())
-  userId        String?
-  patientId     String?
-  pharmacyId    String?
-  orderId       String?
-  appointmentId String?
-  type          NotificationType
-  title         String
-  message       String
-  isRead        Boolean          @default(false)
-  createdAt     DateTime         @default(now())
-  order         Order?           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  patient       Patient?         @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  pharmacy      Pharmacy?        @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
+  id             String           @id @default(uuid())
+  userId         String?
+  patientId      String?
+  pharmacyId     String?
+  orderId        String?
+  appointmentId  String?
+  prescriptionId String?
+  type           NotificationType
+  title          String
+  message        String
+  isRead         Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+  order          Order?           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  patient        Patient?         @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  pharmacy       Pharmacy?        @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
 
   @@index([patientId])
   @@index([pharmacyId])
@@ -1172,6 +1173,7 @@ enum NotificationType {
   LAB_ORDER_REJECTED
   NEW_CHAT_MESSAGE
   EXPIRY_WARNING
+  PRESCRIPTION_READY
 }
 
 enum PrescriptionStatus {

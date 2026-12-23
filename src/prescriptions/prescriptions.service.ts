@@ -470,7 +470,10 @@ Do not include any explanation, only the JSON array.`,
       return true;
     }
     // Owning patient
-    if (prescription.patient?.userId && prescription.patient.userId === userId) {
+    if (
+      prescription.patient?.userId &&
+      prescription.patient.userId === userId
+    ) {
       return true;
     }
     // Prescribing doctor, or any staff / admin of the prescribing hospital
@@ -1449,6 +1452,24 @@ Do not include any explanation, only the JSON array.`,
         );
       }
     }
+
+    // Tell the patient (after commit; create() never throws). Generic text on
+    // purpose: no medicine names, no diagnosis, no doctor or hospital name.
+    try {
+      await this.notificationsService.create({
+        patientId: result.prescription.patientId,
+        prescriptionId: result.prescription.id,
+        type: 'PRESCRIPTION_READY',
+        title: 'New prescription',
+        message: 'Your doctor sent you a prescription.',
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to notify patient of prescription ${result.prescription.id}: ${
+          error instanceof Error ? error.name : 'unknown error'
+        }`,
+      );
+    }
     return result;
   }
 
@@ -1695,7 +1716,9 @@ Do not include any explanation, only the JSON array.`,
    * Resolve the caller's hospital from server-side records (doctor, staff or
    * hospital owner) -- never from client input.
    */
-  private async resolveCallerHospitalId(userId: string): Promise<string | null> {
+  private async resolveCallerHospitalId(
+    userId: string,
+  ): Promise<string | null> {
     const doctor = await this.prisma.doctor.findFirst({
       where: { userId },
       select: { hospitalId: true },
@@ -1755,7 +1778,9 @@ Do not include any explanation, only the JSON array.`,
             dispenseStatus: true,
           },
         },
-        doctor: { select: { firstName: true, lastName: true, specialization: true } },
+        doctor: {
+          select: { firstName: true, lastName: true, specialization: true },
+        },
       },
     });
   }

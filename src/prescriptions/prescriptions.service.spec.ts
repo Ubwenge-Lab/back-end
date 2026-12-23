@@ -235,6 +235,79 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
       triangulationServiceMock.getNearbyPharmacies.mockResolvedValue([]);
     });
 
+    describe('patient notification', () => {
+      const sensitive = {
+        ...dto,
+        diagnosis: 'HIV positive',
+        medications: [
+          {
+            name: 'Zidovudine',
+            dosage: '300mg',
+            frequency: 'bd',
+            duration: '30 days',
+            quantity: 2,
+          },
+        ],
+      };
+      beforeEach(() => {
+        prismaMock.prescription.create.mockResolvedValue({
+          id: 'EVUZE-PRESC-2026-100001',
+          patientId: 'patient-1',
+        });
+        prismaMock.hospitalDrugStock.findMany.mockResolvedValue([]);
+        prismaMock.prescriptionMedication.create.mockResolvedValue({
+          id: 'pm-1',
+          isHospitalMed: false,
+        });
+      });
+
+      it('notifies the patient once with a generic text and the prescription id', async () => {
+        await service.emitHospitalDigitalPrescription(
+          doctorUserId,
+          sensitive as any,
+        );
+        expect(notificationsServiceMock.create).toHaveBeenCalledTimes(1);
+        const arg = notificationsServiceMock.create.mock.calls[0][0];
+        expect(arg).toMatchObject({
+          patientId: 'patient-1',
+          prescriptionId: 'EVUZE-PRESC-2026-100001',
+          type: 'PRESCRIPTION_READY',
+          message: 'Your doctor sent you a prescription.',
+        });
+        const text = JSON.stringify([arg.title, arg.message]).toLowerCase();
+        for (const secret of [
+          'zidovudine',
+          'hiv',
+          '300mg',
+          'hospital',
+          'dr.',
+        ]) {
+          expect(text).not.toContain(secret);
+        }
+      });
+
+      it('does not notify when the issue is refused', async () => {
+        prismaMock.appointment.findFirst.mockResolvedValue(null);
+        await expect(
+          service.emitHospitalDigitalPrescription(
+            doctorUserId,
+            sensitive as any,
+          ),
+        ).rejects.toThrow();
+        expect(notificationsServiceMock.create).not.toHaveBeenCalled();
+      });
+
+      it('a notification failure never fails the prescription', async () => {
+        notificationsServiceMock.create.mockRejectedValue(new Error('boom'));
+        await expect(
+          service.emitHospitalDigitalPrescription(
+            doctorUserId,
+            sensitive as any,
+          ),
+        ).resolves.toHaveProperty('prescription');
+      });
+    });
+
     it('should dispense internally when hospital stock is sufficient', async () => {
       // Internal drug stock found
       prismaMock.hospitalDrugStock.findMany.mockResolvedValue([
@@ -522,7 +595,10 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
           isHospitalMed: false,
         });
         const { patientId, hospitalId, ...bare } = dto;
-        await service.emitHospitalDigitalPrescription(doctorUserId, bare as any);
+        await service.emitHospitalDigitalPrescription(
+          doctorUserId,
+          bare as any,
+        );
         expect(prismaMock.prescription.create).toHaveBeenCalledWith({
           data: expect.objectContaining({
             patientId: 'patient-1',
