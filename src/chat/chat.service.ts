@@ -9,6 +9,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AppointmentStatus, Prisma } from '@prisma/client';
 
 export const CHAT_MAX_LENGTH = 2000;
+export const CHAT_THREADS_DEFAULT_LIMIT = 50;
+export const CHAT_THREADS_MAX_LIMIT = 100;
+export const CHAT_PREVIEW_MAX = 80;
 export const CHAT_NOTIFY_WINDOW_MS = 5 * 60 * 1000;
 
 const MESSAGE_SELECT = {
@@ -279,5 +282,146 @@ export class ChatService {
       unread: r._count._all,
     }));
     return { total: items.reduce((n, i) => n + i.unread, 0), items };
+  }
+
+  /**
+   * Thread list for the signed-in user (own appointments only). Read-only:
+   * never marks anything read. Three queries total regardless of page size:
+   * appointments page, unread groupBy, last message per appointment.
+   */
+  async listThreads(userId: string, rawLimit?: unknown, cursor?: unknown) {
+    let take = CHAT_THREADS_DEFAULT_LIMIT;
+    if (rawLimit !== undefined && rawLimit !== null && rawLimit !== '') {
+      const n = Number(rawLimit);
+      if (!Number.isInteger(n) || n < 1) {
+        throw new BadRequestException('limit must be a positive integer');
+      }
+      take = Math.min(n, CHAT_THREADS_MAX_LIMIT);
+    }
+    if (cursor !== undefined && cursor !== null && cursor !== '') {
+      if (typeof cursor !== 'string' || cursor.length > 64) {
+        throw new BadRequestException('Invalid cursor');
+      }
+    }
+    const cursorId = typeof cursor === 'string' && cursor ? cursor : undefined;
+
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+    const rows = await this.prisma.appointment.findMany({
+      where: {
+        AND: [
+          { OR: [{ patient: { userId } }, { doctor: { userId } }] },
+          {
+            OR: [
+              {
+                status: {
+                  notIn: [
+                    AppointmentStatus.CANCELLED,
+                    AppointmentStatus.NO_SHOW,
+                    AppointmentStatus.COMPLETED,
+                  ],
+                },
+              },
+              {
+                status: AppointmentStatus.COMPLETED,
+                date: { gte: thirtyDaysAgo },
+              },
+              // closed chats stay listed (read-only marker) once they have history
+              { chatMessages: { some: {} } },
+            ],
+          },
+        ],
+      },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
+      take: take + 1,
+      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+      select: {
+        id: true,
+        status: true,
+        date: true,
+        patient: { select: { userId: true, firstName: true, lastName: true } },
+        doctor: { select: { userId: true, firstName: true, lastName: true } },
+      },
+    });
+    const hasMore = rows.length > take;
+    const page = hasMore ? rows.slice(0, take) : rows;
+    const ids = page.map((r) => r.id);
+
+    const [unreadRows, lastRows] = ids.length
+      ? await Promise.all([
+          this.prisma.chatMessage.groupBy({
+            by: ['appointmentId'],
+            where: {
+              appointmentId: { in: ids },
+              receiverId: userId,
+              isRead: false,
+            },
+            _count: { _all: true },
+          }),
+          this.prisma.$queryRaw<
+            {
+              appointmentId: string;
+              senderId: string;
+              createdAt: Date;
+              preview: string;
+            }[]
+          >(Prisma.sql`
+            SELECT DISTINCT ON ("appointmentId")
+              "appointmentId", "senderId", "createdAt",
+              LEFT(content, ${CHAT_PREVIEW_MAX}) AS preview
+            FROM chat_messages
+            WHERE "appointmentId" IN (${Prisma.join(ids)})
+            ORDER BY "appointmentId", "createdAt" DESC, id DESC`),
+        ])
+      : [[], []];
+    const unread = new Map(
+      unreadRows.map((r) => [r.appointmentId, r._count._all]),
+    );
+    const last = new Map(lastRows.map((r) => [r.appointmentId, r]));
+
+    const items = page.map((a) => {
+      const iAmPatient = a.patient.userId === userId;
+      const other = iAmPatient ? a.doctor : a.patient;
+      const name =
+        [other.firstName, other.lastName].filter(Boolean).join(' ').trim() ||
+        (iAmPatient ? 'Doctor' : 'Patient');
+      const l = last.get(a.id);
+      const closedReason = ChatService.closedReason(
+        a.status,
+        a.date,
+        thirtyDaysAgo,
+      );
+      return {
+        appointmentId: a.id,
+        otherPartyName: name,
+        lastMessage: l
+          ? {
+              preview: l.preview,
+              createdAt: l.createdAt,
+              mine: l.senderId === userId,
+            }
+          : null,
+        unreadCount: unread.get(a.id) ?? 0,
+        closed: closedReason !== null,
+        closedReason,
+      };
+    });
+    return {
+      items,
+      nextCursor: hasMore ? page[page.length - 1].id : null,
+    };
+  }
+
+  static closedReason(
+    status: AppointmentStatus,
+    date: Date,
+    thirtyDaysAgo: Date,
+  ): 'CANCELLED' | 'NO_SHOW' | 'COMPLETED_OVER_30_DAYS' | null {
+    if (status === AppointmentStatus.CANCELLED) return 'CANCELLED';
+    if (status === AppointmentStatus.NO_SHOW) return 'NO_SHOW';
+    if (status === AppointmentStatus.COMPLETED && date < thirtyDaysAgo)
+      return 'COMPLETED_OVER_30_DAYS';
+    return null;
   }
 }

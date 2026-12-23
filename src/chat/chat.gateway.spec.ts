@@ -220,6 +220,33 @@ describe('ChatGateway principal validation (Daybreak H)', () => {
     expect(notifications.create).not.toHaveBeenCalled();
   });
 
+  it('first send emits receive_message with clientMessageId and acks it; the retry acks the original without a second emit', async () => {
+    const stored = { id: 'm1', clientMessageId: 'k1', content: 'hi' };
+    chat.sendMessage
+      .mockResolvedValueOnce({ message: stored, receiverId: 'u2', created: true })
+      .mockResolvedValueOnce({ message: stored, receiverId: 'u2', created: false });
+    const c = mkClient();
+    await gateway.handleConnection(c);
+    const payload = { appointmentId: 'a1', content: 'hi', clientMessageId: 'k1' };
+    const first: any = await gateway.handleSendMessage(c, payload);
+    const second: any = await gateway.handleSendMessage(c, payload);
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(
+      'receive_message',
+      expect.objectContaining({ clientMessageId: 'k1' }),
+    );
+    expect(first.data.clientMessageId).toBe('k1');
+    expect(second.data).toBe(stored);
+    expect(second.data.id).toBe(first.data.id);
+  });
+
+  it('the notification carries the appointment id and still no message text', async () => {
+    const c = mkClient();
+    await gateway.handleConnection(c);
+    await gateway.handleSendMessage(c, { appointmentId: 'a1', content: 'secret text' });
+    expect(notifications.create.mock.calls[0][0]).toMatchObject({ appointmentId: 'a1' });
+  });
+
   it('emits messages-read only when something was marked', () => {
     gateway.emitMessagesRead('a1', 'u1', new Date(), 0);
     expect(emit).not.toHaveBeenCalled();

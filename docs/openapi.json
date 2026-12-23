@@ -5633,6 +5633,45 @@
         ]
       }
     },
+    "/api/chat/threads": {
+      "get": {
+        "operationId": "ChatController_getThreads",
+        "parameters": [
+          {
+            "description": "Default 50, max 100",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "nextCursor from the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Chat thread list (own appointments only): other party, last message preview, unread count, closed state. Read-only: marks nothing read.",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
     "/api/chat/unread-count": {
       "get": {
         "operationId": "ChatController_getUnreadCount",

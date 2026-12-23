@@ -815,19 +815,20 @@ model HospitalPayment {
 }
 
 model Notification {
-  id         String           @id @default(uuid())
-  userId     String?
-  patientId  String?
-  pharmacyId String?
-  orderId    String?
-  type       NotificationType
-  title      String
-  message    String
-  isRead     Boolean          @default(false)
-  createdAt  DateTime         @default(now())
-  order      Order?           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  patient    Patient?         @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  pharmacy   Pharmacy?        @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
+  id            String           @id @default(uuid())
+  userId        String?
+  patientId     String?
+  pharmacyId    String?
+  orderId       String?
+  appointmentId String?
+  type          NotificationType
+  title         String
+  message       String
+  isRead        Boolean          @default(false)
+  createdAt     DateTime         @default(now())
+  order         Order?           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  patient       Patient?         @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  pharmacy      Pharmacy?        @relation(fields: [pharmacyId], references: [id], onDelete: Cascade)
 
   @@index([patientId])
   @@index([pharmacyId])
@@ -1757,6 +1758,7 @@ model ChatMessage {
   @@index([receiverId])
   @@index([createdAt])
   @@index([receiverId, isRead])
+  @@index([appointmentId, createdAt(sort: Desc)], map: "chat_messages_appointmentId_createdAt_idx")
   @@map("chat_messages")
 }
 
