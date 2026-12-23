@@ -122,9 +122,12 @@ export class OrdersService {
     prescription: {
       id: string;
       branchId: string | null;
+      doctorId?: string | null;
       prescriptionMedications: {
         matchedMedicationId: string | null;
         quantity: number;
+        isHospitalMed?: boolean;
+        dispenseStatus?: string;
       }[];
     },
     dto: CreateOrderDto,
@@ -138,19 +141,27 @@ export class OrdersService {
         'This prescription has already been used for an order',
       );
     }
-    if (!prescription.branchId) return;
+    // Doctor-issued prescriptions have no branch (the patient picks one, see
+    // `suggestedPharmacy`) but their prescription-only items are still held to
+    // the typed lines; web-checkout uploads (no branch, no doctor) keep the
+    // older looser rules.
+    if (!prescription.branchId && !prescription.doctorId) return;
 
-    if (dto.branchId !== prescription.branchId) {
-      throw new BadRequestException(
-        'This prescription was sent to a different branch; order from that branch',
-      );
-    }
-    const branch = await this.prisma.branch.findUnique({
-      where: { id: dto.branchId },
-      select: { pharmacyId: true },
-    });
-    if (!branch || branch.pharmacyId !== dto.pharmacyId) {
-      throw new BadRequestException('Branch does not belong to this pharmacy');
+    if (prescription.branchId) {
+      if (dto.branchId !== prescription.branchId) {
+        throw new BadRequestException(
+          'This prescription was sent to a different branch; order from that branch',
+        );
+      }
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: dto.branchId },
+        select: { pharmacyId: true },
+      });
+      if (!branch || branch.pharmacyId !== dto.pharmacyId) {
+        throw new BadRequestException(
+          'Branch does not belong to this pharmacy',
+        );
+      }
     }
 
     const rxItems = await this.prisma.medication.findMany({
@@ -161,8 +172,14 @@ export class OrdersService {
       select: { id: true, name: true },
     });
     for (const med of rxItems) {
+      // A line the hospital dispensed itself is never orderable from a pharmacy.
       const prescribed = prescription.prescriptionMedications
-        .filter((l) => l.matchedMedicationId === med.id)
+        .filter(
+          (l) =>
+            l.matchedMedicationId === med.id &&
+            !l.isHospitalMed &&
+            (l.dispenseStatus ?? 'PENDING') === 'PENDING',
+        )
         .reduce((sum, l) => sum + l.quantity, 0);
       const ordered = dto.items
         .filter((i) => i.medicationId === med.id)
@@ -214,7 +231,12 @@ export class OrdersService {
         where: { id: dto.prescriptionId },
         include: {
           prescriptionMedications: {
-            select: { matchedMedicationId: true, quantity: true },
+            select: {
+              matchedMedicationId: true,
+              quantity: true,
+              isHospitalMed: true,
+              dispenseStatus: true,
+            },
           },
         },
       });

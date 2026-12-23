@@ -80,6 +80,14 @@ items[]: + instructions: string | null,         // derived "<dosage>, <frequency
 
 `GET /prescription-requests/:id`: owner only. Someone else's id, an unknown id and a malformed id are all **404** (never 403). The id is only charset/length checked (`[A-Za-z0-9-]{1,64}`), because doctor ids are not UUIDs and seeded UUIDs have version 0.
 
+### `canOrder`, `suggestedPharmacy`, per-line `orderable`
+
+`canOrder` is true only when the prescription is `APPROVED`, has no order, and **at least one line is orderable**. A line is orderable when: not hospital-dispensed (`isHospitalMed` false, `dispenseStatus` `PENDING`); it has a `matchedMedicationId`; that stock sits in an active, `APPROVED` branch of an `APPROVED` pharmacy (and the line's `pharmacyId`, if set, matches); and the stock quantity covers the line quantity. For a request sent to a branch, the stock must also be at that branch. A prescription whose lines are all hospital-dispensed has `canOrder: false`.
+
+`suggestedPharmacy: { pharmacyId, branchId, name } | null` is set only for a branchless (doctor) prescription with `canOrder` true; `name` is the pharmacy name. Rule: group the orderable lines by (pharmacyId, branchId) of their matched stock; take the group with the most lines; ties break on `pharmacyId` then `branchId` ascending (string order). Deterministic. Items flagged `orderable: true` are exactly the lines you can order from that branch (or from the request's own branch); order them with `branchId` / `pharmacyId` from `suggestedPharmacy` and `items[].matchedMedicationId`, quantity <= `items[].quantity`. Lines with `orderable: false` (hospital-dispensed or out of stock) are not ordered.
+
+`POST /orders` with a doctor-issued prescription (no branch) accepts any approved branch, but now holds prescription-only items to the typed lines: not on the prescription, only covered by a hospital-dispensed line, or above the prescribed quantity -> **400**. Web-checkout uploads (no branch, no doctor) keep the older looser rules.
+
 **Open decision: expiry.** The schema has no prescription expiry and the owner has not decided one, so `expiresAt` is always `null`. No expiry rule is applied anywhere.
 
 ### Order with an approved prescription
