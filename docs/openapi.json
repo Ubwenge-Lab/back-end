@@ -9859,7 +9859,26 @@
     "/api/medications/pharmacy/my-medications": {
       "get": {
         "operationId": "MedicationsController_getMyMedications",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Opt-in paging: without limit/cursor the whole list is returned as before (inventory and POS screens search it client-side). With either, at most limit rows (default 100, max 200), name order, plus X-Total-Count and X-Next-Cursor headers.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -10174,6 +10193,26 @@
         ]
       }
     },
+    "/api/notifications/unread-count": {
+      "get": {
+        "operationId": "NotificationsController_getUnreadCount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Count your unread notifications (no rows)",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
     "/api/notifications/{id}": {
       "delete": {
         "operationId": "NotificationsController_deleteNotification",
@@ -10351,6 +10390,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Max rows (default 100, max 200). The body stays a plain array, newest first; X-Total-Count and X-Next-Cursor response headers describe the rest.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10393,6 +10450,26 @@
           }
         ],
         "summary": "Get delivery fee quote for a fulfilment type",
+        "tags": [
+          "Orders"
+        ]
+      }
+    },
+    "/api/orders/summary": {
+      "get": {
+        "operationId": "OrdersController_getMyOrdersSummary",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Count the signed-in patient orders by status (no rows, no PII)",
         "tags": [
           "Orders"
         ]
@@ -12024,6 +12101,24 @@
             "in": "query",
             "name": "status",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max rows (default 100, max 200). The body stays a plain array, newest first; X-Total-Count and X-Next-Cursor response headers describe the rest.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
             "schema": {
               "type": "string"
             }

@@ -71,6 +71,20 @@ export class OrdersController {
     );
   }
 
+  // Patient - counts by status, no rows (MUST be before :id route)
+  @Get('summary')
+  @Roles(Role.PATIENT)
+  @ApiOperation({
+    summary: 'Count the signed-in patient orders by status (no rows, no PII)',
+  })
+  async getMyOrdersSummary(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return this.ordersService.summaryForPatient(req.user.sub);
+  }
+
   // Pharmacy - Get pharmacy orders (MUST be before :id route)
   @Get('pharmacy-orders')
   @Roles(
@@ -81,8 +95,28 @@ export class OrdersController {
     Role.NURSE,
   )
   @ApiOperation({ summary: 'Get pharmacy orders' })
-  getPharmacyOrders(@Req() req: any, @Query('status') status?: string) {
-    return this.ordersService.findByPharmacy(req.user.sub, status);
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: `Max rows (default ${DEFAULT_LIST_LIMIT}, max ${MAX_LIST_LIMIT}). The body stays a plain array, newest first; X-Total-Count and X-Next-Cursor response headers describe the rest.`,
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'Value of the previous response X-Next-Cursor header',
+  })
+  async getPharmacyOrders(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+    @Query('status') status?: string,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    const page = parseListPageParams(limit, cursor);
+    return sendListPage(
+      res,
+      await this.ordersService.findByPharmacy(req.user.sub, status, page),
+    );
   }
 
   // Delivery quote: single source of truth for the flat delivery fee so the

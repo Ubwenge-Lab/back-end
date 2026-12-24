@@ -9,6 +9,11 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
+import {
+  ListPage,
+  ListPageParams,
+  toListPage,
+} from '../common/utils/pagination';
 import { PharmaciesService } from '../pharmacies/pharmacies.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StaffService } from '../staff/staff.service';
@@ -342,6 +347,37 @@ export class MedicationsService {
       return this.findByBranch(branchId);
     }
     return this.findByPharmacy(pharmacyId);
+  }
+
+  /**
+   * Opt-in paged variant of findByPharmacyUserId (same rows, same name order).
+   * The inventory screens and POS search load the whole list client-side, so the
+   * un-paged call keeps returning everything; paging only applies when a client
+   * passes limit/cursor.
+   */
+  async findByPharmacyUserIdPage(
+    userId: string,
+    page: ListPageParams,
+  ): Promise<ListPage<any>> {
+    const { pharmacyId, branchId } =
+      await this.resolvePharmacyAndBranch(userId);
+    const where = branchId ? { branchId } : { pharmacyId };
+    const [rows, total] = await Promise.all([
+      this.prisma.medication.findMany({
+        where,
+        include: branchId
+          ? {
+              pharmacy: { select: { name: true } },
+              branch: { select: { name: true, address: true } },
+            }
+          : { branch: { select: { name: true, address: true } } },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        take: page.take + 1,
+        ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+      }),
+      this.prisma.medication.count({ where }),
+    ]);
+    return toListPage(rows, page.take, total);
   }
 
   // Get medications by branch

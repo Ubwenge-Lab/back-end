@@ -169,6 +169,14 @@ export class NotificationsService {
     return toListPage(rows, page.take, total);
   }
 
+  /** Unread notifications of this user. Scoped by userId (notifications_userId_createdAt_idx). */
+  async unreadCount(userId: string) {
+    const unread = await this.prisma.notification.count({
+      where: { userId, isRead: false },
+    });
+    return { unread };
+  }
+
   async findAll(userId: string) {
     return this.prisma.notification.findMany({
       where: { userId },

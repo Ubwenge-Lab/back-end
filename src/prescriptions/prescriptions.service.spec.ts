@@ -38,6 +38,7 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
         update: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findMany: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
       },
       hospitalInvoice: {
         findUnique: jest.fn(),
@@ -925,6 +926,7 @@ describe('PrescriptionsService', () => {
         findUnique: jest.fn().mockResolvedValue(null),
         update: jest.fn().mockResolvedValue({ id: 'rx1', status: 'APPROVED' }),
         findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
       },
       order: { findFirst: jest.fn().mockResolvedValue(null) },
       prescriptionMedication: {
@@ -1197,7 +1199,7 @@ describe('PrescriptionsService', () => {
         .fn()
         .mockResolvedValue([{ id: 'b1', name: 'Kigali Main' }]);
 
-      const rows = await service.findByBranch('u1', 'PENDING');
+      const { items: rows } = await service.findByBranch('u1', 'PENDING');
 
       expect(rows[0].branch).toEqual({ id: 'b1', name: 'Kigali Main' });
       expect(rows[1].branch).toBeNull();
