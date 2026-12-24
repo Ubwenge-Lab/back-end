@@ -113,3 +113,7 @@ Rules for public responses: use `select` allow-lists, never `include: true` or a
 - Too-large and malformed bodies get the standard JSON error (413 / 400), not an HTML page.
 - Multipart routes set the cap in multer (single file, size and type allow-list, bounded field count): `/upload/prescription` and `/upload/license` 10 MB (PDF, JPEG, PNG), `/upload/medication-image` 5 MB (images), `/upload/diagnostic-result` 20 MB, `/lab-results/upload` 10 MB, scans 8 MB, verification documents per `maxFileBytes()`. Oversize is 413 and disallowed type 400, before the handler runs.
 - Not done here: sniffing the file bytes on `/upload/*` (the type is still the client-declared one there), and moving stored documents out of the database (see the audit, F-12).
+
+## Socket origins (chat and notifications)
+
+Both socket gateways no longer answer CORS with `*`. They use the same allow-list as the HTTP API (`FRONTEND_URL`, comma separated, plus `http://localhost:3000` and the existing vercel pattern, see section 2), read on every handshake. A browser page on another origin is also disconnected on connect (the WebSocket transport is not covered by CORS). A connection with no `Origin` header (the mobile app) is unaffected: it is authenticated by the token, which is verified on connect (signature, active user, token version, live session) and re-checked on every event. Telemedicine has no socket of its own; its room routes are plain HTTP and already behind login.
