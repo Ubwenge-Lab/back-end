@@ -189,15 +189,15 @@ describe('PaymentsService provider verification (Daybreak C3)', () => {
     it('rejects a substituted transaction (binding failure is not masked as "unreachable")', async () => {
       flw.verifyPayment.mockResolvedValue(provider({ amount: 1 }));
       await expect(
-        service.manualVerifyByOrderId('order-1', { sub: 'staff' }),
+        service.manualVerifyByOrderId('order-1', { sub: 'staff', role: 'SUPER_ADMIN' }),
       ).rejects.toThrow('Provider transaction does not match');
       expect(stateOf().status).toBe('PENDING');
       expect(orders.handlePaymentSuccess).not.toHaveBeenCalled();
     });
 
     it('settles a matching transaction once', async () => {
-      await service.manualVerifyByOrderId('order-1', { sub: 'staff' });
-      await service.manualVerifyByOrderId('order-1', { sub: 'staff' });
+      await service.manualVerifyByOrderId('order-1', { sub: 'staff', role: 'SUPER_ADMIN' });
+      await service.manualVerifyByOrderId('order-1', { sub: 'staff', role: 'SUPER_ADMIN' });
       expect(stateOf().status).toBe('COMPLETED');
       expect(orders.handlePaymentSuccess).toHaveBeenCalledTimes(1);
     });

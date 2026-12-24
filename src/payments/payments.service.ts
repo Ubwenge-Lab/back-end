@@ -43,6 +43,15 @@ import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
 import { obsMetrics } from '../observability/metrics';
 import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
 
+/** True only for real production: staging runs NODE_ENV=production with APP_ENV=staging. */
+export function isRealProduction(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const appEnv = (env.APP_ENV || '').trim().toLowerCase();
+  if (appEnv) return appEnv === 'production';
+  return (env.NODE_ENV || '').trim().toLowerCase() === 'production';
+}
+
 @Injectable()
 export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
@@ -58,7 +67,7 @@ export class PaymentsService {
   // INITIATE PAYMENT
   // ========================================
 
-  async initiatePayment(dto: InitiatePaymentDto) {
+  async initiatePayment(dto: InitiatePaymentDto, callerUserId?: string) {
     const order = await this.prisma.order.findUnique({
       where: { id: dto.orderId },
       include: {
@@ -70,7 +79,8 @@ export class PaymentsService {
       },
     });
 
-    if (!order) {
+    // A patient can only pay their own order; out-of-scope == missing.
+    if (!order || (callerUserId && order.patient.userId !== callerUserId)) {
       throw new NotFoundException('Order not found');
     }
 
@@ -434,6 +444,76 @@ export class PaymentsService {
   // ========================================
   // VALIDATE MOBILE MONEY OTP
 
+  /**
+   * The pharmacy/branch scope of a staff caller: the pharmacy owner sees the whole
+   * pharmacy, a branch manager or staff member only their branch. null = no scope
+   * (the caller is not pharmacy staff).
+   */
+  private async resolveStaffScope(
+    userId: string,
+  ): Promise<{ pharmacyId: string; branchId?: string } | null> {
+    const pharmacy = await this.prisma.pharmacy.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (pharmacy) return { pharmacyId: pharmacy.id };
+    const managed = await this.prisma.branch.findFirst({
+      where: { managerId: userId },
+      select: { id: true, pharmacyId: true },
+    });
+    if (managed)
+      return { pharmacyId: managed.pharmacyId, branchId: managed.id };
+    const staff = await this.prisma.staff.findUnique({
+      where: { userId },
+      select: { branch: { select: { id: true, pharmacyId: true } } },
+    });
+    if (staff?.branch) {
+      return { pharmacyId: staff.branch.pharmacyId, branchId: staff.branch.id };
+    }
+    return null;
+  }
+
+  /** Out-of-scope orders are reported as missing (404), never as forbidden. */
+  private async assertOrderInStaffScope(
+    order: { pharmacyId: string; branchId: string | null },
+    user: { sub?: string; role?: string },
+  ) {
+    if (user?.role === 'SUPER_ADMIN') return;
+    const scope = user?.sub ? await this.resolveStaffScope(user.sub) : null;
+    const inScope =
+      !!scope &&
+      order.pharmacyId === scope.pharmacyId &&
+      (!scope.branchId || order.branchId === scope.branchId);
+    if (!inScope) {
+      throw new NotFoundException('Payment not found for this order');
+    }
+  }
+
+  /** Read-only status of an order's payment (GET /payments/verify/:orderId). */
+  async getPaymentStatusByOrderId(orderId: string, user: any) {
+    const payment = await this.prisma.payment.findUnique({
+      where: { orderId },
+      select: {
+        id: true,
+        status: true,
+        order: { select: { pharmacyId: true, branchId: true } },
+      },
+    });
+    if (!payment) {
+      throw new NotFoundException('Payment not found for this order');
+    }
+    await this.assertOrderInStaffScope(payment.order, user);
+    const completed = payment.status === 'COMPLETED';
+    return {
+      success: completed,
+      status: payment.status,
+      message: completed
+        ? 'Payment is already COMPLETED'
+        : `Payment is ${payment.status}. Use POST /payments/verify/${orderId} to re-check with the provider.`,
+    };
+  }
+
+  /** Re-checks with the provider and settles (POST /payments/verify/:orderId). */
   async manualVerifyByOrderId(orderId: string, user: any) {
     // 1. Find the payment associated with this order
     const payment = await this.prisma.payment.findUnique({
@@ -452,6 +532,9 @@ export class PaymentsService {
     if (!payment) {
       throw new NotFoundException('Payment not found for this order');
     }
+
+    // The order must belong to the caller's pharmacy/branch.
+    await this.assertOrderInStaffScope(payment.order, user);
 
     // 3. Prevent verifying a payment that is already complete
     if (payment.status === 'COMPLETED') {
@@ -622,19 +705,39 @@ export class PaymentsService {
     }
   }
 
-  async getRecentSuccessfulPayments() {
+  async getRecentSuccessfulPayments(user: { sub?: string; role?: string }) {
+    let orderWhere: Prisma.OrderWhereInput = {};
+    if (user?.role !== 'SUPER_ADMIN') {
+      const scope = user?.sub ? await this.resolveStaffScope(user.sub) : null;
+      if (!scope) {
+        throw new ForbiddenException('Staff record not found');
+      }
+      orderWhere = {
+        pharmacyId: scope.pharmacyId,
+        ...(scope.branchId ? { branchId: scope.branchId } : {}),
+      };
+    }
     return this.prisma.payment.findMany({
-      where: {
-        status: 'COMPLETED',
-      },
+      where: { status: 'COMPLETED', order: orderWhere },
       orderBy: {
         createdAt: 'desc',
       },
       take: 50,
-      include: {
+      select: {
+        id: true,
+        orderId: true,
+        amount: true,
+        paymentMethod: true,
+        status: true,
+        createdAt: true,
         order: {
-          include: {
-            patient: true,
+          select: {
+            id: true,
+            orderNumber: true,
+            total: true,
+            patientPayment: true,
+            createdAt: true,
+            patient: { select: { firstName: true, lastName: true } },
           },
         },
       },
@@ -714,7 +817,10 @@ export class PaymentsService {
       insurancePolicyNumber: dto.insurancePolicyNumber,
     };
 
-    const paymentResult = await this.initiatePayment(initiatePaymentDto);
+    const paymentResult = await this.initiatePayment(
+      initiatePaymentDto,
+      userId,
+    );
 
     return {
       order: {
@@ -1094,6 +1200,10 @@ export class PaymentsService {
    * Simulated sandbox webhook callback processing workflow
    */
   async handleMockWebhookCallback(dto: MockWebhookDto) {
+    if (isRealProduction()) {
+      // The sandbox settlement route has no business in production.
+      throw new NotFoundException('Not found');
+    }
     const result = await this.runMockWebhookCallback(dto);
     obsMetrics.paymentSettled(dto.status === 'SUCCESS' ? 'success' : 'failed');
     return result;

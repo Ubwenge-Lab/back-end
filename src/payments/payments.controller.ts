@@ -40,8 +40,8 @@ export class PaymentsController {
   @Post('initiate')
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Initiate payment' })
-  initiatePayment(@Body() dto: InitiatePaymentDto) {
-    return this.paymentsService.initiatePayment(dto);
+  initiatePayment(@Body() dto: InitiatePaymentDto, @Req() req: any) {
+    return this.paymentsService.initiatePayment(dto, req.user.sub);
   }
 
   @Post('verify')
@@ -55,19 +55,38 @@ export class PaymentsController {
   @Roles(Role.PATIENT)
   @ApiOperation({ summary: 'Validate mobile money OTP' })
   validateOTP(@Body() dto: MobileMoneyPaymentDto, @Req() req) {
-    return this.paymentsService.validateOTP(dto.paymentId, dto.otp, req.user.sub);
+    return this.paymentsService.validateOTP(
+      dto.paymentId,
+      dto.otp,
+      req.user.sub,
+    );
   }
 
+  // Read-only: reports the payment status of an order in the caller's pharmacy/branch.
   @Get('verify/:orderId')
   @Roles(Role.PHARMACIST, Role.CASHIER, Role.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'Read the payment status of an order (no state change)',
+  })
+  paymentStatus(@Param('orderId') orderId: string, @Req() req) {
+    return this.paymentsService.getPaymentStatusByOrderId(orderId, req.user);
+  }
+
+  // Re-checks with the provider (or confirms cash) and settles the order.
+  @Post('verify/:orderId')
+  @HttpCode(HttpStatus.OK)
+  @Roles(Role.PHARMACIST, Role.CASHIER, Role.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'Verify an order payment with the provider and settle it',
+  })
   manualVerify(@Param('orderId') orderId: string, @Req() req) {
     return this.paymentsService.manualVerifyByOrderId(orderId, req.user);
   }
 
   @Get('cashier/recent')
   @Roles(Role.CASHIER, Role.PHARMACIST, Role.SUPER_ADMIN)
-  getRecentPayments() {
-    return this.paymentsService.getRecentSuccessfulPayments();
+  getRecentPayments(@Req() req) {
+    return this.paymentsService.getRecentSuccessfulPayments(req.user);
   }
 
   // Daybreak C3: provider callbacks are public to JWT but must prove they come
@@ -103,7 +122,6 @@ export class PaymentsController {
   checkout(@Req() req: any, @Body() dto: CheckoutDto) {
     return this.paymentsService.checkout(req.user.sub, dto);
   }
-
 
   @Post('checkout-session')
   @Roles(
