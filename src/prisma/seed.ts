@@ -20,6 +20,7 @@ import {
   LeaveStatus,
 } from '@prisma/client';
 import { generateMRN } from '../utils/hospital';
+import { assertSeedAllowed } from './seed-guard';
 import { faker } from '@faker-js/faker';
 import * as bcrypt from 'bcrypt';
 import 'dotenv/config';
@@ -75,28 +76,42 @@ const IDS = {
 };
 
 async function main() {
+  assertSeedAllowed();
   console.log('🌱 Starting idempotent seed (Upsert Mode)...\n');
 
   const password = await bcrypt.hash(DEFAULT_PASSWORD, HASH_ROUNDS);
 
   // Use .env for Super Admin
   const ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || 'admin@evuze.rw';
+  // No shared default: without SUPER_ADMIN_PASSWORD the super admin is not seeded.
   const ADMIN_PASSWORD = process.env.SUPER_ADMIN_PASSWORD
     ? await bcrypt.hash(process.env.SUPER_ADMIN_PASSWORD, HASH_ROUNDS)
-    : password;
+    : null;
 
   // ==========================================
   // 1. USERS
   // ==========================================
   console.log('👤 Syncing users...');
 
-  // Platform engineer account (SYSTEM_ADMIN). Override both values in .env; the defaults are for local dev only.
+  // Platform engineer account (SYSTEM_ADMIN). Seeded only when SYSTEM_ADMIN_PASSWORD is set.
   const SYSTEM_ADMIN_EMAIL = process.env.SYSTEM_ADMIN_EMAIL || 'sysadmin@evuze.rw';
   const SYSTEM_ADMIN_PASSWORD = process.env.SYSTEM_ADMIN_PASSWORD
     ? await bcrypt.hash(process.env.SYSTEM_ADMIN_PASSWORD, HASH_ROUNDS)
-    : password;
+    : null;
+  if (!ADMIN_PASSWORD) {
+    console.warn('⚠️  SUPER_ADMIN_PASSWORD not set: super admin account NOT seeded.');
+  }
+  if (!SYSTEM_ADMIN_PASSWORD) {
+    console.warn('⚠️  SYSTEM_ADMIN_PASSWORD not set: system admin account NOT seeded.');
+  }
 
-  const users = [
+  const users: Array<{
+    id: string;
+    email: string;
+    role: UserRole;
+    isVerified: boolean;
+    pass: string | null;
+  }> = [
     {
       id: IDS.users.superAdmin,
       email: ADMIN_EMAIL,
@@ -198,6 +213,7 @@ async function main() {
   ];
 
   for (const u of users) {
+    if (!u.pass) continue; // admin accounts without a configured password
     await prisma.user.upsert({
       where: { email: u.email },
       update: {

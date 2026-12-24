@@ -117,10 +117,12 @@ export class AuthService {
     }
 
     if (user.role === 'SUPER_ADMIN') {
-      const isDefaultPassword = await bcrypt.compare(
-        process.env.SUPER_ADMIN_PASSWORD || 'SuperAdminPower@2025',
-        user.password,
-      );
+      // The bootstrap password is whatever SUPER_ADMIN_PASSWORD was provisioned with
+      // (there is no built-in default). While the account still uses it, ask for a change.
+      const bootstrapPassword = process.env.SUPER_ADMIN_PASSWORD;
+      const isDefaultPassword = bootstrapPassword
+        ? await bcrypt.compare(bootstrapPassword, user.password)
+        : false;
 
       // Example of custom performance tracing replacing Sentry.metrics
       const tokens = await Sentry.startSpan({ name: "Generate Auth Tokens" }, async () => {
