@@ -1,0 +1,268 @@
+import {
+  CanActivate,
+  ExecutionContext,
+  INestApplication,
+  ValidationPipe,
+} from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { SystemAdminController } from './system-admin.controller';
+import { SystemAdminService } from './system-admin.service';
+import { SystemAdminMaintenanceService } from './system-admin.maintenance.service';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { TrackJob, JobRunService, truncateJobError } from './job-run';
+
+/** Test auth: "Authorization: <ROLE>"; missing header -> 401 like the real guard. */
+class FakeJwtGuard implements CanActivate {
+  canActivate(ctx: ExecutionContext) {
+    const req = ctx.switchToHttp().getRequest();
+    const role = String(req.headers.authorization ?? '');
+    if (!role) return false;
+    req.user = { sub: 'u1', role };
+    return true;
+  }
+}
+
+const ROUTES = [
+  '/system-admin/health',
+  '/system-admin/setup-check',
+  '/system-admin/usage',
+  '/system-admin/errors/lookup?requestId=abcdef123456',
+];
+
+describe('system-admin maintenance routes (HTTP)', () => {
+  let app: INestApplication;
+  const maint = {
+    getHealth: jest.fn().mockResolvedValue({ ok: 1 }),
+    getSetupCheck: jest.fn().mockReturnValue({ ok: 1 }),
+    getUsage: jest.fn().mockResolvedValue({ ok: 1 }),
+    lookupRequest: jest
+      .fn()
+      .mockResolvedValue({
+        requestId: 'abcdef123456',
+        sentryUrl: null,
+        auditLogs: [],
+      }),
+  };
+  beforeAll(async () => {
+    const mod = await Test.createTestingModule({
+      controllers: [SystemAdminController],
+      providers: [
+        { provide: SystemAdminService, useValue: {} },
+        { provide: SystemAdminMaintenanceService, useValue: maint },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useClass(FakeJwtGuard)
+      .compile();
+    app = mod.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await app.init();
+  });
+  afterAll(async () => app?.close());
+
+  it.each(ROUTES)('%s is denied without a role check passing', async (url) => {
+    for (const role of [
+      'PATIENT',
+      'PHARMACIST',
+      'DOCTOR',
+      'SUPER_ADMIN',
+      'HOSPITAL',
+      'PHARMACY',
+    ]) {
+      await request(app.getHttpServer())
+        .get(url)
+        .set('Authorization', role)
+        .expect(403);
+    }
+    await request(app.getHttpServer()).get(url).expect(403); // guard rejects; real guard answers 401
+  });
+
+  it.each(ROUTES)('%s works for SYSTEM_ADMIN with no-store', async (url) => {
+    const res = await request(app.getHttpServer())
+      .get(url)
+      .set('Authorization', 'SYSTEM_ADMIN')
+      .expect(200);
+    expect(res.headers['cache-control']).toBe('private, no-store');
+  });
+
+  it.each([
+    '',
+    'short',
+    'has space in it!!',
+    'x'.repeat(129),
+    '<script>alert(1)</script>',
+  ])('lookup rejects malformed requestId %p', async (id) => {
+    await request(app.getHttpServer())
+      .get('/system-admin/errors/lookup')
+      .query(id ? { requestId: id } : {})
+      .set('Authorization', 'SYSTEM_ADMIN')
+      .expect(400);
+  });
+});
+
+describe('SystemAdminMaintenanceService', () => {
+  const svc = (prisma: any = {}) =>
+    new SystemAdminMaintenanceService(
+      prisma,
+      { latestPerJob: jest.fn().mockResolvedValue([]) } as any,
+      { getCronJobs: () => new Map() } as any,
+    );
+
+  it('setup-check returns only booleans/non-secret flags and no secret values', () => {
+    const env = {
+      DATABASE_URL: 'postgres://u:pw-DB-VALUE@h/db',
+      JWT_SECRET: 'A'.repeat(20) + 'jwt-real-value-xyz-123456',
+      JWT_REFRESH_SECRET: 'B'.repeat(20) + 'refresh-real-value-789012',
+      RESEND_API_KEY: 'resend-VALUE',
+      SENTRY_DSN: 'https://k@o.ingest.sentry.io/1',
+      R2_ACCESS_KEY_ID: 'r2id',
+      R2_SECRET_ACCESS_KEY: 'r2sec',
+      R2_BUCKET: 'b',
+      R2_ACCOUNT_ID: 'acc',
+      ENFORCE_VERIFICATION_DOCS: 'true',
+      GEMINI_API_KEY: 'gem-VALUE',
+      APP_ENV: 'staging',
+    };
+    const out = svc().getSetupCheck(env);
+    const json = JSON.stringify(out);
+    for (const v of Object.values(env))
+      if (v.length > 6 && !['staging', 'true'].includes(v))
+        expect(json).not.toContain(v);
+    expect(out).toMatchObject({
+      database: true,
+      redis: false,
+      documentStorage: true,
+      emailProvider: true,
+      sentry: true,
+      otlp: false,
+      jwt: { accessSecretOk: true, refreshSecretOk: true, secretsDiffer: true },
+      flags: {
+        appEnv: 'staging',
+        enforceVerificationDocs: true,
+        aiPrescriptionReading: false,
+        geminiConfigured: true,
+      },
+    });
+  });
+
+  it('flags placeholder JWT secrets', () => {
+    const out = svc().getSetupCheck({
+      JWT_SECRET: 'changeme-changeme-changeme-changeme',
+      JWT_REFRESH_SECRET: 'x',
+    });
+    expect(out.jwt.accessSecretOk).toBe(false);
+    expect(out.jwt.refreshSecretOk).toBe(false);
+  });
+
+  it('lookup builds a Sentry URL only when the org slug is set; audit select is minimal', async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([
+        {
+          id: 'a',
+          createdAt: new Date(0),
+          action: 'X',
+          outcome: 'SUCCESS',
+          actorRole: 'R',
+          targetType: null,
+          targetId: null,
+        },
+      ]);
+    const s = svc({ auditLog: { findMany } });
+    const none = await s.lookupRequest('abcdef123456', {});
+    expect(none.sentryUrl).toBeNull();
+    const withOrg = await s.lookupRequest('abcdef123456', {
+      SENTRY_ORG_SLUG: 'my-org',
+      SENTRY_PROJECT_SLUG: 'api',
+    });
+    expect(withOrg.sentryUrl).toContain('/organizations/my-org/issues/?query=');
+    expect(decodeURIComponent(withOrg.sentryUrl!)).toContain(
+      'requestId:abcdef123456 project:api',
+    );
+    const select = findMany.mock.calls[0][0].select;
+    for (const k of ['actorEmail', 'ip', 'userAgent', 'metadata'])
+      expect(select).not.toHaveProperty(k);
+    expect(withOrg.auditLogs[0].createdAt).toBe('1970-01-01T00:00:00.000Z');
+  });
+
+  it('usage uses aggregate counts only', async () => {
+    const g = (rows: any[]) => jest.fn().mockResolvedValue(rows);
+    const prisma: any = {
+      user: { groupBy: g([{ role: 'PATIENT', _count: { _all: 3 } }]) },
+      pharmacy: { groupBy: g([{ status: 'APPROVED', _count: { _all: 1 } }]) },
+      hospital: { groupBy: g([]) },
+      branch: { groupBy: g([{ branchStatus: 'ACTIVE', _count: { _all: 2 } }]) },
+      order: {
+        count: jest.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(5),
+      },
+      appointment: {
+        count: jest.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(6),
+      },
+      verificationDocument: { count: jest.fn().mockResolvedValue(4) },
+    };
+    const out = await svc(prisma).getUsage(new Date('2026-12-26T00:00:00Z'));
+    expect(out.usersByRole).toEqual({ PATIENT: 3 });
+    expect(out.branchesByStatus).toEqual({ ACTIVE: 2 });
+    expect(out.orders).toEqual({ last7Days: 1, last30Days: 5 });
+    expect(out.appointments).toEqual({ last7Days: 2, last30Days: 6 });
+    expect(out.verificationDocumentsPendingReview).toBe(4);
+  });
+});
+
+describe('TrackJob', () => {
+  class J {
+    constructor(private readonly fail = false) {}
+    @TrackJob('j')
+    async run() {
+      if (this.fail) throw new Error('boom ' + 'x'.repeat(1000));
+      return 42;
+    }
+  }
+  const mk = () => {
+    const prisma: any = {
+      jobRun: {
+        create: jest.fn().mockResolvedValue({ id: 'r1' }),
+        update: jest.fn().mockResolvedValue({}),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+    };
+    const s = new JobRunService(prisma);
+    s.onModuleInit();
+    return { prisma };
+  };
+
+  it('records ok and returns the original result', async () => {
+    const { prisma } = mk();
+    expect(await new J().run()).toBe(42);
+    expect(prisma.jobRun.update.mock.calls[0][0].data).toMatchObject({
+      ok: true,
+      errorMessage: null,
+    });
+    expect(prisma.jobRun.deleteMany).toHaveBeenCalled(); // retention trim
+  });
+
+  it('records failure with truncated message and rethrows', async () => {
+    const { prisma } = mk();
+    await expect(new J(true).run()).rejects.toThrow(/boom/);
+    const data = prisma.jobRun.update.mock.calls[0][0].data;
+    expect(data.ok).toBe(false);
+    expect(data.errorMessage.length).toBeLessThanOrEqual(300);
+  });
+
+  it('a failing recorder never breaks the job', async () => {
+    const { prisma } = mk();
+    prisma.jobRun.create.mockRejectedValue(new Error('db down'));
+    expect(await new J().run()).toBe(42);
+  });
+
+  it('truncateJobError caps length', () => {
+    expect(truncateJobError(new Error('y'.repeat(900))).length).toBe(300);
+  });
+});

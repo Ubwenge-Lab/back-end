@@ -1,3 +1,4 @@
+import { TrackJob } from '../system-admin/job-run';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { SentryCron } from '@sentry/nestjs';
@@ -13,6 +14,7 @@ export class VerificationExpiryCron {
     schedule: { type: 'crontab', value: '30 2 * * *' },
   })
   @Cron('30 2 * * *', { name: 'verification-expiry-job' }) // daily 02:30; idempotent
+  @TrackJob('verification-expiry-job')
   async handleCron() {
     try {
       await this.review.sweepExpired();

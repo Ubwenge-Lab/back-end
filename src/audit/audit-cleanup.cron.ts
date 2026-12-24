@@ -1,3 +1,4 @@
+import { TrackJob } from '../system-admin/job-run';
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron, CronExpression } from '@nestjs/schedule'
 import { SentryCron } from '@sentry/nestjs'
@@ -13,6 +14,7 @@ export class AuditCleanupCron {
         schedule: { type: 'crontab', value: '0 2 * * *' },
     })
     @Cron('0 2 * * *', { name: 'audit-cleanup-job' }) // Runs daily at 2:00 AM
+    @TrackJob('audit-cleanup-job')
     async handleCron() {
         this.logger.debug('Starting scheduled audit log cleanup...')
 
