@@ -8,8 +8,17 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { CreateDiagnosticOrderDto, UpdateDiagnosticOrderFindingsDto } from './dto';
-import { DiagnosticStatus, DiagnosticType, NotificationType, UserRole } from '@prisma/client';
+import {
+  CreateDiagnosticOrderDto,
+  UpdateDiagnosticOrderFindingsDto,
+} from './dto';
+import { findCallerHospitalId } from '../common/utils/caller-hospital.util';
+import {
+  DiagnosticStatus,
+  DiagnosticType,
+  NotificationType,
+  UserRole,
+} from '@prisma/client';
 
 @Injectable()
 export class DiagnosticsService {
@@ -18,6 +27,23 @@ export class DiagnosticsService {
     private notificationsService: NotificationsService,
     private eventEmitter: EventEmitter2,
   ) {}
+
+  /**
+   * Hospital staff (technician, nurse, hospital admin) are tied to one hospital and may
+   * only touch that hospital's diagnostic orders. SUPER_ADMIN is cross-hospital.
+   * Out of scope is reported as 403, like the lab-results module.
+   */
+  private async staffHospitalScope(
+    userId: string,
+    role?: string,
+  ): Promise<string | null> {
+    if (role === 'SUPER_ADMIN') return null; // unrestricted
+    const hospitalId = await findCallerHospitalId(this.prisma as any, userId);
+    if (!hospitalId) {
+      throw new ForbiddenException('You do not belong to a hospital');
+    }
+    return hospitalId;
+  }
 
   // 1. Doctor requests a diagnostic test
   async create(userSubId: string, dto: CreateDiagnosticOrderDto) {
@@ -37,13 +63,44 @@ export class DiagnosticsService {
       throw new NotFoundException('Patient not found');
     }
 
-    // If appointment is linked, verify it exists
+    // The patient must be linked to the ordering doctor's hospital (registered,
+    // booked there or admitted there). Without that a doctor could order tests
+    // for, and read the data of, any patient in the system.
+    const [registration, visit, admission] = await Promise.all([
+      this.prisma.hospitalPatientRegistration.findFirst({
+        where: { patientId: dto.patientId, hospitalId: doctor.hospitalId },
+        select: { patientId: true },
+      }),
+      this.prisma.appointment.findFirst({
+        where: { patientId: dto.patientId, hospitalId: doctor.hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.inpatientAdmission.findFirst({
+        where: { patientId: dto.patientId, hospitalId: doctor.hospitalId },
+        select: { id: true },
+      }),
+    ]);
+    if (!registration && !visit && !admission) {
+      throw new ForbiddenException(
+        'This patient is not linked to your hospital',
+      );
+    }
+
+    // If appointment is linked, verify it exists and belongs to this patient and hospital
     if (dto.appointmentId) {
       const appointment = await this.prisma.appointment.findUnique({
         where: { id: dto.appointmentId },
       });
       if (!appointment) {
         throw new NotFoundException('Linked appointment not found');
+      }
+      if (
+        appointment.patientId !== dto.patientId ||
+        appointment.hospitalId !== doctor.hospitalId
+      ) {
+        throw new ForbiddenException(
+          'The linked appointment does not match this patient and hospital',
+        );
       }
     }
 
@@ -64,11 +121,20 @@ export class DiagnosticsService {
     });
   }
 
-
   // 2. Technicians view the queue of requests
-  async getQueue(status?: DiagnosticStatus) {
+  async getQueue(
+    caller: { userId: string; role?: string },
+    status?: DiagnosticStatus,
+  ) {
+    const hospitalId = await this.staffHospitalScope(
+      caller.userId,
+      caller.role,
+    );
     return this.prisma.diagnosticOrder.findMany({
-      where: status ? { status } : {},
+      where: {
+        ...(status ? { status } : {}),
+        ...(hospitalId ? { doctor: { hospitalId } } : {}),
+      },
       include: {
         patient: {
           select: {
@@ -100,7 +166,10 @@ export class DiagnosticsService {
   }
 
   // 3. View patient diagnostic history
-  async getPatientHistory(patientId: string) {
+  async getPatientHistory(
+    patientId: string,
+    caller: { userId: string; role?: string },
+  ) {
     // Confirm patient exists
     const patient = await this.prisma.patient.findUnique({
       where: { id: patientId },
@@ -109,8 +178,19 @@ export class DiagnosticsService {
       throw new NotFoundException('Patient not found');
     }
 
+    // A patient may only read their own history (out of scope == missing);
+    // hospital staff only see the orders raised at their own hospital.
+    let hospitalId: string | null = null;
+    if (caller.role === 'PATIENT') {
+      if (patient.userId !== caller.userId) {
+        throw new NotFoundException('Patient not found');
+      }
+    } else {
+      hospitalId = await this.staffHospitalScope(caller.userId, caller.role);
+    }
+
     return this.prisma.diagnosticOrder.findMany({
-      where: { patientId },
+      where: { patientId, ...(hospitalId ? { doctor: { hospitalId } } : {}) },
       include: {
         doctor: {
           select: {
@@ -129,6 +209,7 @@ export class DiagnosticsService {
     id: string,
     technicianSubId: string,
     dto: UpdateDiagnosticOrderFindingsDto,
+    role?: string,
   ) {
     const order = await this.prisma.diagnosticOrder.findUnique({
       where: { id },
@@ -139,6 +220,12 @@ export class DiagnosticsService {
     });
     if (!order) {
       throw new NotFoundException('Diagnostic order not found');
+    }
+    const scope = await this.staffHospitalScope(technicianSubId, role);
+    if (scope && order.doctor.hospitalId !== scope) {
+      throw new ForbiddenException(
+        'This diagnostic order does not belong to your hospital',
+      );
     }
 
     const previousStatus = order.status;
@@ -180,10 +267,10 @@ export class DiagnosticsService {
       }
 
       // Emit event to trigger background inventory deduction
-            this.eventEmitter.emit('diagnostic.completed', {
-              orderId: order.id,
-            });
-          }
+      this.eventEmitter.emit('diagnostic.completed', {
+        orderId: order.id,
+      });
+    }
 
     return updatedOrder;
   }
@@ -197,7 +284,9 @@ export class DiagnosticsService {
       throw new NotFoundException('Diagnostic order not found');
     }
     if (!order.fileUrl) {
-      throw new NotFoundException('No file has been uploaded for this diagnostic order yet');
+      throw new NotFoundException(
+        'No file has been uploaded for this diagnostic order yet',
+      );
     }
 
     // Retrieve the user requesting
@@ -232,9 +321,19 @@ export class DiagnosticsService {
     else if (
       user.role === UserRole.TECHNICIAN ||
       user.role === UserRole.HOSPITAL_ADMIN ||
-      user.role === UserRole.NURSE ||
-      user.role === UserRole.SUPER_ADMIN
+      user.role === UserRole.NURSE
     ) {
+      const hospitalId = await findCallerHospitalId(
+        this.prisma as any,
+        userSubId,
+      );
+      const orderDoctor = await this.prisma.doctor.findUnique({
+        where: { id: order.doctorId },
+        select: { hospitalId: true },
+      });
+      isAuthorized =
+        !!hospitalId && !!orderDoctor && orderDoctor.hospitalId === hospitalId;
+    } else if (user.role === UserRole.SUPER_ADMIN) {
       isAuthorized = true;
     }
 
