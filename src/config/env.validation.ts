@@ -91,6 +91,12 @@ export function collectEnvProblems(env: Env): string[] {
     }
     checkSecret(env, 'ENCRYPTION_KEY', 32, hardened, problems, false);
     checkSecret(env, 'WEBHOOK_SECRET', 16, hardened, problems, false);
+    for (const n of ['MTN', 'HOSPITAL', 'MOCK', 'PHARMACY_FULFILLMENT']) {
+      // Optional (the shared WEBHOOK_SECRET is the fallback); strength-checked when set.
+      if (str(env, `WEBHOOK_SECRET_${n}`)) {
+        checkSecret(env, `WEBHOOK_SECRET_${n}`, 16, hardened, problems, false);
+      }
+    }
   }
 
   // OTP_DEV_LOG writes one-time codes to the logs. It must be impossible in shared environments.

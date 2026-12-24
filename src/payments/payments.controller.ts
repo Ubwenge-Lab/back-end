@@ -20,7 +20,10 @@ import { Role } from '../common/constants/role.enum';
 import { MtnCallbackDto } from './dto/mtn-callback.dto';
 import { HospitalPaymentWebhookDto } from './dto/hospital-payment-webhook.dto';
 import { Public } from '../auth/decorators/public.decorator';
-import { WebhookAuthGuard } from '../prescriptions/guards/webhook-auth.guard';
+import {
+  WebhookAuthGuard,
+  WebhookProvider,
+} from '../prescriptions/guards/webhook-auth.guard';
 import {
   InitiatePaymentDto,
   VerifyPaymentDto,
@@ -92,6 +95,7 @@ export class PaymentsController {
   // Daybreak C3: provider callbacks are public to JWT but must prove they come
   // from the provider (shared secret or HMAC; fails closed if unconfigured).
   @Public()
+  @WebhookProvider('MTN')
   @UseGuards(WebhookAuthGuard)
   @Post('webhook/mtn')
   async handleMtnWebhook(@Body() data: MtnCallbackDto) {
@@ -99,6 +103,7 @@ export class PaymentsController {
   }
 
   @Public()
+  @WebhookProvider('HOSPITAL')
   @UseGuards(WebhookAuthGuard)
   @Post('webhook/hospital')
   @ApiOperation({ summary: 'Mock hospital invoice payment webhook' })
@@ -141,6 +146,7 @@ export class PaymentsController {
 
   @Post('webhook/mock-callback')
   @Public()
+  @WebhookProvider('MOCK')
   @UseGuards(WebhookAuthGuard)
   @HttpCode(HttpStatus.OK)
   handleCallback(@Body() dto: MockWebhookDto) {

@@ -978,11 +978,21 @@ export class PaymentsService {
   // ========================================
 
   async processHospitalPaymentWebhook(dto: HospitalPaymentWebhookDto) {
-    const result = await this.runHospitalPaymentWebhook(dto);
+    let result: { status: string; message?: string; invoiceId?: string };
+    try {
+      result = await this.runHospitalPaymentWebhook(dto);
+    } catch (e: any) {
+      // A concurrent delivery of the same provider reference won the insert.
+      if (e?.code === 'P2002') {
+        return { status: 'failed', message: 'Transaction already used' };
+      }
+      throw e;
+    }
     // Counted after the transaction commits; a replay on an already paid invoice is not a new settlement.
     if (
       result.status === 'success' &&
-      result.message !== 'Invoice already paid'
+      result.message !== 'Invoice already paid' &&
+      result.message !== 'Event already processed'
     ) {
       obsMetrics.paymentSettled('success');
     } else if (result.status === 'failed') {
@@ -998,11 +1008,27 @@ export class PaymentsService {
           where: { id: dto.invoiceId },
           include: {
             insuranceClaim: { select: { status: true } },
+            patient: { select: { insuranceCoverage: true } },
           },
         });
 
         if (!invoice) {
           throw new NotFoundException(`Invoice ${dto.invoiceId} not found`);
+        }
+
+        // Replay of an event we already accepted: acknowledge, change nothing.
+        const seen = await tx.webhookEvent.findUnique({
+          where: {
+            provider_eventRef: {
+              provider: 'HOSPITAL',
+              eventRef: dto.transactionRef,
+            },
+          },
+        });
+        if (seen) {
+          return seen.subjectId === dto.invoiceId
+            ? { status: 'success', message: 'Event already processed' }
+            : { status: 'failed', message: 'Transaction already used' };
         }
 
         if (invoice.paymentStatus === 'PAID') {
@@ -1012,6 +1038,34 @@ export class PaymentsService {
         if (dto.status !== HospitalPaymentWebhookStatus.SUCCESSFUL) {
           return { status: 'failed', message: 'Payment not successful' };
         }
+
+        // The paid amount must equal what this invoice asks the payer for (the
+        // patient's share when insured), in integer minor units, and the
+        // currency must be the platform currency. Nothing changes otherwise.
+        const total = Number(invoice.totalAmount);
+        const due = invoice.insuranceCovered
+          ? splitInsuredAmount(total, invoice.patient?.insuranceCoverage)
+              .patientShare
+          : total;
+        const received = toMinorUnits(dto.amount);
+        const expected = toMinorUnits(Math.round(due * 100) / 100);
+        if (received === null || expected === null || received !== expected) {
+          this.logger.error(
+            `SECURITY ALERT: amount mismatch on hospital payment callback for invoice ${invoice.id}`,
+          );
+          return { status: 'failed', message: 'Amount mismatch' };
+        }
+        if (dto.currency !== 'RWF') {
+          return { status: 'failed', message: 'Invalid currency' };
+        }
+
+        await tx.webhookEvent.create({
+          data: {
+            provider: 'HOSPITAL',
+            eventRef: dto.transactionRef,
+            subjectId: invoice.id,
+          },
+        });
 
         // The payment settles the patient's share. An insured invoice is only
         // fully PAID once the insurer's claim is PAID too; until then it waits

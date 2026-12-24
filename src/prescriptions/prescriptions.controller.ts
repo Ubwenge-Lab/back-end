@@ -32,7 +32,10 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../common/constants/role.enum';
 import { CreatePrescriptionDto, UpdatePrescriptionStatusDto } from './dto';
 import { HospitalIssuePrescriptionDto } from './dto/hospital-issue-prescription.dto';
-import { WebhookAuthGuard } from './guards/webhook-auth.guard';
+import {
+  WebhookAuthGuard,
+  WebhookProvider,
+} from './guards/webhook-auth.guard';
 import { ExternalFulfillmentWebhookDto } from './dto/external-fulfillment-webhook.dto';
 import { Public } from '../auth/decorators/public.decorator';
 import { ConfirmTranscriptionDto } from './dto/confirm-transcription.dto';
@@ -174,6 +177,7 @@ export class PrescriptionsController {
   @Public()
   @Post('webhook/external-fulfillment')
   @HttpCode(HttpStatus.OK)
+  @WebhookProvider('PHARMACY_FULFILLMENT')
   @UseGuards(WebhookAuthGuard) // Webhook authentication guard
   @ApiOperation({
     summary:

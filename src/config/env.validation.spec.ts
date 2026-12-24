@@ -167,3 +167,20 @@ describe('looksLikePlaceholder', () => {
   );
   it('passes random values', () => expect(looksLikePlaceholder(STRONG)).toBe(false));
 });
+
+describe('per-webhook secrets are optional but checked when set', () => {
+  const base = {
+    APP_ENV: 'staging',
+    JWT_SECRET: 'Zk3pQ9vL2mX8cR5tY7wN1bH4jD6fG0aS',
+    JWT_REFRESH_SECRET: 'Pq8Lm2Vx7Rt4Yc9Nb3Hd6Jf1Gs5Ka0We',
+    ENCRYPTION_KEY: 'Wm4Xc8Rt2Yv6Nb9Hd3Jf7Gs1Ka5Lq0Ze',
+    WEBHOOK_SECRET: 'Rt5Yc9Nb3Hd7Jf1Gs6Ka2Lq',
+  } as Record<string, string>;
+  it('not set: no problem', () => {
+    expect(collectEnvProblems(base).filter((p) => p.includes('WEBHOOK_SECRET_'))).toEqual([]);
+  });
+  it('set but too short: reported', () => {
+    const p = collectEnvProblems({ ...base, WEBHOOK_SECRET_HOSPITAL: 'short' });
+    expect(p.some((x) => x.startsWith('WEBHOOK_SECRET_HOSPITAL'))).toBe(true);
+  });
+});

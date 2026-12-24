@@ -1753,6 +1753,21 @@ model JobRun {
   @@map("job_runs")
 }
 
+/// One row per accepted inbound webhook event (provider + the provider's own
+/// reference). The unique key makes a replay, or one provider transaction
+/// settling two invoices, impossible.
+model WebhookEvent {
+  id        String   @id @default(uuid())
+  provider  String
+  eventRef  String
+  subjectId String?
+  createdAt DateTime @default(now())
+
+  @@unique([provider, eventRef])
+  @@index([createdAt])
+  @@map("webhook_events")
+}
+
 model MohSurveillanceLog {
   id                String   @id @default(uuid())
   patientId         String

@@ -41,9 +41,7 @@ const keepRawBody = (
   _response: Response,
   buffer: Buffer,
 ) => {
-  if (
-    request.originalUrl?.includes('/prescriptions/webhook/external-fulfillment')
-  ) {
+  if (request.originalUrl?.includes('/webhook/')) {
     request.rawBody = Buffer.from(buffer);
   }
 };

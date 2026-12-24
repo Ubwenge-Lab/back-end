@@ -470,18 +470,51 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
     });
 
     it('settles the hospital invoice via the payment webhook', async () => {
+      const inv = await prisma.hospitalInvoice.findUnique({
+        where: { id: journey.hospitalInvoiceId },
+        include: { patient: { select: { insuranceCoverage: true } } },
+      });
+      const total = Number(inv?.totalAmount ?? 0);
+      const pct = Number(inv?.patient?.insuranceCoverage ?? 0);
+      const due = inv?.insuranceCovered
+        ? Math.round(total * (100 - pct)) / 100
+        : total;
+      const payload = {
+        invoiceId: journey.hospitalInvoiceId,
+        status: 'SUCCESSFUL',
+        transactionRef: 'TEST-SMOKE-TXN-001',
+        amount: due,
+        currency: 'RWF',
+      };
+
+      // A wrong amount settles nothing.
+      const wrong = await request(app.getHttpServer())
+        .post('/payments/webhook/hospital')
+        .set('X-Webhook-Secret', process.env.WEBHOOK_SECRET ?? '')
+        .send({ ...payload, amount: due + 1, transactionRef: 'TEST-SMOKE-TXN-000' })
+        .expect(201);
+      expect(wrong.body.status).toBe('failed');
+      const still = await prisma.hospitalInvoice.findUnique({
+        where: { id: journey.hospitalInvoiceId },
+      });
+      expect(still?.paymentStatus).not.toBe('PAID');
+
       const res = await request(app.getHttpServer())
         .post('/payments/webhook/hospital')
         // Webhooks are authenticated (Daybreak C3); set WEBHOOK_SECRET to run.
         .set('X-Webhook-Secret', process.env.WEBHOOK_SECRET ?? '')
-        .send({
-          invoiceId: journey.hospitalInvoiceId,
-          status: 'SUCCESSFUL',
-          transactionRef: 'TEST-SMOKE-TXN-001',
-        })
+        .send(payload)
         .expect(201);
 
       expect(res.body.status).toBe('success');
+
+      // The same delivery again is acknowledged and changes nothing.
+      const replay = await request(app.getHttpServer())
+        .post('/payments/webhook/hospital')
+        .set('X-Webhook-Secret', process.env.WEBHOOK_SECRET ?? '')
+        .send(payload)
+        .expect(201);
+      expect(replay.body.status).toBe('success');
 
       const invoice = await prisma.hospitalInvoice.findUnique({
         where: { id: journey.hospitalInvoiceId },

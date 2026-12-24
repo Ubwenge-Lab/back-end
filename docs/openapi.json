@@ -1567,6 +1567,14 @@
       },
       "HospitalPaymentWebhookDto": {
         "properties": {
+          "amount": {
+            "description": "Amount paid, in major units",
+            "type": "number"
+          },
+          "currency": {
+            "example": "RWF",
+            "type": "string"
+          },
           "invoiceId": {
             "description": "HospitalInvoice ID to settle",
             "type": "string"
@@ -1579,13 +1587,16 @@
             "type": "string"
           },
           "transactionRef": {
-            "description": "External transaction reference",
+            "description": "Provider transaction reference (idempotency key)",
             "type": "string"
           }
         },
         "required": [
           "invoiceId",
-          "status"
+          "status",
+          "transactionRef",
+          "amount",
+          "currency"
         ],
         "type": "object"
       },
