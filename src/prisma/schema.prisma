@@ -80,6 +80,11 @@ model Hospital {
   createdAt                   DateTime                      @default(now())
   updatedAt                   DateTime                      @updatedAt
   licenseNumber               String?
+  // Document verification (additive). The old string document fields stay for compatibility (deprecated).
+  verificationStatus           VerificationStatus @default(UNVERIFIED)
+  verificationReason           String?
+  verificationReviewedAt       DateTime?
+  verificationReviewedByUserId String?
   platformBalance             Decimal                       @default(0) @db.Decimal(12, 2)
   appointments                Appointment[]
   doctors                     Doctor[]
@@ -298,6 +303,11 @@ model Pharmacy {
   status               PharmacyStatus @default(PENDING)
   rejectionReason      String?
   approvedAt           DateTime?
+  // Document verification (additive). The old string document fields stay for compatibility (deprecated).
+  verificationStatus           VerificationStatus @default(UNVERIFIED)
+  verificationReason           String?
+  verificationReviewedAt       DateTime?
+  verificationReviewedByUserId String?
   createdAt            DateTime       @default(now())
   updatedAt            DateTime       @updatedAt
   isLocationVerified   Boolean        @default(false)
@@ -337,6 +347,11 @@ model Branch {
   locationVerifiedAt DateTime?
   branchManagerName  String?
   licenseUrl         String?
+  // Document verification (additive). The old string document fields stay for compatibility (deprecated).
+  verificationStatus           VerificationStatus @default(UNVERIFIED)
+  verificationReason           String?
+  verificationReviewedAt       DateTime?
+  verificationReviewedByUserId String?
   status             BranchStatus    @default(INVITED)
   attendance         Attendance[]
   manager            User?           @relation("BranchManager", fields: [managerId], references: [id])
@@ -2070,4 +2085,64 @@ model HospitalDepartment {
   @@unique([hospitalId, name])
   @@index([hospitalId])
   @@map("hospital_departments")
+}
+
+enum VerificationSubjectType {
+  PHARMACY
+  HOSPITAL
+  BRANCH
+}
+
+/// Extensible: add a value here, add it to src/verification/verification.config.ts, add a migration.
+enum VerificationDocType {
+  NCSA_DATA_PROTECTION_CERT
+  RDB_FULL_REGISTRATION
+  RDB_CERTIFICATE
+  OWNER_ID_OR_PASSPORT
+  SECTOR_LICENCE
+  OTHER
+}
+
+enum VerificationDocStatus {
+  PENDING_REVIEW
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+  EXPIRED
+}
+
+/// One uploaded verification document. The file itself lives in private object storage
+/// (storageKey is provider-neutral); never base64 in this table and never a public URL.
+/// subjectId is polymorphic (pharmacies / hospitals / branches), so there is no FK: the
+/// application deletes these rows and objects when a subject is removed.
+model VerificationDocument {
+  id               String                  @id @default(uuid())
+  subjectType      VerificationSubjectType
+  subjectId        String
+  docType          VerificationDocType
+  status           VerificationDocStatus   @default(PENDING_REVIEW)
+  storageKey       String                  @unique
+  contentType      String
+  sizeBytes        Int
+  issuer           String?
+  referenceNumber  String?
+  expiresAt        DateTime?
+  rejectionReason  String?
+  uploadedByUserId String
+  reviewedByUserId String?
+  reviewedAt       DateTime?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  @@index([subjectType, subjectId])
+  @@index([status, createdAt, id])
+  @@index([expiresAt])
+  @@map("verification_documents")
 }

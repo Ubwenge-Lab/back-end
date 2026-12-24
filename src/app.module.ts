@@ -68,6 +68,7 @@ import { LabResultsModule } from './lab-results/lab-results.module';
 import { NursesModule } from './nurses/nurses.module';
 import { ChatModule } from './chat/chat.module';
 import { ScansModule } from './scans/scans.module';
+import { VerificationModule } from './verification/verification.module';
 
 @Module({
   imports: [
@@ -104,6 +105,7 @@ import { ScansModule } from './scans/scans.module';
     OrdersModule,
     PrescriptionsModule,
     ScansModule,
+    VerificationModule,
     PosModule,
     LeaveModule,
     SystemAdminModule,
