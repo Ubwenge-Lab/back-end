@@ -77,3 +77,30 @@ Subject `verificationStatus` is derived from the documents (`src/verification/ve
 * May these documents be stored outside Rwanda (R2 has no Africa region)? Until answered, R2 is a temporary home.
 * Exact retention period and consent wording.
 * Exact names of the sector licences (to confirm with the regulator or first real applicants).
+
+## API: applicant (pharmacy owner, hospital owner, branch manager)
+
+All routes need a login and one of the roles PHARMACY, HOSPITAL_ADMIN, BRANCH_MANAGER. Responses carry `Cache-Control: private, no-store`. Anything that is not the caller's own subject answers 404.
+
+* `GET /verification/me`: array of checklists, one per subject the caller owns or manages (normally one).
+* `GET /verification/{subjectType}/{subjectId}`: the same for one subject. `subjectType` is PHARMACY, HOSPITAL or BRANCH.
+* `POST /verification/{subjectType}/{subjectId}/documents` (multipart/form-data): `file` (PDF, JPEG, PNG or WebP, max 5 MB), `docType`, optional `issuer`, `referenceNumber`, `expiresAt` (ISO date, in the future). Uploading a slot again replaces a PENDING_REVIEW, REJECTED or expired document. 201 returns the document; 400 wrong or missing file; 409 the slot is already ACCEPTED; 413 too large; 503 `document storage is not configured`.
+* `DELETE /verification/{subjectType}/{subjectId}/documents/{docId}`: only PENDING_REVIEW or REJECTED (409 otherwise).
+
+Checklist shape:
+
+```json
+{
+  "subjectType": "PHARMACY", "subjectId": "...", "subjectName": "...",
+  "operatingStatus": "PENDING", "verificationStatus": "UNVERIFIED", "verificationReason": null,
+  "inheritsFromPharmacy": false, "storageConfigured": true, "maxFileBytes": 5242880,
+  "allowedContentTypes": ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+  "slots": [{ "docType": "SECTOR_LICENCE", "label": "...", "required": true,
+              "document": { "id": "...", "docType": "...", "status": "PENDING_REVIEW", "contentType": "application/pdf",
+                            "sizeBytes": 1234, "issuer": null, "referenceNumber": null, "expiresAt": null,
+                            "rejectionReason": null, "reviewedAt": null, "createdAt": "..." } }],
+  "otherDocuments": []
+}
+```
+
+`document` is null for an empty slot. The applicant never receives a file URL or the storage key. Uploads and removals are audit-logged (`VERIFICATION_DOCUMENT_UPLOADED`, `VERIFICATION_DOCUMENT_REMOVED`).

@@ -14459,6 +14459,213 @@
           "Upload"
         ]
       }
+    },
+    "/api/verification/me": {
+      "get": {
+        "operationId": "VerificationController_me",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Required and optional document slots with their review status for the subject(s) the caller owns or manages",
+        "tags": [
+          "Verification"
+        ]
+      }
+    },
+    "/api/verification/{subjectType}/{subjectId}": {
+      "get": {
+        "operationId": "VerificationController_one",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subjectType",
+            "required": true,
+            "schema": {
+              "enum": [
+                "PHARMACY",
+                "HOSPITAL",
+                "BRANCH"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "subjectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Document checklist of one subject (404 unless the caller owns it)",
+        "tags": [
+          "Verification"
+        ]
+      }
+    },
+    "/api/verification/{subjectType}/{subjectId}/documents": {
+      "post": {
+        "operationId": "VerificationController_upload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subjectType",
+            "required": true,
+            "schema": {
+              "enum": [
+                "PHARMACY",
+                "HOSPITAL",
+                "BRANCH"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "subjectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "docType": {
+                    "enum": [
+                      "NCSA_DATA_PROTECTION_CERT",
+                      "RDB_FULL_REGISTRATION",
+                      "RDB_CERTIFICATE",
+                      "OWNER_ID_OR_PASSPORT",
+                      "SECTOR_LICENCE",
+                      "OTHER"
+                    ],
+                    "type": "string"
+                  },
+                  "expiresAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "issuer": {
+                    "type": "string"
+                  },
+                  "referenceNumber": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "docType"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Stored; status PENDING_REVIEW"
+          },
+          "400": {
+            "description": "Wrong file type (checked on the bytes), missing file, bad docType"
+          },
+          "409": {
+            "description": "The slot already has an ACCEPTED document"
+          },
+          "413": {
+            "description": "File larger than the limit"
+          },
+          "503": {
+            "description": "document storage is not configured"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Upload (or replace) a verification document. multipart/form-data: file (PDF/JPEG/PNG/WebP, max 5 MB by default), docType, optional issuer, referenceNumber, expiresAt",
+        "tags": [
+          "Verification"
+        ]
+      }
+    },
+    "/api/verification/{subjectType}/{subjectId}/documents/{docId}": {
+      "delete": {
+        "operationId": "VerificationController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subjectType",
+            "required": true,
+            "schema": {
+              "enum": [
+                "PHARMACY",
+                "HOSPITAL",
+                "BRANCH"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "subjectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "docId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove a PENDING_REVIEW or REJECTED document of your own subject",
+        "tags": [
+          "Verification"
+        ]
+      }
     }
   },
   "servers": [],
