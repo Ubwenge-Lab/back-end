@@ -709,6 +709,62 @@ describe('PrescriptionsService - Out-of-Stock Fallback & Fulfillment', () => {
     });
   });
 
+  describe('dispatchExternal caller check', () => {
+    const rx = (over: any = {}) => ({
+      id: 'presc-1',
+      patientId: 'patient-1',
+      doctorId: 'doc-1',
+      hospitalId: 'hosp-1',
+      dispatchedAt: new Date(), // stops after the check with a 409, which is enough to tell allowed from denied
+      prescriptionMedications: [],
+      ...over,
+    });
+    beforeEach(() => {
+      prismaMock.doctor.findFirst = jest.fn().mockResolvedValue(null);
+      prismaMock.hospital.findFirst = jest.fn().mockResolvedValue(null);
+      prismaMock.hospitalStaff = {
+        findFirst: jest.fn().mockResolvedValue(null),
+      };
+    });
+
+    it('the issuing doctor passes the check', async () => {
+      prismaMock.prescription.findUnique.mockResolvedValue(rx());
+      prismaMock.doctor.findFirst.mockResolvedValue({ hospitalId: 'hosp-1' });
+      await expect(
+        service.dispatchExternal('presc-1', { sub: 'u1', role: 'DOCTOR' }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('staff of the issuing hospital pass the check', async () => {
+      prismaMock.prescription.findUnique.mockResolvedValue(rx());
+      prismaMock.hospitalStaff.findFirst.mockResolvedValue({
+        hospitalId: 'hosp-1',
+      });
+      await expect(
+        service.dispatchExternal('presc-1', { sub: 'u2', role: 'NURSE' }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('a doctor or admin of another hospital is refused (403)', async () => {
+      prismaMock.prescription.findUnique.mockResolvedValue(rx());
+      prismaMock.hospital.findFirst.mockResolvedValue({ id: 'hosp-OTHER' });
+      await expect(
+        service.dispatchExternal('presc-1', {
+          sub: 'u3',
+          role: 'HOSPITAL_ADMIN',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prismaMock.order.create).not.toHaveBeenCalled();
+    });
+
+    it('a caller with no hospital link is refused (403)', async () => {
+      prismaMock.prescription.findUnique.mockResolvedValue(rx());
+      await expect(
+        service.dispatchExternal('presc-1', { sub: 'u4', role: 'DOCTOR' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
   // =========================================================================
   // 4. EXTERNAL FULFILLMENT WEBHOOK CALLBACK
   // =========================================================================

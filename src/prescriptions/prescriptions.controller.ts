@@ -167,8 +167,8 @@ export class PrescriptionsController {
     summary:
       'Dispatch out-of-stock items to external E-Vuze pharmacies (409 if already dispatched)',
   })
-  dispatchExternal(@Param('id') id: string) {
-    return this.prescriptionsService.dispatchExternal(id);
+  dispatchExternal(@Param('id') id: string, @Req() req: RequestWithUser) {
+    return this.prescriptionsService.dispatchExternal(id, req.user);
   }
 
   @Public()

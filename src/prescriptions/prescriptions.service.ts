@@ -1,6 +1,7 @@
 // backend/src/prescriptions/prescriptions.service.ts
 // GEMINI AI VERSION - Free prescription reading
 
+import { isPrescriptionIssuerOrHospitalStaff } from '../common/utils/caller-hospital.util';
 import {
   Injectable,
   NotFoundException,
@@ -1499,7 +1500,10 @@ Do not include any explanation, only the JSON array.`,
   // EXTERNAL PHARMACY DISPATCH
   // ========================================
 
-  async dispatchExternal(prescriptionId: string) {
+  async dispatchExternal(
+    prescriptionId: string,
+    caller?: { sub: string; role: string },
+  ) {
     const prescription = await this.prisma.prescription.findUnique({
       where: { id: prescriptionId },
       include: {
@@ -1511,6 +1515,22 @@ Do not include any explanation, only the JSON array.`,
 
     if (!prescription) {
       throw new NotFoundException('Prescription not found');
+    }
+
+    // Only the issuing doctor, or staff/admin of the issuing hospital, may dispatch
+    // a prescription: dispatching creates real orders in the patient's name.
+    if (
+      caller &&
+      caller.role !== 'SUPER_ADMIN' &&
+      !(await isPrescriptionIssuerOrHospitalStaff(
+        this.prisma as any,
+        prescription,
+        caller.sub,
+      ))
+    ) {
+      throw new ForbiddenException(
+        'You are not allowed to dispatch this prescription',
+      );
     }
 
     if (prescription.dispatchedAt) {

@@ -1,5 +1,9 @@
 // backend/src/orders/orders.service.ts
 
+import {
+  findPharmacyStaffScope,
+  isPrescriptionIssuerOrHospitalStaff,
+} from '../common/utils/caller-hospital.util';
 import { OrderStatus } from '@prisma/client';
 import { decryptDeterministic } from '../common/utils/encryption.util';
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
@@ -82,6 +86,44 @@ export class OrdersService {
       flatDeliveryFee: FLAT_DELIVERY_FEE_RWF,
       currency: 'RWF',
     };
+  }
+
+  /**
+   * Placing an order in a patient's name is only for staff of the pharmacy/branch the
+   * order is placed at (POS), or, for a prescription order, the issuing doctor or
+   * staff of the issuing hospital.
+   */
+  private async assertMayOrderOnBehalf(
+    userId: string,
+    dto: { pharmacyId: string; branchId: string; prescriptionId?: string },
+  ) {
+    const scope = await findPharmacyStaffScope(this.prisma as any, userId);
+    if (
+      scope &&
+      scope.pharmacyId === dto.pharmacyId &&
+      (!scope.branchId || scope.branchId === dto.branchId)
+    ) {
+      return;
+    }
+    if (dto.prescriptionId) {
+      const prescription = await this.prisma.prescription.findUnique({
+        where: { id: dto.prescriptionId },
+        select: { doctorId: true, hospitalId: true },
+      });
+      if (
+        prescription &&
+        (await isPrescriptionIssuerOrHospitalStaff(
+          this.prisma as any,
+          prescription,
+          userId,
+        ))
+      ) {
+        return;
+      }
+    }
+    throw new ForbiddenException(
+      'You are not allowed to place an order for this patient',
+    );
   }
 
   private readonly orderInclude = {
@@ -240,6 +282,7 @@ export class OrdersService {
       });
       if (!found) throw new NotFoundException('Patient not found');
       patient = found as any;
+      await this.assertMayOrderOnBehalf(userId, dto);
     }
 
     // Validate prescription before touching inventory
