@@ -11098,6 +11098,33 @@
     },
     "/api/payments/verify/{orderId}": {
       "get": {
+        "operationId": "PaymentsController_paymentStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orderId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read the payment status of an order (no state change)",
+        "tags": [
+          "Payments"
+        ]
+      },
+      "post": {
         "operationId": "PaymentsController_manualVerify",
         "parameters": [
           {
@@ -11119,6 +11146,7 @@
             "bearer": []
           }
         ],
+        "summary": "Verify an order payment with the provider and settle it",
         "tags": [
           "Payments"
         ]

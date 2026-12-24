@@ -44,7 +44,9 @@ import { obsMetrics } from '../observability/metrics';
 import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
 
 /** True only for real production: staging runs NODE_ENV=production with APP_ENV=staging. */
-export function isRealProduction(env: NodeJS.ProcessEnv = process.env): boolean {
+export function isRealProduction(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
   const appEnv = (env.APP_ENV || '').trim().toLowerCase();
   if (appEnv) return appEnv === 'production';
   return (env.NODE_ENV || '').trim().toLowerCase() === 'production';
@@ -459,7 +461,8 @@ export class PaymentsService {
       where: { managerId: userId },
       select: { id: true, pharmacyId: true },
     });
-    if (managed) return { pharmacyId: managed.pharmacyId, branchId: managed.id };
+    if (managed)
+      return { pharmacyId: managed.pharmacyId, branchId: managed.id };
     const staff = await this.prisma.staff.findUnique({
       where: { userId },
       select: { branch: { select: { id: true, pharmacyId: true } } },
