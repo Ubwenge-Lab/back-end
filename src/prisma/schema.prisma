@@ -1190,6 +1190,7 @@ enum NotificationType {
   NEW_CHAT_MESSAGE
   EXPIRY_WARNING
   PRESCRIPTION_READY
+  VERIFICATION_UPDATE
 }
 
 enum PrescriptionStatus {

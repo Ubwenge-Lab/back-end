@@ -1,7 +1,10 @@
 // backend/src/super-admin/super-admin.service.ts
 // FIXED VERSION - Added getAllPatients and document preview methods
 
-import { Injectable, NotFoundException, ConflictException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, BadRequestException, Logger } from '@nestjs/common';
+import { VerificationSubjectType } from '@prisma/client';
+import { VerificationReviewService } from '../verification/verification-review.service';
+import { cleanText } from '../verification/verification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EmailService } from '../notifications/email.service';
@@ -19,6 +22,7 @@ export class SuperAdminService {
     private prisma: PrismaService,
     private notificationsService: NotificationsService,
     private emailService: EmailService,
+    private verificationReview: VerificationReviewService,
   ) {}
 
   // ========================================
@@ -202,6 +206,9 @@ export class SuperAdminService {
     if (!pharmacy) {
       throw new NotFoundException('Pharmacy not found');
     }
+
+    // Document verification gate (only when ENFORCE_VERIFICATION_DOCS=true; already-approved are grandfathered)
+    await this.verificationReview.assertCanApprove('PHARMACY', id);
 
     // Update pharmacy status
     const updated = await this.prisma.pharmacy.update({
@@ -498,6 +505,9 @@ export class SuperAdminService {
     });
     if (!branch) throw new NotFoundException('Branch not found');
 
+    // Document verification gate (only when ENFORCE_VERIFICATION_DOCS=true; already-approved are grandfathered)
+    await this.verificationReview.assertCanApprove('BRANCH', branchId);
+
     const updated = await this.prisma.branch.update({
       where: { id: branchId },
       data: { branchStatus: 'APPROVED', isActive: true },
@@ -551,6 +561,83 @@ export class SuperAdminService {
     }
 
     return updated;
+  }
+
+  // ========================================
+  // VERIFICATION: subject-level approve / reject (pharmacy, hospital, branch)
+  // ========================================
+
+  async approveVerificationSubject(
+    user: { sub: string; role: string; email?: string },
+    type: VerificationSubjectType,
+    id: string,
+    dto: { note?: string },
+    meta: { ip?: string; userAgent?: string } = {},
+  ) {
+    const row = await this.verificationReview.findSubject(type, id);
+    const operating = type === 'BRANCH' ? row.branchStatus : row.status;
+    if (type === 'PHARMACY') {
+      await this.approvePharmacy(id, { note: dto.note });
+    } else if (type === 'BRANCH') {
+      await this.approveBranch(id);
+    } else {
+      await this.verificationReview.assertCanApprove('HOSPITAL', id);
+      await this.prisma.hospital.update({ where: { id }, data: { status: 'APPROVED' } });
+      await this.verificationReview.notifyApplicant(
+        'HOSPITAL',
+        id,
+        'Application approved',
+        'Your application was approved.',
+      );
+    }
+    await this.verificationReview.stamp(type, id, user.sub);
+    await this.verificationReview.auditSubject(user, 'VERIFICATION_SUBJECT_APPROVED', type, id, meta, {
+      previousStatus: operating,
+      note: cleanText(dto.note, 500),
+    });
+    return {
+      subjectType: type,
+      subjectId: id,
+      status: 'APPROVED',
+      verificationStatus: (await this.verificationReview.findSubject(type, id)).verificationStatus,
+    };
+  }
+
+  async rejectVerificationSubject(
+    user: { sub: string; role: string; email?: string },
+    type: VerificationSubjectType,
+    id: string,
+    reason: string,
+    meta: { ip?: string; userAgent?: string } = {},
+  ) {
+    const clean = cleanText(reason, 500);
+    if (!clean) throw new BadRequestException('a rejection reason is required');
+    const row = await this.verificationReview.findSubject(type, id);
+    const operating = type === 'BRANCH' ? row.branchStatus : row.status;
+    if (type === 'PHARMACY') {
+      await this.rejectPharmacy(id, { reason: clean });
+    } else if (type === 'BRANCH') {
+      await this.rejectBranch(id, clean);
+    } else {
+      await this.prisma.hospital.update({ where: { id }, data: { status: 'REJECTED' } });
+      await this.verificationReview.notifyApplicant(
+        'HOSPITAL',
+        id,
+        'Application update',
+        'Your application needs attention. Open the verification page.',
+      );
+    }
+    const delegate: any =
+      type === 'PHARMACY' ? this.prisma.pharmacy : type === 'HOSPITAL' ? this.prisma.hospital : this.prisma.branch;
+    await delegate.update({
+      where: { id },
+      data: { verificationStatus: 'REJECTED', verificationReason: clean },
+    });
+    await this.verificationReview.stamp(type, id, user.sub);
+    await this.verificationReview.auditSubject(user, 'VERIFICATION_SUBJECT_REJECTED', type, id, meta, {
+      previousStatus: operating,
+    });
+    return { subjectType: type, subjectId: id, status: 'REJECTED', verificationStatus: 'REJECTED' };
   }
 
   async updatePlatformSettings(

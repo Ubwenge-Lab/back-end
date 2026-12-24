@@ -104,3 +104,28 @@ Checklist shape:
 ```
 
 `document` is null for an empty slot. The applicant never receives a file URL or the storage key. Uploads and removals are audit-logged (`VERIFICATION_DOCUMENT_UPLOADED`, `VERIFICATION_DOCUMENT_REMOVED`).
+
+## API: SUPER_ADMIN review (only SUPER_ADMIN; SYSTEM_ADMIN and all other roles get 403)
+
+* `GET /super-admin/verification/documents?status=&subjectType=&limit=&cursor=`: the review queue, oldest first. `status` is PENDING_REVIEW (default), ACCEPTED, REJECTED, EXPIRED or ALL. Body is a plain array; `X-Total-Count` and `X-Next-Cursor` headers (same convention as `/orders/pharmacy-orders`; `limit` default 100, max 200). Item: `{ id, subjectType, subjectId, subjectName, docType, status, contentType, sizeBytes, issuer, referenceNumber, expiresAt, rejectionReason, uploadedByUserId, reviewedByUserId, reviewedAt, createdAt }`.
+* `GET /super-admin/verification/subjects/{subjectType}/{subjectId}`: the checklist (as the applicant sees it) plus a `documents` array in the item shape above.
+* `POST /super-admin/verification/documents/{docId}/open`: `{ url, expiresAt, contentType }`. The URL lives 5 minutes (`DOCUMENT_URL_TTL_SECONDS`). Audited as `VERIFICATION_DOCUMENT_OPENED`. Never cache, log or store the URL.
+* `POST /super-admin/verification/documents/{docId}/accept` body `{ expiresAt?, issuer?, referenceNumber? }`; `POST .../reject` body `{ reason }` (required, max 500, shown to the applicant). Both return the item and audit `VERIFICATION_DOCUMENT_ACCEPTED` / `_REJECTED`.
+* `POST /super-admin/verification/subjects/{subjectType}/{subjectId}/approve` body `{ note? }` and `.../reject` body `{ reason }`: set the operating status (PHARMACY and BRANCH reuse the existing approve/reject logic and emails; HOSPITAL is new because no hospital approval route existed). Audited as `VERIFICATION_SUBJECT_APPROVED` / `_REJECTED`.
+* The existing `PATCH|PUT /super-admin/pharmacies/:id/approve` and `PATCH /super-admin/branches/:id/approve` apply the same `ENFORCE_VERIFICATION_DOCS` gate.
+
+Applicants get a generic in-app notification (type `VERIFICATION_UPDATE`) when a document is reviewed or the account becomes VERIFIED. The text never names documents or reasons.
+
+## Expiry
+
+A job runs daily at 02:30 server time (`VerificationExpiryCron`): ACCEPTED documents whose `expiresAt` has passed become EXPIRED, the subject status is recomputed (VERIFIED becomes EXPIRED) and the applicant is notified. It is idempotent. Reads also treat an ACCEPTED document past its expiry as EXPIRED, so nothing waits for the job. An expired subject keeps operating until a super admin acts (the operating `status` is not changed automatically).
+
+## Environment variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `R2_ACCOUNT_ID` or `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | none | S3/R2 credentials (shared with scan storage) |
+| `DOCUMENT_R2_BUCKET` | falls back to `R2_BUCKET` | private bucket for documents |
+| `VERIFICATION_MAX_FILE_BYTES` | 5242880 | max file size |
+| `DOCUMENT_URL_TTL_SECONDS` | 300 | signed URL lifetime (30 to 900) |
+| `ENFORCE_VERIFICATION_DOCS` | false | `true` makes new approvals require VERIFIED |
