@@ -5963,7 +5963,7 @@
             "bearer": []
           }
         ],
-        "summary": "Retrieve secure, pre-signed AWS S3 URL for diagnostic attachments (Authorized roles only)",
+        "summary": "Retrieve a diagnostic attachment (authorized roles only)",
         "tags": [
           "Diagnostics"
         ]

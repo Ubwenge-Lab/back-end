@@ -1,4 +1,5 @@
 import { safeRequestLabel } from './safe-path';
+import { escapeHtml, sanitizeErrorText, sanitizeStack } from './error-text';
 import {
   Catch,
   ArgumentsHost,
@@ -101,8 +102,8 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
           outcome: 'FAILURE',
           metadata: {
             path: safeRequestLabel(request),
-            message: errorMessage,
-            stack: errorStack ? String(errorStack).slice(0, 2000) : undefined,
+            message: sanitizeErrorText(errorMessage),
+            stack: errorStack ? sanitizeStack(errorStack) : undefined,
           },
         })
         .catch(() => undefined);
@@ -110,8 +111,10 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
       this.sendEmailAlert({
         correlationId,
         path: safeRequestLabel(request),
-        message: errorMessage,
-        stack: errorStack || 'No stack trace available.',
+        message: sanitizeErrorText(errorMessage),
+        stack: errorStack
+          ? sanitizeStack(errorStack)
+          : 'No stack trace available.',
       }).catch((err) => {
         this.logger.warn(`Failed to send email alert: ${err.message}`);
       });
@@ -140,38 +143,45 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
   }) {
     const appName =
       this.configService.get<string>('RESEND_FROM_NAME') || 'E-Vuze Healthcare';
-    const actionUrl =
-      this.configService.get<string>('FRONTEND_URL') || 'http://localhost:3000';
+    // FRONTEND_URL may list several origins; the button takes the first, escaped.
+    const actionUrl = escapeHtml(
+      (
+        this.configService.get<string>('FRONTEND_URL') ||
+        'http://localhost:3000'
+      )
+        .split(',')[0]
+        .trim(),
+    );
 
-    const title = ` [${appName}] Critical System Error [500]`;
+    const title = ` [${escapeHtml(appName)}] Critical System Error [500]`;
     const htmlMessage = `
       <div style="font-family:'Segoe UI',Arial,sans-serif;color:#334155;line-height:1.6;">
         <h2 style="color:#e11d48;margin:0 0 16px;font-size:20px;border-bottom:2px solid #fee2e2;padding-bottom:8px;">
           Critical Internal Server Error Caught
         </h2>
         <p style="margin:0 0 16px;font-size:14px;">
-          An unexpected crash occurred on the <strong>${appName}</strong> backend. Use the diagnostics below to troubleshoot.
+          An unexpected crash occurred on the <strong>${escapeHtml(appName)}</strong> backend. Use the diagnostics below to troubleshoot.
         </p>
         <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
           <tr>
             <td style="padding:8px 0;font-weight:bold;color:#475569;width:150px;">Endpoint Path:</td>
-            <td style="padding:8px 0;font-family:monospace;color:#0f172a;">${details.path}</td>
+            <td style="padding:8px 0;font-family:monospace;color:#0f172a;">${escapeHtml(details.path)}</td>
           </tr>
           <tr>
             <td style="padding:8px 0;font-weight:bold;color:#475569;">Correlation ID:</td>
             <td style="padding:8px 0;font-family:monospace;color:#0f172a;background:#f8fafc;padding-left:6px;border-radius:4px;">
-              ${details.correlationId}
+              ${escapeHtml(details.correlationId)}
             </td>
           </tr>
           <tr>
             <td style="padding:8px 0;font-weight:bold;color:#475569;">Error Message:</td>
-            <td style="padding:8px 0;color:#e11d48;font-weight:500;">${details.message}</td>
+            <td style="padding:8px 0;color:#e11d48;font-weight:500;">${escapeHtml(details.message)}</td>
           </tr>
         </table>
         
         <h3 style="color:#475569;font-size:15px;margin:24px 0 8px;">Stack Trace (Developers Only)</h3>
         <pre style="background:#0f172a;color:#cbd5e1;padding:16px;border-radius:8px;font-family:Consolas,monospace;font-size:12px;max-height:350px;overflow:auto;line-height:1.4;">
-${details.stack}
+${escapeHtml(details.stack)}
         </pre>
       </div>
     `;

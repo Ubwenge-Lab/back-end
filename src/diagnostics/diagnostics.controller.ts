@@ -95,7 +95,7 @@ export class DiagnosticsController {
     );
   }
 
-  // 5. Secure file retrieval with validation returning pre-signed S3 URL
+  // 5. Secure file retrieval with access checks; returns the stored file
   @Get('orders/:id/secure-file')
   @Roles(
     Role.PATIENT,
@@ -107,7 +107,7 @@ export class DiagnosticsController {
   )
   @ApiOperation({
     summary:
-      'Retrieve secure, pre-signed AWS S3 URL for diagnostic attachments (Authorized roles only)',
+      'Retrieve a diagnostic attachment (authorized roles only)',
   })
   getSecureFileUrl(@Param('id') id: string, @Req() req: any) {
     return this.diagnosticsService.getSecureFileUrl(id, req.user.sub);
