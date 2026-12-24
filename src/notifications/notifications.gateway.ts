@@ -8,6 +8,7 @@ import {
   MessageBody,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { isOriginAllowed, socketCorsOptions } from '../common/cors.config';
 import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
@@ -21,9 +22,7 @@ import { PrincipalValidator } from '../auth/principal-validator.service';
  * in its OWN user room only; a client-supplied userId can never widen that.
  */
 @WebSocketGateway({
-  cors: {
-    origin: '*',
-  },
+  cors: socketCorsOptions(),
   namespace: 'notifications',
 })
 export class NotificationsGateway
@@ -54,6 +53,9 @@ export class NotificationsGateway
 
   async handleConnection(client: Socket) {
     try {
+      if (!isOriginAllowed(client.handshake.headers?.origin)) {
+        throw new Error('Origin not allowed');
+      }
       const token = this.extractToken(client);
       if (!token) throw new Error('No authentication token provided');
 

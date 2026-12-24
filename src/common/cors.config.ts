@@ -8,14 +8,47 @@ import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-option
  */
 export const CORS_MAX_AGE_SECONDS = 600;
 
-export function buildCorsOptions(frontendUrl?: string): CorsOptions {
-  const allowedOrigins = frontendUrl ? frontendUrl.split(',') : [];
+/** Origins allowed for HTTP and for the sockets: FRONTEND_URL (comma separated) plus the fixed ones. */
+export function allowedOriginList(frontendUrl?: string): (string | RegExp)[] {
+  const allowedOrigins = frontendUrl
+    ? frontendUrl
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean)
+    : [];
+  return [
+    ...allowedOrigins, // pulls from Render env variable
+    'http://localhost:3000',
+    /^https:\/\/.*\.vercel\.app$/,
+  ];
+}
+
+/**
+ * Browser origin check shared by HTTP CORS and the socket gateways. A request
+ * without an Origin header (the mobile app, server to server) is not a browser
+ * cross-origin request, so CORS does not apply to it; authentication still does.
+ */
+export function isOriginAllowed(
+  origin: string | undefined | null,
+  frontendUrl: string | undefined = process.env.FRONTEND_URL,
+): boolean {
+  if (!origin) return true;
+  return allowedOriginList(frontendUrl).some((o) =>
+    typeof o === 'string' ? o === origin : o.test(origin),
+  );
+}
+
+/** CORS options for socket.io gateways; the env is read on every handshake. */
+export function socketCorsOptions(): CorsOptions {
   return {
-    origin: [
-      ...allowedOrigins, // pulls from Render env variable
-      'http://localhost:3000',
-      /^https:\/\/.*\.vercel\.app$/,
-    ],
+    origin: (origin, cb) => cb(null, isOriginAllowed(origin)),
+    credentials: true,
+  };
+}
+
+export function buildCorsOptions(frontendUrl?: string): CorsOptions {
+  return {
+    origin: allowedOriginList(frontendUrl),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [

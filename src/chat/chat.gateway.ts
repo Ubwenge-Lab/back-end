@@ -8,6 +8,7 @@ import {
   MessageBody,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { isOriginAllowed, socketCorsOptions } from '../common/cors.config';
 import { Logger, HttpException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ChatService } from './chat.service';
@@ -19,7 +20,7 @@ export const CHAT_RATE_MAX = 20;
 export const CHAT_RATE_WINDOW_MS = 10_000;
 
 @WebSocketGateway({
-  cors: { origin: '*' },
+  cors: socketCorsOptions(),
   namespace: '/chat',
 })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -40,6 +41,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
    */
   async handleConnection(client: Socket) {
     try {
+      // A browser page on a foreign origin may not open this socket (the
+      // WebSocket transport is not covered by CORS). No Origin = mobile app.
+      if (!isOriginAllowed(client.handshake.headers?.origin)) {
+        throw new Error('Origin not allowed');
+      }
       // Extract token from standard auth payload or headers
       const token = 
         client.handshake.auth?.token || 
