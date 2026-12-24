@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, HttpException, InternalServerErrorException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { hashUserId } from './sentry-context-hash';
 import { scrubEvent, isExpectedClientError } from './sentry-scrub';
 import { REDACTED } from './redact';
 
@@ -62,6 +63,7 @@ describe('scrubEvent: scrubbing', () => {
     expect(out.request.data).toEqual({ note: 'hi', token: REDACTED, secret: REDACTED, code: REDACTED, refreshToken: REDACTED, accessToken: REDACTED, otp: REDACTED, password: REDACTED });
     expect(out.extra.deep.Password).toBe(REDACTED);
     expect(out.breadcrumbs[0].data.authorization).toBe(REDACTED);
-    expect(out.user).toEqual({ id: 'u1' });
+    expect(out.user).toEqual({ id: hashUserId('u1') });
+    expect(JSON.stringify(out.user)).not.toContain('u1"');
   });
 });

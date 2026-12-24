@@ -20,8 +20,11 @@ the Grafana Cloud and Sentry accounts and pastes the values into the Render dash
 - `environment` is `APP_ENV` (staging runs `NODE_ENV=production` with `APP_ENV=staging`, so the two are distinguishable). If `APP_ENV` is unset it is derived from `NODE_ENV`.
 - `release` is `SENTRY_RELEASE`, else `RENDER_GIT_COMMIT` (set by Render), else `GIT_SHA`.
 - Trace sampling: `SENTRY_TRACES_SAMPLE_RATE`, default `0.1` in staging and production and `1.0` in development. Profiling is off unless `SENTRY_PROFILES_SAMPLE_RATE` is set.
-- Only console `warn` and `error` become events. `sendDefaultPii` is false.
-- `beforeSend` drops 4xx HttpExceptions (400, 401, 403, 404, 429 and so on are expected client errors), so only 5xx and unexpected errors report. It redacts `Authorization`, cookie and `Set-Cookie` headers, removes request bodies on `/auth/*`, and redacts fields named password, token, otp, code, secret, refreshToken, accessToken (case-insensitive, nested), plus card, phone and national-ID fields. User context is reduced to the opaque id.
+- Only console `error` becomes an event (console `warn` does not). `sendDefaultPii` is false.
+- Options are built by `buildSentryOptions` (`src/observability/sentry-options.ts`); with no `SENTRY_DSN` Sentry is never initialised.
+- `beforeSend` drops 4xx HttpExceptions (400, 401, 403, 404, 429 and so on are expected client errors), so only 5xx and unexpected errors report. It redacts `Authorization`, cookie and `Set-Cookie` headers, removes request bodies on `/auth/*`, and redacts fields named password, token, otp, code, secret, refreshToken, accessToken (case-insensitive, nested), plus card, phone and national-ID fields. Signed storage URLs (`X-Amz-Signature`) and bearer/JWT strings are removed from messages, breadcrumbs, extras and contexts; keys such as `storageKey` and `signedUrl` are redacted. User context is reduced to a keyed hash (`h_...`, HMAC of the id; set `SENTRY_USER_HASH_KEY` to rotate); email, phone, name and IP are never sent. Transactions for `/health` are dropped and lat/lng are scrubbed from transaction URLs.
+- Tags on 5xx events: `requestId` (the same value as the `x-request-id` response header and the `correlationId` in the error body, also stored on the audit row), `role`. The correlation middleware only accepts a client `x-request-id` of 8-128 characters `A-Z a-z 0-9 . _ -`, otherwise it generates a UUID.
+- Queued events are flushed (2 s) on SIGTERM/SIGINT.
 - When OpenTelemetry is also enabled, Sentry is started with `skipOpenTelemetrySetup` and `tracesSampleRate=0`: Sentry reports errors only and Grafana owns traces, so only one tracer provider exists.
 
 ### OpenTelemetry behaviour
@@ -41,6 +44,8 @@ the Grafana Cloud and Sentry accounts and pastes the values into the Render dash
 | `SENTRY_DSN` | no | Enables Sentry. Create a Node/NestJS project in Sentry and copy its DSN. |
 | `SENTRY_TRACES_SAMPLE_RATE` | no | 0 to 1. Default 0.1 (staging/production), 1.0 (development). |
 | `SENTRY_PROFILES_SAMPLE_RATE` | no | 0 to 1. Default 0 (profiling off). |
+| `SENTRY_USER_HASH_KEY` | no | Key for the hashed user id tag (default is a fixed constant). |
+| `SENTRY_ORG_SLUG` / `SENTRY_PROJECT_SLUG` | no | Only used to build the Sentry search link in `GET /system-admin/errors/lookup`. |
 | `SENTRY_RELEASE` | no | Overrides the release. Render supplies `RENDER_GIT_COMMIT` automatically. |
 | `APP_ENV` | yes in staging | `staging` or `production`; labels Sentry and OTel data. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | Enables OpenTelemetry, e.g. `https://otlp-gateway-<region>.grafana.net/otlp`. |

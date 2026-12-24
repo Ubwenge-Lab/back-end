@@ -6,34 +6,23 @@
 
 import * as Sentry from '@sentry/nestjs';
 import { nodeProfilingIntegration } from '@sentry/profiling-node';
-import {
-  otelEnabled,
-  resolveAppEnvName,
-  sentryProfilesRate,
-  sentryRelease,
-  sentryTracesRate,
-} from './observability/config';
-import { scrubEvent } from './observability/sentry-scrub';
+import { otelEnabled, sentryProfilesRate } from './observability/config';
+import { buildSentryOptions } from './observability/sentry-options';
 import { startOtel } from './observability/otel';
 
-const dsn = process.env.SENTRY_DSN?.trim();
 const withOtel = otelEnabled();
+const options = buildSentryOptions(process.env, withOtel);
 
-if (dsn) {
+if (options) {
   const profilesSampleRate = sentryProfilesRate();
   Sentry.init({
-    dsn,
-    environment: resolveAppEnvName(),
-    release: sentryRelease(),
-    // When OpenTelemetry (Grafana) is on, it owns traces; Sentry then only reports errors.
-    tracesSampleRate: withOtel ? 0 : sentryTracesRate(),
+    ...options,
     ...(profilesSampleRate > 0 ? { profilesSampleRate } : {}),
-    sendDefaultPii: false,
-    // Only warnings and errors written to the console become Sentry events.
+    // Only console.error becomes a Sentry event (console.warn is operational noise, not an error).
     integrations: (defaults) => {
       const extra = [
         ...(profilesSampleRate > 0 ? [nodeProfilingIntegration()] : []),
-        Sentry.captureConsoleIntegration({ levels: ['warn', 'error'] }),
+        Sentry.captureConsoleIntegration({ levels: ['error'] }),
       ];
       if (!withOtel) return [...defaults, ...extra];
       // OpenTelemetry owns tracing: drop Sentry's own span-producing integrations so
@@ -45,9 +34,7 @@ if (dsn) {
         ...extra,
       ];
     },
-    beforeSend: (event, hint) => scrubEvent(event, hint),
     // When we run our own OpenTelemetry SDK, Sentry must not install a second tracer provider.
-    // (Sentry then does error reporting only; no @sentry/opentelemetry wiring.)
     skipOpenTelemetrySetup: withOtel,
   });
 }
