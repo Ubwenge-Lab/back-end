@@ -66,6 +66,23 @@ const PATIENT_HOSPITAL_SELECT = {
   longitude: true,
 } as const;
 
+/**
+ * What other staff (doctors, admins of OTHER hospitals) may see of a hospital:
+ * the directory fields only. Never the webhook secret, platform balance, licence
+ * number or licence/registration documents.
+ */
+const STAFF_HOSPITAL_SELECT = {
+  id: true,
+  name: true,
+  address: true,
+  phone: true,
+  latitude: true,
+  longitude: true,
+  representativeName: true,
+  status: true,
+  createdAt: true,
+} as const;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -114,7 +131,13 @@ export class HospitalsService {
     private readonly eventEmitter: EventEmitter2,
   ) {}
 
-  async findAll(role?: string) {
+  /**
+   * GET /hospitals. Patients get the public allow-list of approved hospitals.
+   * SUPER_ADMIN gets full rows. Every other caller gets the staff allow-list
+   * (no webhook secret, balance, licence number or documents), except that a
+   * hospital admin keeps the full row of their OWN hospital.
+   */
+  async findAll(role?: string, userId?: string) {
     if (role === 'PATIENT') {
       return this.prisma.hospital.findMany({
         where: { status: 'APPROVED' },
@@ -122,12 +145,21 @@ export class HospitalsService {
         orderBy: { name: 'asc' },
       });
     }
-    return this.prisma.hospital.findMany({
+    if (role === 'SUPER_ADMIN') {
+      return this.prisma.hospital.findMany({ orderBy: { name: 'asc' } });
+    }
+    const list = await this.prisma.hospital.findMany({
+      select: STAFF_HOSPITAL_SELECT,
       orderBy: { name: 'asc' },
     });
+    const own =
+      role === 'HOSPITAL_ADMIN' && userId
+        ? await this.prisma.hospital.findUnique({ where: { userId } })
+        : null;
+    return own ? list.map((h) => (h.id === own.id ? own : h)) : list;
   }
 
-  async findOne(id: string, role?: string) {
+  async findOne(id: string, role?: string, userId?: string) {
     if (role === 'PATIENT') {
       const h = await this.prisma.hospital.findFirst({
         where: { id, status: 'APPROVED' },
@@ -141,10 +173,17 @@ export class HospitalsService {
       include: { user: { select: { email: true } } },
     });
     if (!hospital) throw new NotFoundException('Hospital not found');
+    const isOwner = role === 'HOSPITAL_ADMIN' && hospital.userId === userId;
+    if (role !== 'SUPER_ADMIN' && !isOwner) {
+      // Another tenant's hospital: directory fields only.
+      const pick: Record<string, unknown> = {};
+      for (const k of Object.keys(STAFF_HOSPITAL_SELECT)) {
+        pick[k] = (hospital as any)[k];
+      }
+      return { ...pick, email: hospital.user?.email ?? null };
+    }
     // HospitalDto documents an `email` field, but Hospital has no email
-    // column — it lives on the linked User row. Previously this method
-    // returned the raw Prisma record with no `email` key at all, silently
-    // breaking the documented contract.
+    // column: it lives on the linked User row.
     const { user, ...rest } = hospital;
     return { ...rest, email: user?.email ?? null };
   }

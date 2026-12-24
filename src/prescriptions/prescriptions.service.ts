@@ -49,6 +49,7 @@ import {
   FulfillmentStatus,
 } from './dto/external-fulfillment-webhook.dto';
 import { PharmacyLocationDto } from '../pharmacies/dto/pharmacy_location.dto';
+import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
 
 interface ExtractedMedication {
   name: string;
@@ -346,7 +347,7 @@ Do not include any explanation, only the JSON array.`,
       include: {
         matchedMedication: {
           include: {
-            pharmacy: true,
+            pharmacy: { select: PUBLIC_PHARMACY_SELECT },
           },
         },
       },
@@ -411,7 +412,7 @@ Do not include any explanation, only the JSON array.`,
             },
             include: {
               medication: true,
-              pharmacy: true,
+              pharmacy: { select: PUBLIC_PHARMACY_SELECT },
             },
           });
           cartItems.push(updatedItem);
@@ -426,7 +427,7 @@ Do not include any explanation, only the JSON array.`,
             },
             include: {
               medication: true,
-              pharmacy: true,
+              pharmacy: { select: PUBLIC_PHARMACY_SELECT },
             },
           });
           cartItems.push(cartItem);
