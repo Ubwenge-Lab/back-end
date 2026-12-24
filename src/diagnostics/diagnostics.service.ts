@@ -343,13 +343,14 @@ export class DiagnosticsService {
       );
     }
 
-    // TODO: DO NOT USE IN PRODUCTION! This is a mock pre-signed S3 URL for testing.
-    // Replace with real AWS SDK call to generate pre-signed URL before deploying to production.
+    // Diagnostic files are stored with the order (a data URI), so the
+    // authorised caller gets the stored file itself. No made-up storage URL
+    // and no credentials of any kind are ever returned. `expiresAt` is a
+    // hint for how long a client should keep the content around.
     const expiresSeconds = Math.round((Date.now() + 15 * 60 * 1000) / 1000);
-    const mockS3Url = `https://e-vuze-medical-records.s3.amazonaws.com/diagnostics/${order.id}?AWSAccessKeyId=AKIAIOSFODNN7EXAMPLE&Signature=vjbyPxybdZaNmGa%2ByT272YEAiv4%3D&Expires=${expiresSeconds}`;
 
     return {
-      secureUrl: mockS3Url,
+      secureUrl: order.fileUrl,
       fileName: order.fileName,
       fileType: order.fileType,
       expiresAt: new Date(expiresSeconds * 1000).toISOString(),
