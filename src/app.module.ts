@@ -62,6 +62,7 @@ import { AuditModule } from './audit/audit.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { AuditContextInterceptor } from './audit/audit-context.interceptor';
 import { SentryModule } from '@sentry/nestjs/setup';
+import { SentryShutdown } from './observability/sentry-shutdown';
 import { DiagnosticsModule } from './diagnostics/diagnostics.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { LabResultsModule } from './lab-results/lab-results.module';
@@ -147,6 +148,7 @@ import { VerificationModule } from './verification/verification.module';
   controllers: [AppController],
   providers: [
     AppService,
+    SentryShutdown,
     // Bind TrhrottlerGuard globally to apply rate limiting to all routes
     {
       provide: APP_INTERCEPTOR,

@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Matches } from 'class-validator';
-import { REQUEST_ID_PATTERN } from './system-admin.maintenance.service';
+import { REQUEST_ID_PATTERN } from '../observability/request-id';
 
 export class RequestLookupQueryDto {
   @ApiProperty({

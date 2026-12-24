@@ -4,12 +4,12 @@ import Redis from 'ioredis';
 import { PrismaService } from '../prisma/prisma.service';
 import { JobRunService } from './job-run';
 import { looksLikePlaceholder, resolveAppEnv } from '../config/env.validation';
+import { REQUEST_ID_PATTERN } from '../observability/request-id';
 import { enforceVerificationDocs } from '../verification/verification.config';
 
 type Env = Record<string, string | undefined>;
 
-/** x-request-id is client-supplied; accept only a conservative token. */
-export const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,128}$/;
+export { REQUEST_ID_PATTERN };
 
 const DAY_MS = 86_400_000;
 

@@ -15,6 +15,7 @@ const EXACT_KEYS = new Set([
   'cardnumber', 'cardno', 'pan', 'cvv', 'cvc', 'expirydate', 'cardexpiry',
   'phone', 'phonenumber', 'msisdn', 'mobile', 'mobilenumber',
   'nationalid', 'nid', 'idnumber', 'passportnumber', 'ssn', 'insurancenumber', 'membernumber',
+  'storagekey', 'objectkey', 'documentkey', 'signedurl', 'downloadurl', 'fileurl',
   'rdbcertificate', 'pharmacylicense', 'businessregistration', 'hospitallicense',
 ]);
 
@@ -52,6 +53,8 @@ export function redactDeep(value: unknown, depth = 0, seen = new WeakSet<object>
 export function redactString(text: string): string {
   return text
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
+    // Signed storage URLs (S3/R2 presigned): the signature grants access, drop the whole URL.
+    .replace(/https?:\/\/[^\s"'<>]*(?:X-Amz-(?:Signature|Credential)|[?&]Signature=)[^\s"'<>]*/gi, '[REDACTED_URL]')
     .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, REDACTED);
 }
 

@@ -12,7 +12,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { ConfigService } from '@nestjs/config';
 import { EmailService } from '../../notifications/email.service';
 import { AuditService } from '../../audit/audit.service';
-import * as Sentry from '@sentry/nestjs';
+import {
+  captureServerError,
+  shouldReportToSentry,
+} from '../../observability/sentry-context';
 
 @Catch()
 export class GlobalExceptionFilter extends BaseExceptionFilter {
@@ -36,8 +39,9 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
       return super.catch(exception, host);
     }
 
-    // Generate a unique Correlation ID for secure tracking
-    const correlationId = uuidv4();
+    // The id the correlation middleware put on the request and in the x-request-id response
+    // header; it is also the Sentry `requestId` tag and the audit correlation id.
+    const correlationId = request.correlationId ?? uuidv4();
 
     const status =
       exception instanceof HttpException
@@ -64,20 +68,30 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
     const errorMessage =
       exception instanceof Error ? exception.message : String(exception);
 
-    this.logger.error(
-      `[Error-Trace] Correlation ID: ${correlationId} | Path: ${safeRequestLabel(request)}\n` +
-      `Message: ${errorMessage}\n` +
-      `Stack: ${errorStack}`,
-    );
+    if (status >= 500) {
+      this.logger.error(
+        `[Error-Trace] Correlation ID: ${correlationId} | Path: ${safeRequestLabel(request)}\n` +
+          `Message: ${errorMessage}\n` +
+          `Stack: ${errorStack}`,
+      );
+    } else {
+      // Expected client errors (401/403/404/422...): one line, no stack.
+      this.logger.warn(
+        `[${status}] ${request.method} ${safeRequestLabel(request)} | Correlation ID: ${correlationId}`,
+      );
+    }
+
+    // Only 5xx / unexpected exceptions reach Sentry (4xx are expected client errors).
+    if (shouldReportToSentry(exception, status)) {
+      captureServerError(
+        exception,
+        request as unknown as { user?: { sub?: unknown; role?: unknown } },
+        correlationId,
+        safeRequestLabel(request),
+      );
+    }
 
     if (status === HttpStatus.INTERNAL_SERVER_ERROR) {
-      // Sending to Sentry
-      Sentry.withScope((scope) => {
-        scope.setTag('correlationId', correlationId)
-        scope.setExtra('path', safeRequestLabel(request));
-        Sentry.captureException(exception)
-      })
-
       // Local audit trail (System Admin "God's eye" tab)
       this.auditService
         .log({
