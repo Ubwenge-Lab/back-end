@@ -1078,7 +1078,7 @@ export class OrdersService {
       } catch (emailErr) {
         // Never block the main flow due to email failure
         console.error(
-          '❌ Failed to send order status email:',
+          'Failed to send order status email:',
           emailErr?.message,
         );
       }

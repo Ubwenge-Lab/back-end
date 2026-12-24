@@ -30,8 +30,13 @@ export class QueryLoggerInterceptor implements NestInterceptor {
       tap({
         next: () => {
           const ms = Date.now() - start;
-          const flag = ms > SLOW_THRESHOLD_MS ? ' ⚠️  [SLOW]' : '';
-          this.logger.log(`${method} ${url} → ${ms}ms${flag}`);
+          // Per-request lines are already emitted (with the request id) by
+          // LoggingInterceptor; here only slow requests surface at warn level.
+          if (ms > SLOW_THRESHOLD_MS) {
+            this.logger.warn(`${method} ${url} → ${ms}ms [SLOW]`);
+          } else {
+            this.logger.debug(`${method} ${url} → ${ms}ms`);
+          }
         },
         error: (err) => {
           const ms = Date.now() - start;

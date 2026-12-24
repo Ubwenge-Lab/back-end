@@ -80,15 +80,17 @@ export class PrescriptionsService {
     private ordersService: OrdersService,
     private eventEmitter: EventEmitter2,
   ) {
-    // Initialize Google Gemini AI
+    // AI prescription reading is strictly opt-in: it needs both the explicit
+    // AI_PRESCRIPTION_READING=true flag and a GEMINI_API_KEY. When either is
+    // missing we stay silent (debug at most); uploads go to manual review.
+    const enabled =
+      this.configService.get<string>('AI_PRESCRIPTION_READING') === 'true';
     const apiKey = this.configService.get<string>('GEMINI_API_KEY');
-    if (apiKey) {
+    if (enabled && apiKey) {
       this.genAI = new GoogleGenerativeAI(apiKey);
-      console.log('✅ Gemini AI initialized for prescription reading');
+      this.logger.log('AI prescription reading enabled');
     } else {
-      console.warn(
-        '⚠️  GEMINI_API_KEY not set - AI prescription reading disabled',
-      );
+      this.logger.debug('AI prescription reading disabled');
     }
   }
 
@@ -114,7 +116,7 @@ export class PrescriptionsService {
     if (this.genAI) {
       this.processPrescriptionWithAI(prescription.id, dto.fileUrl).catch(
         (error) => {
-          console.error('AI processing failed:', error);
+          this.logger.error('AI processing failed', error);
         },
       );
     }
@@ -193,7 +195,7 @@ export class PrescriptionsService {
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unknown error';
-      console.error('AI processing error:', error);
+      this.logger.error('AI processing error', error);
       await this.prisma.prescription.update({
         where: { id: prescriptionId },
         data: {
@@ -257,24 +259,24 @@ Do not include any explanation, only the JSON array.`,
 
       // Parse Gemini's response
       const responseText = result.response.text();
-      console.log('Gemini response:', responseText);
+      this.logger.debug('Gemini response received');
 
       // Extract JSON from response
       const jsonMatch = responseText.match(/\[[\s\S]*\]/);
 
       if (!jsonMatch) {
-        console.error('No valid JSON found in Gemini response');
+        this.logger.warn('No valid JSON found in Gemini response');
         return [];
       }
 
       const medications: ExtractedMedication[] = JSON.parse(jsonMatch[0]);
-      console.log(
+      this.logger.debug(
         `Extracted ${medications.length} medications from prescription`,
       );
 
       return medications;
     } catch (error: unknown) {
-      console.error('Gemini AI extraction error:', error);
+      this.logger.error('Gemini AI extraction error', error);
       throw new Error('Failed to extract medications from prescription');
     }
   }
