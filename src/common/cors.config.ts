@@ -1,3 +1,4 @@
+import { isWebOrigin } from '../auth/refresh-cookie';
 import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface';
 
 /**
@@ -56,6 +57,8 @@ export function buildCorsOptions(frontendUrl?: string): CorsOptions {
       'Authorization',
       'x-request-id',
       'ngrok-skip-browser-warning',
+      // Marks a cookie-authenticated refresh from the web app (CSRF defence).
+      'x-evuze-client',
     ],
     // X-Total-Count / X-Next-Cursor: paging headers of bounded list routes
     // (/orders/my-orders, /orders/pharmacy-orders, /prescriptions/branch,
@@ -63,5 +66,24 @@ export function buildCorsOptions(frontendUrl?: string): CorsOptions {
     // hide them unless exposed.
     exposedHeaders: ['x-request-id', 'X-Total-Count', 'X-Next-Cursor'],
     maxAge: CORS_MAX_AGE_SECONDS,
+  };
+}
+
+/**
+ * Per-request CORS options for the HTTP API. Same origin allow-list as
+ * `buildCorsOptions`, but `Access-Control-Allow-Credentials` is sent only to
+ * the exact web origins that may use the refresh cookie (see auth/refresh-cookie.ts);
+ * every other allowed origin gets CORS without credentials.
+ */
+export function buildCorsDelegate(frontendUrl?: string) {
+  const base = buildCorsOptions(frontendUrl);
+  const env = { ...process.env, FRONTEND_URL: frontendUrl } as NodeJS.ProcessEnv;
+  return (
+    req: { headers: Record<string, string | string[] | undefined> },
+    cb: (err: Error | null, options?: CorsOptions) => void,
+  ) => {
+    const origin = req.headers?.origin;
+    const credentials = typeof origin === 'string' && isWebOrigin(origin, env);
+    cb(null, { ...base, credentials });
   };
 }

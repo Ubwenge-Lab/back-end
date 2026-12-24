@@ -21,7 +21,7 @@ import { EmailService } from './notifications/email.service';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { AuditService } from './audit/audit.service';
 import { QueryLoggerInterceptor } from './common/interceptors/query-logger.interceptor';
-import { buildCorsOptions } from './common/cors.config';
+import { buildCorsDelegate } from './common/cors.config';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -64,7 +64,7 @@ async function bootstrap() {
   app.use(compression());
 
   // CORS - Allow frontend on port 3000
-  app.enableCors(buildCorsOptions(process.env.FRONTEND_URL));
+  app.enableCors(buildCorsDelegate(process.env.FRONTEND_URL));
 
   // Run OnModuleDestroy / OnApplicationShutdown hooks (Prisma disconnect) on SIGTERM/SIGINT
   app.enableShutdownHooks();
