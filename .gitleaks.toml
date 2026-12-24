@@ -1,0 +1,12 @@
+# Extends the default gitleaks rules; no rule is disabled.
+title = "evuze back-end gitleaks config"
+
+[extend]
+useDefault = true
+
+# Test fixtures only: a fixed, made-up Idempotency-Key UUID constant, not a credential.
+[allowlist]
+description = "idempotency-key UUID constants in unit tests"
+paths = [
+  '''src/(scans|orders|appointments)/[a-z]+\.idempotency\.spec\.ts''',
+]
