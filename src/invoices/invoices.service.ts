@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { findCallerHospitalId } from '../common/utils/caller-hospital.util';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -91,11 +92,13 @@ export class InvoicesService {
     });
     if (!invoice) throw new NotFoundException('Invoice not found');
 
-    if (
-      role === 'SUPER_ADMIN' ||
-      role === 'HOSPITAL_ADMIN' ||
-      role === 'RECEPTIONIST'
-    ) {
+    if (role === 'SUPER_ADMIN') return invoice;
+    if (role === 'HOSPITAL_ADMIN' || role === 'RECEPTIONIST') {
+      // Hospital staff only see their own hospital's invoices.
+      const hospitalId = await findCallerHospitalId(this.prisma as any, userId);
+      if (!hospitalId || hospitalId !== invoice.hospitalId) {
+        throw new ForbiddenException('Access denied');
+      }
       return invoice;
     }
 

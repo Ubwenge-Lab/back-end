@@ -1,4 +1,5 @@
 import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
+import { telemedicineRoomName } from './telemedicine-room.util';
 import {
   Injectable,
   NotFoundException,
@@ -475,7 +476,11 @@ export class AppointmentsService {
     });
 
     if (!appointment) throw new NotFoundException('Appointment not found');
-    if (role === 'SUPER_ADMIN' || role === 'HOSPITAL_ADMIN') return appointment;
+    if (role === 'SUPER_ADMIN') return appointment;
+    if (role === 'HOSPITAL_ADMIN') {
+      await this.assertAdminOfHospital(userId, appointment.hospitalId);
+      return appointment;
+    }
 
     if (role === 'PATIENT') {
       const patient = await this.prisma.patient.findUnique({
@@ -927,6 +932,17 @@ export class AppointmentsService {
     }
   }
 
+  /** A hospital admin may only act on appointments of the hospital they own. */
+  private async assertAdminOfHospital(userId: string, hospitalId: string) {
+    const hospital = await this.prisma.hospital.findFirst({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!hospital || hospital.id !== hospitalId) {
+      throw new ForbiddenException('Access denied');
+    }
+  }
+
   // ========================================
   // GET TELEMEDICINE ROOM CONFIG
   // ========================================
@@ -957,20 +973,25 @@ export class AppointmentsService {
         if (appointment.doctorId !== doctor?.id) {
           throw new ForbiddenException('Access denied');
         }
-      } else if (role !== 'SUPER_ADMIN' && role !== 'HOSPITAL_ADMIN') {
+      } else if (role === 'HOSPITAL_ADMIN') {
+        await this.assertAdminOfHospital(userId, appointment.hospitalId);
+      } else if (role !== 'SUPER_ADMIN') {
         throw new ForbiddenException('Access denied');
       }
     }
 
+    // The room name is derived server-side (HMAC of the appointment id), so knowing
+    // an appointment id is not enough to join the call.
+    const roomName = telemedicineRoomName(appointment.id);
     const staffName = appointment.doctor.user.hospitalStaff;
     const doctorName = staffName
       ? `Dr. ${staffName.firstName} ${staffName.lastName}`
       : 'Doctor';
 
     return {
-      roomName: `EVUZE-Consultation-${appointment.id}`,
+      roomName,
       domain: 'meet.jit.si',
-      jitsiUrl: `https://meet.jit.si/EVUZE-Consultation-${appointment.id}`,
+      jitsiUrl: `https://meet.jit.si/${roomName}`,
       appointmentId: appointment.id,
       doctorName,
       patientName: `${appointment.patient.firstName} ${appointment.patient.lastName}`,
