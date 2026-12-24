@@ -22,9 +22,18 @@ describe('PaymentsService mock hospital callback', () => {
   let service: PaymentsService;
   const settled = obsMetrics.paymentSettled as jest.Mock;
 
-  const build = (over: { insured: boolean; claim?: string | null; coverage?: number }) => {
+  const build = (over: {
+    insured: boolean;
+    claim?: string | null;
+    coverage?: number;
+  }) => {
     state = {
-      payment: { id: 'pay-1', invoiceId: 'core-1', amount: 3000, status: 'PENDING' },
+      payment: {
+        id: 'pay-1',
+        invoiceId: 'core-1',
+        amount: 3000,
+        status: 'PENDING',
+      },
       core: { id: 'core-1', appointmentId: 'appt-1', status: 'UNPAID' },
       hospital: {
         id: 'hi-1',
@@ -39,26 +48,38 @@ describe('PaymentsService mock hospital callback', () => {
     const tx = {
       hospitalPayment: {
         findUnique: jest.fn(async () => ({ ...state.payment })),
-        update: jest.fn(async ({ data }: any) => Object.assign(state.payment, data)),
+        update: jest.fn(async ({ data }: any) =>
+          Object.assign(state.payment, data),
+        ),
         aggregate: jest.fn(async () => ({
-          _sum: { amount: state.payment.status === 'COMPLETED' ? state.payment.amount : 0 },
+          _sum: {
+            amount:
+              state.payment.status === 'COMPLETED' ? state.payment.amount : 0,
+          },
         })),
       },
       invoice: {
         findUnique: jest.fn(async () => state.core),
         findFirst: jest.fn(async () => ({ id: state.core.id })),
-        update: jest.fn(async ({ data }: any) => Object.assign(state.core, data)),
+        update: jest.fn(async ({ data }: any) =>
+          Object.assign(state.core, data),
+        ),
       },
       hospitalInvoice: {
         findUnique: jest.fn(async () => state.hospital),
-        update: jest.fn(async ({ data }: any) => Object.assign(state.hospital, data)),
+        update: jest.fn(async ({ data }: any) =>
+          Object.assign(state.hospital, data),
+        ),
       },
     };
     const prisma: any = { $transaction: jest.fn((cb: any) => cb(tx)) };
     service = new PaymentsService(prisma, {} as any, {} as any, {} as any);
   };
   const callback = (status: 'SUCCESS' | 'FAILED') =>
-    service.handleMockWebhookCallback({ transactionReference: 'pay-1', status });
+    service.handleMockWebhookCallback({
+      transactionReference: 'pay-1',
+      status,
+    });
 
   beforeEach(() => settled.mockClear());
 
@@ -119,8 +140,17 @@ describe('PaymentsService mock hospital callback', () => {
     const build2 = (paymentStatus: string) => {
       const tx = {
         hospitalInvoice: {
-          findUnique: jest.fn(async () => ({ id: 'hi-1', paymentStatus })),
+          findUnique: jest.fn(async () => ({
+            id: 'hi-1',
+            paymentStatus,
+            totalAmount: 1000,
+            insuranceCovered: false,
+          })),
           update: jest.fn(async () => ({})),
+        },
+        webhookEvent: {
+          findUnique: jest.fn(async () => null),
+          create: jest.fn(async () => ({})),
         },
       };
       const prisma: any = { $transaction: jest.fn((cb: any) => cb(tx)) };
@@ -129,13 +159,31 @@ describe('PaymentsService mock hospital callback', () => {
 
     it('counts success, failed, and not a replay on a paid invoice', async () => {
       build2('UNPAID');
-      await service.processHospitalPaymentWebhook({ invoiceId: 'hi-1', status: 'SUCCESSFUL' } as any);
+      await service.processHospitalPaymentWebhook({
+        invoiceId: 'hi-1',
+        status: 'SUCCESSFUL',
+        transactionRef: 'TX-1',
+        amount: 1000,
+        currency: 'RWF',
+      } as any);
       expect(settled).toHaveBeenLastCalledWith('success');
-      await service.processHospitalPaymentWebhook({ invoiceId: 'hi-1', status: 'FAILED' } as any);
+      await service.processHospitalPaymentWebhook({
+        invoiceId: 'hi-1',
+        status: 'FAILED',
+        transactionRef: 'TX-2',
+        amount: 1000,
+        currency: 'RWF',
+      } as any);
       expect(settled).toHaveBeenLastCalledWith('failed');
       settled.mockClear();
       build2('PAID');
-      await service.processHospitalPaymentWebhook({ invoiceId: 'hi-1', status: 'SUCCESSFUL' } as any);
+      await service.processHospitalPaymentWebhook({
+        invoiceId: 'hi-1',
+        status: 'SUCCESSFUL',
+        transactionRef: 'TX-1',
+        amount: 1000,
+        currency: 'RWF',
+      } as any);
       expect(settled).not.toHaveBeenCalled();
     });
   });
