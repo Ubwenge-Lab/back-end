@@ -9,11 +9,23 @@ import {
   Body,
   Param,
   Query,
+  Res,
   UseGuards,
   Req,
   Header,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
+import {
+  MAX_LIST_LIMIT,
+  parseListPageParams,
+  sendListPage,
+} from '../common/utils/pagination';
 import { MedicationsService } from './medications.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
@@ -109,8 +121,33 @@ export class MedicationsController {
   )
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get pharmacy medications' })
-  async getMyMedications(@Req() req: any) {
-    return this.medicationsService.findByPharmacyUserId(req.user.sub);
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: `Opt-in paging: without limit/cursor the whole list is returned as before (inventory and POS screens search it client-side). With either, at most limit rows (default 100, max ${MAX_LIST_LIMIT}), name order, plus X-Total-Count and X-Next-Cursor headers.`,
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'Value of the previous response X-Next-Cursor header',
+  })
+  async getMyMedications(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    if (limit === undefined && cursor === undefined) {
+      return this.medicationsService.findByPharmacyUserId(req.user.sub);
+    }
+    const page = parseListPageParams(limit, cursor);
+    return sendListPage(
+      res,
+      await this.medicationsService.findByPharmacyUserIdPage(
+        req.user.sub,
+        page,
+      ),
+    );
   }
 
   // Get medication by ID

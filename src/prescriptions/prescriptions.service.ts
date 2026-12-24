@@ -36,6 +36,12 @@ import {
   PrescriptionStatus,
 } from '@prisma/client';
 import * as crypto from 'crypto';
+import {
+  DEFAULT_LIST_LIMIT,
+  ListPage,
+  ListPageParams,
+  toListPage,
+} from '../common/utils/pagination';
 import * as QRCode from 'qrcode';
 import { TriangulationService } from '../triangulation/triangulation.service';
 import {
@@ -573,7 +579,11 @@ Do not include any explanation, only the JSON array.`,
     });
   }
 
-  async findByBranch(userId: string, statusStr?: string) {
+  async findByBranch(
+    userId: string,
+    statusStr?: string,
+    page: ListPageParams = { take: DEFAULT_LIST_LIMIT },
+  ): Promise<ListPage<any>> {
     let branchId: string;
 
     try {
@@ -614,39 +624,47 @@ Do not include any explanation, only the JSON array.`,
       where.status = statusStr;
     }
 
-    const rows = await this.prisma.prescription.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        // Review page needs to know whether a scan is attached and when it
-        // arrived; never expose objectKey/sha256/URLs here.
-        scans: {
-          where: { deletedAt: null },
-          select: { id: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-        },
-        patient: {
-          select: { firstName: true, lastName: true, phone: true },
-        },
-        prescriptionMedications: {
-          where: {
-            matchedMedication: {
-              branchId: branchId,
-            },
+    const [fetched, total] = await Promise.all([
+      this.prisma.prescription.findMany({
+        where,
+        // id is a tiebreaker so cursor paging is stable for equal createdAt
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: page.take + 1,
+        ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+        include: {
+          // Review page needs to know whether a scan is attached and when it
+          // arrived; never expose objectKey/sha256/URLs here.
+          scans: {
+            where: { deletedAt: null },
+            select: { id: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
           },
-          include: {
-            matchedMedication: {
-              select: {
-                name: true,
-                price: true,
-                quantity: true,
-                imageUrl: true,
+          patient: {
+            select: { firstName: true, lastName: true, phone: true },
+          },
+          prescriptionMedications: {
+            where: {
+              matchedMedication: {
+                branchId: branchId,
+              },
+            },
+            include: {
+              matchedMedication: {
+                select: {
+                  name: true,
+                  price: true,
+                  quantity: true,
+                  imageUrl: true,
+                },
               },
             },
           },
         },
-      },
-    });
+      }),
+      this.prisma.prescription.count({ where }),
+    ]);
+    const paged = toListPage(fetched, page.take, total);
+    const rows = paged.items;
 
     // Prescription has no branch relation: resolve names in one query.
     const branchIds = [
@@ -659,10 +677,13 @@ Do not include any explanation, only the JSON array.`,
         })
       : [];
     const byId = new Map(branches.map((b) => [b.id, b]));
-    return rows.map((r) => ({
-      ...r,
-      branch: r.branchId ? (byId.get(r.branchId) ?? null) : null,
-    }));
+    return {
+      ...paged,
+      items: rows.map((r) => ({
+        ...r,
+        branch: r.branchId ? (byId.get(r.branchId) ?? null) : null,
+      })),
+    };
   }
 
   async updateStatus(

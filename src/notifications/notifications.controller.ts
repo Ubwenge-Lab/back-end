@@ -71,6 +71,17 @@ export class NotificationsController {
     );
   }
 
+  // Count only: no rows, no message text. MUST stay above any :id route.
+  @Get('unread-count')
+  @ApiOperation({ summary: 'Count your unread notifications (no rows)' })
+  async getUnreadCount(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return this.notificationsService.unreadCount(req.user.sub);
+  }
+
   @Put(':id/read')
   @ApiOperation({ summary: 'Mark notification as read' })
   markAsRead(@Param('id') id: string, @Req() req: any) {

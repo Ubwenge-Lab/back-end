@@ -8,10 +8,23 @@ import {
   UseGuards,
   Req,
   Query,
+  Res,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
+import {
+  DEFAULT_LIST_LIMIT,
+  MAX_LIST_LIMIT,
+  parseListPageParams,
+  sendListPage,
+} from '../common/utils/pagination';
 import { PrescriptionsService } from './prescriptions.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -54,15 +67,33 @@ export class PrescriptionsController {
 
   @Get('branch')
   @Roles(Role.PHARMACIST, Role.BRANCH_MANAGER, Role.CASHIER, Role.NURSE)
-  @ApiOperation({ summary: 'Get prescriptions linked to branch (Pharmacist)',
+  @ApiOperation({
+    summary: 'Get prescriptions linked to branch (Pharmacist)',
     description:
       'Each row includes branch {id,name} and scans [{id,createdAt}] (no storage keys or URLs).',
   })
-  getBranchPrescriptions(
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: `Max rows (default ${DEFAULT_LIST_LIMIT}, max ${MAX_LIST_LIMIT}). The body stays a plain array, newest first; X-Total-Count and X-Next-Cursor response headers describe the rest.`,
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'Value of the previous response X-Next-Cursor header',
+  })
+  async getBranchPrescriptions(
     @Req() req: RequestWithUser,
+    @Res({ passthrough: true }) res: Response,
     @Query('status') status?: string,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
   ) {
-    return this.prescriptionsService.findByBranch(req.user.sub, status);
+    const page = parseListPageParams(limit, cursor);
+    return sendListPage(
+      res,
+      await this.prescriptionsService.findByBranch(req.user.sub, status, page),
+    );
   }
 
   @Get('patient/:mrn')
@@ -85,7 +116,8 @@ export class PrescriptionsController {
   @Get('for-patient/:patientId')
   @Roles(Role.DOCTOR, Role.HOSPITAL_ADMIN, Role.NURSE)
   @ApiOperation({
-    summary: 'Get all prescriptions for a patient by their UUID (E-2 — Doctor / Admin / Nurse)',
+    summary:
+      'Get all prescriptions for a patient by their UUID (E-2 — Doctor / Admin / Nurse)',
   })
   findByPatientId(
     @Req() req: RequestWithUser,

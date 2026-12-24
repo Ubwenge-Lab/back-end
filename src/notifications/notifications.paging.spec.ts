@@ -39,3 +39,14 @@ describe('NotificationsService.findByUser paging', () => {
     expect(page.nextCursor).toBeNull();
   });
 });
+
+describe('NotificationsService.unreadCount', () => {
+  it('counts only the caller unread rows and returns just a number', async () => {
+    const prisma: any = { notification: { count: jest.fn(async () => 4) } };
+    const svc = new NotificationsService(prisma, {} as any, {} as any);
+    await expect(svc.unreadCount('u1')).resolves.toEqual({ unread: 4 });
+    expect(prisma.notification.count).toHaveBeenCalledWith({
+      where: { userId: 'u1', isRead: false },
+    });
+  });
+});

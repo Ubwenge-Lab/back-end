@@ -1,5 +1,6 @@
 // backend/src/orders/orders.service.ts
 
+import { OrderStatus } from '@prisma/client';
 import { decryptDeterministic } from '../common/utils/encryption.util';
 import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
 import {
@@ -637,7 +638,11 @@ export class OrdersService {
   // GET PHARMACY ORDERS
   // ========================================
 
-  async findByPharmacy(userId: string, status?: string) {
+  async findByPharmacy(
+    userId: string,
+    status?: string,
+    page: ListPageParams = { take: DEFAULT_LIST_LIMIT },
+  ): Promise<ListPage<any>> {
     let pharmacyId: string;
     let branchId: string | undefined;
 
@@ -668,41 +673,76 @@ export class OrdersService {
       where.status = status;
     }
 
-    const orders = await this.prisma.order.findMany({
-      where,
-      include: {
-        patient: {
-          select: { firstName: true, lastName: true, phone: true },
-        },
-        orderItems: {
-          include: {
-            medication: {
-              select: { name: true },
+    const [rows, total] = await Promise.all([
+      this.prisma.order.findMany({
+        where,
+        include: {
+          patient: {
+            select: { firstName: true, lastName: true, phone: true },
+          },
+          orderItems: {
+            include: {
+              medication: {
+                select: { name: true },
+              },
             },
           },
+          prescription: {
+            select: { id: true, fileUrl: true, status: true },
+          },
         },
-        prescription: {
-          select: { id: true, fileUrl: true, status: true },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+        // id is a tiebreaker so cursor paging is stable for equal createdAt
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: page.take + 1,
+        ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+    const paged = toListPage(rows, page.take, total);
 
     // The Prisma encryption extension does not decrypt nested selects, so the
     // patient phone arrives as ciphertext. Orders are already scoped above to
     // the caller's pharmacy / branch, so decrypting here only reveals the phone
     // to staff of the order's own branch. Never logged.
-    return orders.map((o) =>
-      o.patient?.phone
-        ? {
-            ...o,
-            patient: {
-              ...o.patient,
-              phone: decryptDeterministic(o.patient.phone),
-            },
-          }
-        : o,
-    );
+    return {
+      ...paged,
+      items: paged.items.map((o) =>
+        o.patient?.phone
+          ? {
+              ...o,
+              patient: {
+                ...o.patient,
+                phone: decryptDeterministic(o.patient.phone),
+              },
+            }
+          : o,
+      ),
+    };
+  }
+
+  // ========================================
+  // PATIENT ORDER SUMMARY (counts by status)
+  // ========================================
+
+  /**
+   * Counts of the signed-in patient's orders by status. One indexed GROUP BY on
+   * orders.patientId; no order rows, no PII. Every status is present (0 when none).
+   */
+  async summaryForPatient(userId: string) {
+    const patient = await this.patientsService.findByUserId(userId);
+    const groups = await this.prisma.order.groupBy({
+      by: ['status'],
+      where: { patientId: patient.id },
+      _count: { _all: true },
+    });
+    const byStatus: Record<string, number> = {};
+    for (const st of Object.values(OrderStatus)) byStatus[st] = 0;
+    let total = 0;
+    for (const g of groups) {
+      byStatus[g.status] = g._count._all;
+      total += g._count._all;
+    }
+    return { total, byStatus };
   }
 
   // ========================================
