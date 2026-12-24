@@ -55,6 +55,7 @@ import {
   ListPageParams,
   toListPage,
 } from '../common/utils/pagination';
+import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
 
 @Injectable()
 export class OrdersService {
@@ -85,7 +86,7 @@ export class OrdersService {
 
   private readonly orderInclude = {
     orderItems: { include: { medication: true } },
-    pharmacy: true,
+    pharmacy: { select: PUBLIC_PHARMACY_SELECT },
     prescription: true,
   } as const;
 
@@ -512,7 +513,7 @@ export class OrdersService {
                 medication: true,
               },
             },
-            pharmacy: true,
+            pharmacy: { select: PUBLIC_PHARMACY_SELECT },
             prescription: true,
           },
         });
@@ -545,7 +546,7 @@ export class OrdersService {
             },
           },
         },
-        pharmacy: true,
+        pharmacy: { select: PUBLIC_PHARMACY_SELECT },
         prescription: true,
         orderItems: {
           include: {
@@ -813,7 +814,7 @@ export class OrdersService {
       where: { id },
       include: {
         patient: true,
-        pharmacy: true,
+        pharmacy: { select: PUBLIC_PHARMACY_SELECT },
         orderItems: {
           include: {
             medication: true,

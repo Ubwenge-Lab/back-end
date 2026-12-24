@@ -41,6 +41,7 @@ import {
 import { isPatientShareSettled } from '../common/utils/hospital-settlement.util';
 import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
 import { obsMetrics } from '../observability/metrics';
+import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
 
 @Injectable()
 export class PaymentsService {
@@ -286,7 +287,7 @@ export class PaymentsService {
         order: {
           include: {
             patient: { include: { user: true } },
-            pharmacy: true,
+            pharmacy: { select: PUBLIC_PHARMACY_SELECT },
           },
         },
       },
@@ -441,7 +442,7 @@ export class PaymentsService {
         order: {
           include: {
             patient: { include: { user: true } },
-            pharmacy: true,
+            pharmacy: { select: PUBLIC_PHARMACY_SELECT },
           },
         },
       },
@@ -529,7 +530,7 @@ export class PaymentsService {
         order: {
           include: {
             patient: { include: { user: true } },
-            pharmacy: true,
+            pharmacy: { select: PUBLIC_PHARMACY_SELECT },
           },
         },
       },
