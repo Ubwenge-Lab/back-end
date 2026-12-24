@@ -12,6 +12,10 @@ interface JobRunSink {
 
 let sink: JobRunSink | null = null;
 
+function registerSink(s: JobRunSink) {
+  sink = s;
+}
+
 /**
  * The one tiny helper the cron jobs use: put `@TrackJob('name')` directly above the method
  * (below @Cron / @SentryCron). It records start/finish/ok/error in `job_runs` and rethrows the
@@ -52,7 +56,7 @@ export class JobRunService implements OnModuleInit, JobRunSink {
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit() {
-    sink = this;
+    registerSink(this);
   }
 
   async start(jobName: string): Promise<string | null> {
