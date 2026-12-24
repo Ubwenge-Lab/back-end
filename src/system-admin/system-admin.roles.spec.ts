@@ -12,7 +12,9 @@ describe('SystemAdminController roles', () => {
     ]);
 
   it('lets super admin read the dashboard stats', () => {
-    expect(rolesFor('getDashboardStats')).toEqual(expect.arrayContaining([Role.SYSTEM_ADMIN, Role.SUPER_ADMIN]));
+    expect(rolesFor('getDashboardStats')).toEqual(
+      expect.arrayContaining([Role.SYSTEM_ADMIN, Role.SUPER_ADMIN]),
+    );
   });
 
   it('keeps the user list system-admin only', () => {

@@ -1,3 +1,4 @@
+import { TrackJob } from '../system-admin/job-run';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
@@ -13,7 +14,8 @@ export class InventoryCronService {
     private readonly emailService: EmailService,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { name: 'inventory-low-stock' })
+  @TrackJob('inventory-low-stock')
   async checkLowStock() {
     this.logger.log('Starting daily checkLowStock cron job...');
     
@@ -79,7 +81,8 @@ export class InventoryCronService {
     this.logger.log('checkLowStock cron job completed.');
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { name: 'inventory-expiry-check' })
+  @TrackJob('inventory-expiry-check')
   async checkExpiryDates() {
     this.logger.log('Starting daily checkExpiryDates cron job...');
     

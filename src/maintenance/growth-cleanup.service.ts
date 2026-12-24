@@ -1,3 +1,4 @@
+import { TrackJob } from '../system-admin/job-run';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
@@ -32,6 +33,7 @@ export class GrowthCleanupService {
   ) {}
 
   @Cron('30 3 * * *', { name: 'growth-table-cleanup' })
+  @TrackJob('growth-table-cleanup')
   async handleCron(): Promise<void> {
     await this.run();
   }

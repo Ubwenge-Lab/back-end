@@ -1,3 +1,4 @@
+import { TrackJob } from '../system-admin/job-run';
 import {
   ConflictException,
   ForbiddenException,
@@ -109,7 +110,8 @@ export class InpatientBillingService {
     }).format(new Date());
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { name: 'inpatient-daily-ward-charges' })
+  @TrackJob('inpatient-daily-ward-charges')
   async handleDailyWardCharges() {
     this.logger.log('Running daily ward charge aggregation...');
 

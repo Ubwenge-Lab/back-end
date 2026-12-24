@@ -16,7 +16,7 @@ describe('SystemAdminService', () => {
   });
 
   describe('getDashboardStats', () => {
-    it('returns uptime, mocked activeErrors, and today\'s audit log count', async () => {
+    it("returns uptime, mocked activeErrors, and today's audit log count", async () => {
       prisma.auditLog.count.mockResolvedValue(7);
 
       const stats = await service.getDashboardStats();

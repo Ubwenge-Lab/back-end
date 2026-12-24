@@ -14497,6 +14497,77 @@
         ]
       }
     },
+    "/api/system-admin/errors/lookup": {
+      "get": {
+        "operationId": "SystemAdminController_lookupRequest",
+        "parameters": [
+          {
+            "description": "Value of the x-request-id response header / error correlation id",
+            "in": "query",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "example": "3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Find a Sentry search link and audit rows for a request id",
+        "tags": [
+          "System Admin"
+        ]
+      }
+    },
+    "/api/system-admin/health": {
+      "get": {
+        "operationId": "SystemAdminController_getHealth",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "API version, uptime, DB/Redis ping, migrations and last scheduled-job runs",
+        "tags": [
+          "System Admin"
+        ]
+      }
+    },
+    "/api/system-admin/setup-check": {
+      "get": {
+        "operationId": "SystemAdminController_getSetupCheck",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Configuration checklist (booleans and non-secret flags only)",
+        "tags": [
+          "System Admin"
+        ]
+      }
+    },
     "/api/system-admin/stats": {
       "get": {
         "operationId": "SystemAdminController_getDashboardStats",
@@ -14512,6 +14583,26 @@
           }
         ],
         "summary": "Get System Admin dashboard stats",
+        "tags": [
+          "System Admin"
+        ]
+      }
+    },
+    "/api/system-admin/usage": {
+      "get": {
+        "operationId": "SystemAdminController_getUsage",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Aggregate platform usage counts",
         "tags": [
           "System Admin"
         ]
