@@ -130,3 +130,20 @@ Both socket gateways no longer answer CORS with `*`. They use the same allow-lis
 - The e-mail to the super admin escapes everything it prints (path, correlation id, message, stack, app name) and links to the first `FRONTEND_URL` origin only.
 - The `HTTP_500` audit row, the chat-channel alert and the e-mail receive sanitised text (`src/common/filters/error-text.ts`): Prisma errors are cut to the reason without the call arguments, raw query failures keep only the driver code (no SQL, no values), e-mail addresses, long numbers and tokens are masked, and stacks lose absolute home paths. The full unredacted error still goes to the server log only.
 - `GET /diagnostics/orders/:id/secure-file` (secure file) returns the stored file of an authorised caller instead of a made-up storage URL with an example key. Files are stored with the order (data URI), so `secureUrl` now holds that content; `expiresAt` is only a hint for clients about how long to keep it.
+
+## Refresh token cookie for the web app (additive)
+
+**What exists.** `POST /auth/login`, `POST /auth/refresh` and `POST /auth/logout` can also manage an HttpOnly refresh cookie `evuze_rt` (`Secure; HttpOnly; SameSite=None; Path=/api/auth`, lifetime = the refresh token's). It is set (login, refresh) or cleared (logout) only when the request's `Origin` is a configured web origin: `WEB_COOKIE_ORIGINS` (comma separated, exact `https://` origins, `http://localhost[:port]` allowed), else `FRONTEND_URL`. The wildcard vercel pattern never qualifies. The JSON body still returns `accessToken` and `refreshToken` exactly as before, and a request with no `Origin` (the mobile app) is unchanged: no cookie, bearer refresh token in the `Authorization` header.
+
+**CSRF design.** `SameSite=None` means the browser sends the cookie on cross-site requests, so `/auth/refresh` accepts the cookie only when all of these hold: no `Authorization` header (a bearer request never falls back to the cookie); `Origin` is exactly one of the web origins; and the request carries `X-Evuze-Client: web`. A cross-site form or image cannot set that header, and a cross-site script can only send it after a CORS preflight, which only the web origins pass. The cookie is HttpOnly (not readable by scripts), Secure, and limited to `/api/auth`, so it never travels with normal API calls. Each refresh rotates the token and the cookie; replaying an older token ends the session (existing behaviour). Logout needs the access token (bearer) as before.
+
+**CORS.** `Access-Control-Allow-Credentials: true` is now sent only to those exact web origins. Other allowed origins (localhost, `*.vercel.app` previews) still get CORS for bearer calls but no credentials, so a browser will not send or accept cookies for them. `X-Evuze-Client` is an allowed request header.
+
+**What the web app must change (later cut-over).**
+1. Call login/refresh/logout with `credentials: 'include'` (fetch) or `withCredentials: true` (axios).
+2. Refresh by `POST /api/auth/refresh` with header `X-Evuze-Client: web` and no `Authorization` header; take the new `accessToken` from the body. Keep the access token in memory, not in a JS-readable cookie.
+3. Stop storing the refresh token (ignore `refreshToken` in the body) once the cookie is in use; delete the old JS cookie/localStorage copy.
+4. Logout: call `POST /api/auth/logout` (bearer access token, `credentials: 'include'`) so the cookie is cleared.
+5. Make sure the web origin is listed in `FRONTEND_URL` or `WEB_COOKIE_ORIGINS` on the API, served over https. Browsers that block third-party cookies (Safari, some Chrome settings) will not keep a `SameSite=None` cookie when the web app and the API are on different sites; the cut-over is only safe when both share a registrable domain (for example `app.example.org` and `api.example.org`) or after testing the target browsers. Until then keep the bearer flow.
+
+Not covered: other routes that return tokens (registration, email verification, password change) do not set the cookie yet.

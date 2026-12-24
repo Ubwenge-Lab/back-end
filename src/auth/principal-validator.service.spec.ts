@@ -113,7 +113,10 @@ describe('principal validation (Daybreak H)', () => {
     } as unknown as ConfigService;
     const access = () => new JwtStrategy(config, validator);
     const refresh = () => new JwtRefreshStrategy(config, validator);
-    const req = { get: () => 'Bearer tok' } as any;
+    const req = {
+      get: () => 'Bearer tok',
+      headers: { authorization: 'Bearer tok' },
+    } as any;
 
     it('access token: valid while active, rejected after deactivation', async () => {
       await expect(access().validate({ sub: 'u1', tv: 0 })).resolves.toMatchObject(

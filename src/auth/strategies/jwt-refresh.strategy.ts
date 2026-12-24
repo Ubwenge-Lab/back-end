@@ -2,10 +2,11 @@
 
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
-import { ExtractJwt, Strategy, StrategyOptionsWithRequest } from 'passport-jwt';
+import { Strategy, StrategyOptionsWithRequest } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { PrincipalValidator } from '../principal-validator.service';
+import { extractRefreshToken } from '../refresh-cookie';
 
 @Injectable()
 export class JwtRefreshStrategy extends PassportStrategy(
@@ -20,17 +21,17 @@ export class JwtRefreshStrategy extends PassportStrategy(
     if (!secret) throw new Error('JWT_REFRESH_SECRET is not defined');
 
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      jwtFromRequest: (req: Request) => extractRefreshToken(req) ?? null,
       secretOrKey: secret,
       passReqToCallback: true,
     } as StrategyOptionsWithRequest);
   }
 
   async validate(req: Request, payload: any) {
-    const authHeader = req.get('Authorization');
-    if (!authHeader) throw new UnauthorizedException('No authorization header');
-
-    const refreshToken = authHeader.replace('Bearer', '').trim();
+    // Same token the strategy verified: the bearer token, or the web cookie
+    // (only when it passed the origin and custom header checks).
+    const refreshToken = extractRefreshToken(req);
+    if (!refreshToken) throw new UnauthorizedException('No refresh token');
 
     // Active user, active staff/branch, and matching tokenVersion (Daybreak H).
     const user = await this.principalValidator.validate(

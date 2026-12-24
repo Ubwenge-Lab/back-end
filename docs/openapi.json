@@ -5153,7 +5153,17 @@
     "/api/auth/refresh": {
       "post": {
         "operationId": "AuthController_refreshTokens",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Web app only: must be \"web\" when the refresh token is sent as the HttpOnly cookie instead of the Authorization header.",
+            "in": "header",
+            "name": "X-Evuze-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
