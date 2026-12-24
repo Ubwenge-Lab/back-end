@@ -222,6 +222,16 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
         isVerified: true,
       },
     });
+    // A technician is always hospital staff; diagnostics are scoped to that hospital.
+    await prisma.hospitalStaff.create({
+      data: {
+        userId: technicianUser.id,
+        hospitalId: hospital.id,
+        firstName: 'SmokeTest',
+        lastName: 'Technician',
+        department: 'Laboratory',
+      },
+    });
 
     // --- Patient ---
     patientUser = await prisma.user.create({
