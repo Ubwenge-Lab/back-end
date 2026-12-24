@@ -536,6 +536,7 @@ You must return a JSON object with this exact structure:
 
     let accessType = 'PATIENT_OWN';
     let doctorId: string | null = null;
+    let scopeHospitalId: string | null = null;
 
     // 2. Consent-Based HIPAA Privacy Guard
     if (userPayload.role === 'PATIENT') {
@@ -587,10 +588,35 @@ You must return a JSON object with this exact structure:
         }
         accessType = 'CONSENT_TOKEN';
       }
-    } else if (
-      userPayload.role === 'SUPER_ADMIN' ||
-      userPayload.role === 'HOSPITAL_ADMIN'
-    ) {
+    } else if (userPayload.role === 'SUPER_ADMIN') {
+      accessType = 'ADMIN';
+    } else if (userPayload.role === 'HOSPITAL_ADMIN') {
+      // A hospital admin sees only this patient's records at their own
+      // hospital, and only when the patient has a relationship with it.
+      const hospital = await this.prisma.hospital.findUnique({
+        where: { userId: userPayload.sub },
+        select: { id: true },
+      });
+      if (!hospital) {
+        throw new ForbiddenException('Hospital profile not found');
+      }
+      const rel = { patientId: patient.id, hospitalId: hospital.id };
+      const sel = { select: { id: true } };
+      const hits = await Promise.all([
+        this.prisma.hospitalPatientRegistration.findFirst({
+          where: rel,
+          ...sel,
+        }),
+        this.prisma.appointment.findFirst({ where: rel, ...sel }),
+        this.prisma.prescription.findFirst({ where: rel, ...sel }),
+        this.prisma.hospitalInvoice.findFirst({ where: rel, ...sel }),
+      ]);
+      if (!hits.some(Boolean)) {
+        throw new NotFoundException(
+          `Patient with MRN or ID "${mrn}" not found`,
+        );
+      }
+      scopeHospitalId = hospital.id;
       accessType = 'ADMIN';
     } else {
       throw new ForbiddenException(
@@ -613,6 +639,9 @@ You must return a JSON object with this exact structure:
     const limitNum = Math.max(1, parseInt(limit, 10) || 10);
     const skip = (pageNum - 1) * limitNum;
 
+    const rowScope = scopeHospitalId
+      ? { patientId: patient.id, hospitalId: scopeHospitalId }
+      : { patientId: patient.id };
     // 4. Parallel Query Aggregation
     const [
       appointments,
@@ -623,28 +652,28 @@ You must return a JSON object with this exact structure:
       totalInvoices,
     ] = await Promise.all([
       this.prisma.appointment.findMany({
-        where: { patientId: patient.id },
+        where: rowScope,
         include: { triageVitals: true },
         orderBy: { date: 'desc' },
         skip,
         take: limitNum,
       }),
       this.prisma.prescription.findMany({
-        where: { patientId: patient.id },
+        where: rowScope,
         include: { prescriptionMedications: true },
         orderBy: { createdAt: 'desc' },
         skip,
         take: limitNum,
       }),
       this.prisma.hospitalInvoice.findMany({
-        where: { patientId: patient.id },
+        where: rowScope,
         orderBy: { createdAt: 'desc' },
         skip,
         take: limitNum,
       }),
-      this.prisma.appointment.count({ where: { patientId: patient.id } }),
-      this.prisma.prescription.count({ where: { patientId: patient.id } }),
-      this.prisma.hospitalInvoice.count({ where: { patientId: patient.id } }),
+      this.prisma.appointment.count({ where: rowScope }),
+      this.prisma.prescription.count({ where: rowScope }),
+      this.prisma.hospitalInvoice.count({ where: rowScope }),
     ]);
 
     return {

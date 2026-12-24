@@ -194,23 +194,58 @@ export class HospitalsService {
     caller: { userId: string; role: string },
   ) {
     await this.assertHospitalScope(hospitalId, caller);
-    const patient = await this.prisma.patient.findFirst({
-      where: {
-        OR: [{ nationalId: identifier }, { phone: identifier }],
-      },
-      include: {
-        user: {
-          select: { email: true, isActive: true },
-        },
-      },
-    });
+    const needle = (identifier ?? '').trim();
+    const patient = needle
+      ? await this.prisma.patient.findFirst({
+          where: { OR: [{ nationalId: needle }, { phone: needle }] },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            dateOfBirth: true,
+            gender: true,
+            insuranceProvider: true,
+          },
+        })
+      : null;
 
-    if (!patient) {
-      throw new NotFoundException(
-        `Patient with identifier ${identifier} not found`,
-      );
-    }
-    return patient;
+    // Same answer for "no such patient" and an empty identifier.
+    if (!patient) throw new NotFoundException('Patient not found');
+
+    const related =
+      caller.role === 'SUPER_ADMIN' ||
+      caller.role === 'SYSTEM_ADMIN' ||
+      (await this.isPatientRelatedToHospital(patient.id, hospitalId));
+    if (related) return { ...patient, registered: true };
+
+    // No relationship with this hospital yet: only enough to confirm the
+    // identity at the desk (first name, last initial, masked phone) and the
+    // id needed to register them. No national id, address or insurance.
+    return {
+      id: patient.id,
+      firstName: patient.firstName,
+      lastName: patient.lastName ? `${patient.lastName.charAt(0)}.` : null,
+      phone: patient.phone ? `***${patient.phone.slice(-3)}` : null,
+      registered: false,
+    };
+  }
+
+  /** Registration, appointment, admission, prescription or invoice here. */
+  private async isPatientRelatedToHospital(
+    patientId: string,
+    hospitalId: string,
+  ): Promise<boolean> {
+    const where = { patientId, hospitalId };
+    const sel = { select: { id: true } };
+    const hits = await Promise.all([
+      this.prisma.hospitalPatientRegistration.findFirst({ where, ...sel }),
+      this.prisma.appointment.findFirst({ where, ...sel }),
+      this.prisma.inpatientAdmission.findFirst({ where, ...sel }),
+      this.prisma.prescription.findFirst({ where, ...sel }),
+      this.prisma.hospitalInvoice.findFirst({ where, ...sel }),
+    ]);
+    return hits.some(Boolean);
   }
 
   // Updated to use Nissi's Join Table (HospitalPatientRegistration)
