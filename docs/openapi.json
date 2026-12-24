@@ -2210,6 +2210,18 @@
         ],
         "type": "object"
       },
+      "RegisterExistingPatientDto": {
+        "properties": {
+          "patientId": {
+            "description": "Patient UUID returned by the search",
+            "type": "string"
+          }
+        },
+        "required": [
+          "patientId"
+        ],
+        "type": "object"
+      },
       "RegisterHospitalDto": {
         "properties": {
           "address": {
@@ -2631,6 +2643,19 @@
         "required": [
           "month",
           "revenue"
+        ],
+        "type": "object"
+      },
+      "SearchPatientDto": {
+        "properties": {
+          "identifier": {
+            "description": "National ID or phone number (exact match)",
+            "example": "0788000000",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identifier"
         ],
         "type": "object"
       },
@@ -7749,6 +7774,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterExistingPatientDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "description": ""
@@ -7778,6 +7813,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchPatientDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "description": ""

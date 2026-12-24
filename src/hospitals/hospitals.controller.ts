@@ -1,4 +1,8 @@
 import {
+  SearchPatientDto,
+  RegisterExistingPatientDto,
+} from './dto/patient-lookup.dto';
+import {
   Controller,
   Get,
   Post,
@@ -172,10 +176,10 @@ export class HospitalsController {
   })
   async searchPatient(
     @Param('id') hospitalId: string,
-    @Body('identifier') identifier: string,
+    @Body() dto: SearchPatientDto,
     @Req() req: any,
   ) {
-    return this.hospitalsService.searchPatient(hospitalId, identifier, {
+    return this.hospitalsService.searchPatient(hospitalId, dto.identifier, {
       userId: req.user.sub,
       role: req.user.role,
     });
@@ -188,13 +192,17 @@ export class HospitalsController {
   })
   async registerPatient(
     @Param('id') hospitalId: string,
-    @Body('patientId') patientId: string,
+    @Body() dto: RegisterExistingPatientDto,
     @Req() req: any,
   ) {
-    return this.hospitalsService.linkPatientToHospital(hospitalId, patientId, {
-      userId: req.user.sub,
-      role: req.user.role,
-    });
+    return this.hospitalsService.linkPatientToHospital(
+      hospitalId,
+      dto.patientId,
+      {
+        userId: req.user.sub,
+        role: req.user.role,
+      },
+    );
   }
 
   @Get(':id/invoices')
