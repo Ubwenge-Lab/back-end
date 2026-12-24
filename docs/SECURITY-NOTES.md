@@ -106,3 +106,10 @@ The JWT guard is applied per controller/handler (it is not a global guard), so "
 | `GET /auth/crash` | Sentry test. Returns 404 unless `ENABLE_SENTRY_TEST_ROUTE=true` (it used to throw for anyone, letting anyone flood Sentry) | global |
 
 Rules for public responses: use `select` allow-lists, never `include: true` or a whole Prisma row. Never return licence numbers/documents, manager or owner emails, temp-password hashes/expiry, owner user ids, cost or supplier data, batch/expiry, or exact stock to anonymous callers. `medications.public-response.spec.ts` deep-scans the responses for keys matching `/password|hash|token|secret|license|email/i`.
+
+## Request body and upload limits
+
+- JSON and form bodies are limited to `BODY_LIMIT_DEFAULT` (default 1 MB). Only routes whose body carries a base64 document get `BODY_LIMIT_LARGE` (default 15 MB): pharmacy and hospital registration, `PUT /auth/branch/upload-license`, `/pharmacies/*`, `/medications/*`, `POST /leave/request`. The list is in `src/common/body-limits.ts`; add a route there only if it really takes a document in JSON.
+- Too-large and malformed bodies get the standard JSON error (413 / 400), not an HTML page.
+- Multipart routes set the cap in multer (single file, size and type allow-list, bounded field count): `/upload/prescription` and `/upload/license` 10 MB (PDF, JPEG, PNG), `/upload/medication-image` 5 MB (images), `/upload/diagnostic-result` 20 MB, `/lab-results/upload` 10 MB, scans 8 MB, verification documents per `maxFileBytes()`. Oversize is 413 and disallowed type 400, before the handler runs.
+- Not done here: sniffing the file bytes on `/upload/*` (the type is still the client-declared one there), and moving stored documents out of the database (see the audit, F-12).

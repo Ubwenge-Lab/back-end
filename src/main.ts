@@ -12,7 +12,7 @@ import { SwaggerModule } from '@nestjs/swagger';
 import { buildOpenApiConfig } from './openapi/openapi-config';
 import helmet from 'helmet';
 import compression from 'compression';
-import { json, urlencoded, type Request } from 'express';
+import { createBodyParsers, bodyParserErrorHandler } from './common/body-limits';
 import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
 import { AppModule } from './app.module';
 import { NestExpressApplication } from '@nestjs/platform-express';
@@ -34,22 +34,11 @@ async function bootstrap() {
   // Tell Express to trust the proxy (important for secure cookies when behind a proxy like Render)
   app.set('trust proxy', 1);
 
-  // Increase payload size limit to 50MB for file uploads (RDB certificates, licenses)
-  app.use(
-    json({
-      limit: '50mb',
-      verify: (request: Request & { rawBody?: Buffer }, _response, buffer) => {
-        if (
-          request.originalUrl?.includes(
-            '/prescriptions/webhook/external-fulfillment',
-          )
-        ) {
-          request.rawBody = Buffer.from(buffer);
-        }
-      },
-    }),
-  );
-  app.use(urlencoded({ extended: true, limit: '50mb' }));
+  // Small JSON/form bodies by default; the few routes that carry a base64
+  // document get a larger limit (see common/body-limits.ts). Parser errors
+  // (too large, malformed) are answered as JSON like every other error.
+  app.use(...createBodyParsers());
+  app.use(bodyParserErrorHandler);
 
   // Security (Upgrade HTTP header Hardening)
   app.use(
