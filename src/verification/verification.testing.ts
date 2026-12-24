@@ -1,10 +1,12 @@
 import { VerificationService } from './verification.service';
+import { VerificationReviewService } from './verification-review.service';
 import { InMemoryDocumentStorage } from './storage/in-memory-document-storage';
 
 type Row = Record<string, any>;
 const eq = (r: Row, w: Row = {}) =>
   Object.entries(w).every(([k, c]) => {
     if (c && typeof c === 'object' && !(c instanceof Date) && 'in' in c) return c.in.includes(r[k]);
+    if (c && typeof c === 'object' && !(c instanceof Date) && 'lte' in c) return r[k] != null && r[k] <= c.lte;
     return r[k] === c;
   });
 export function table(rows: Row[] = [], autoId = false) {
@@ -13,10 +15,25 @@ export function table(rows: Row[] = [], autoId = false) {
     rows,
     findFirst: async (a: any = {}) => rows.find((r) => eq(r, a.where)) ?? null,
     findUnique: async (a: any) => rows.find((r) => eq(r, a.where)) ?? null,
-    findMany: async (a: any = {}) => rows.filter((r) => eq(r, a.where)),
+    findMany: async (a: any = {}) => {
+      let out = rows.filter((r) => eq(r, a.where));
+      if (a.orderBy) {
+        out = [...out].sort(
+          (x, y) =>
+            (x.createdAt?.getTime?.() ?? 0) - (y.createdAt?.getTime?.() ?? 0) || String(x.id).localeCompare(String(y.id)),
+        );
+      }
+      if (a.cursor) out = out.slice(out.findIndex((r) => r.id === a.cursor.id) + 1 - (a.skip ? 0 : 1));
+      return a.take ? out.slice(0, a.take) : out;
+    },
+    updateMany: async (a: any) => {
+      const hit = rows.filter((x) => eq(x, a.where));
+      hit.forEach((h) => Object.assign(h, a.data));
+      return { count: hit.length };
+    },
     count: async (a: any = {}) => rows.filter((r) => eq(r, a.where)).length,
     create: async (a: any) => {
-      const row = { id: autoId ? `gen-${++n}` : undefined, createdAt: new Date(), reviewedAt: null, rejectionReason: null, ...a.data };
+      const row = { id: autoId ? `gen-${++n}` : undefined, createdAt: new Date(Date.now() + n), reviewedAt: null, rejectionReason: null, ...a.data };
       rows.push(row);
       return row;
     },
@@ -64,5 +81,7 @@ export function setup(opts: { configured?: boolean } = {}) {
   const storage = new InMemoryDocumentStorage(opts.configured ?? true);
   const audit: any = { log: jest.fn().mockResolvedValue(undefined) };
   const svc = new VerificationService(prisma, storage, audit);
-  return { svc, prisma, storage, audit, docs, pharmacies, branches };
+  const notifications: any = { create: jest.fn().mockResolvedValue(null) };
+  const review = new VerificationReviewService(prisma, svc, audit, notifications);
+  return { svc, review, notifications, prisma, storage, audit, docs, pharmacies, hospitals, branches };
 }

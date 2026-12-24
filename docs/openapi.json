@@ -1,6 +1,23 @@
 {
   "components": {
     "schemas": {
+      "AcceptDocumentDto": {
+        "properties": {
+          "expiresAt": {
+            "description": "Expiry date (ISO 8601) read from the document; must be in the future",
+            "type": "string"
+          },
+          "issuer": {
+            "description": "Correct the issuer if the applicant entered it wrongly (max 200)",
+            "type": "string"
+          },
+          "referenceNumber": {
+            "description": "Correct the reference number (max 100)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ActivateHospitalStaffDto": {
         "properties": {
           "confirmPassword": {
@@ -94,6 +111,15 @@
       "ApprovePharmacyDto": {
         "properties": {
           "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ApproveSubjectDto": {
+        "properties": {
+          "note": {
+            "description": "Internal note (max 500)",
             "type": "string"
           }
         },
@@ -2390,6 +2416,18 @@
         ],
         "type": "object"
       },
+      "RejectDocumentDto": {
+        "properties": {
+          "reason": {
+            "description": "Why the document is rejected (shown to the applicant, max 500)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
       "RejectLabOrderDto": {
         "properties": {
           "reason": {
@@ -2417,6 +2455,18 @@
       "RejectPharmacyDto": {
         "properties": {
           "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "RejectSubjectDto": {
+        "properties": {
+          "reason": {
+            "description": "Why the application is rejected (max 500)",
             "type": "string"
           }
         },
@@ -14074,6 +14124,320 @@
           }
         ],
         "summary": "Update global platform settings",
+        "tags": [
+          "Super Admin"
+        ]
+      }
+    },
+    "/api/super-admin/verification/documents": {
+      "get": {
+        "operationId": "VerificationReviewController_queue",
+        "parameters": [
+          {
+            "description": "PENDING_REVIEW (default), ACCEPTED, REJECTED, EXPIRED or ALL",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subjectType",
+            "required": false,
+            "schema": {
+              "enum": [
+                "PHARMACY",
+                "HOSPITAL",
+                "BRANCH"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max rows (default 100, max 200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Verification review queue (oldest first). Body is a plain array; X-Total-Count and X-Next-Cursor headers describe paging",
+        "tags": [
+          "Super Admin"
+        ]
+      }
+    },
+    "/api/super-admin/verification/documents/{docId}/accept": {
+      "post": {
+        "operationId": "VerificationReviewController_accept",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "docId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptDocumentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Accept a document (optional expiresAt, issuer, referenceNumber corrections)",
+        "tags": [
+          "Super Admin"
+        ]
+      }
+    },
+    "/api/super-admin/verification/documents/{docId}/open": {
+      "post": {
+        "operationId": "VerificationReviewController_open",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "docId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get a short-lived (default 5 minutes) signed URL for one document. Audited. Never cache or log the URL",
+        "tags": [
+          "Super Admin"
+        ]
+      }
+    },
+    "/api/super-admin/verification/documents/{docId}/reject": {
+      "post": {
+        "operationId": "VerificationReviewController_reject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "docId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectDocumentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reject a document with a reason (shown to the applicant)",
+        "tags": [
+          "Super Admin"
+        ]
+      }
+    },
+    "/api/super-admin/verification/subjects/{subjectType}/{subjectId}": {
+      "get": {
+        "operationId": "VerificationReviewController_subject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subjectType",
+            "required": true,
+            "schema": {
+              "enum": [
+                "PHARMACY",
+                "HOSPITAL",
+                "BRANCH"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "subjectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Checklist and all documents of one pharmacy, hospital or branch",
+        "tags": [
+          "Super Admin"
+        ]
+      }
+    },
+    "/api/super-admin/verification/subjects/{subjectType}/{subjectId}/approve": {
+      "post": {
+        "operationId": "VerificationReviewController_approve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subjectType",
+            "required": true,
+            "schema": {
+              "enum": [
+                "PHARMACY",
+                "HOSPITAL",
+                "BRANCH"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "subjectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveSubjectDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Approve a pharmacy, hospital or branch (the operating status). With ENFORCE_VERIFICATION_DOCS=true a new approval needs verificationStatus VERIFIED, otherwise 409",
+        "tags": [
+          "Super Admin"
+        ]
+      }
+    },
+    "/api/super-admin/verification/subjects/{subjectType}/{subjectId}/reject": {
+      "post": {
+        "operationId": "VerificationReviewController_rejectSubject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subjectType",
+            "required": true,
+            "schema": {
+              "enum": [
+                "PHARMACY",
+                "HOSPITAL",
+                "BRANCH"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "subjectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectSubjectDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reject a pharmacy, hospital or branch with a reason",
         "tags": [
           "Super Admin"
         ]
