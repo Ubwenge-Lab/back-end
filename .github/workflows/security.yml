@@ -38,6 +38,8 @@ jobs:
           sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
           gitleaks version
 
+      # Blocking. Scoped to the change (PR range, or the pushed commit), not the whole history:
+      # old history findings are tracked separately and a rewrite is an owner decision.
       - name: Run Gitleaks Secret Audit
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -45,7 +47,7 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
             git fetch origin "$BASE_REF":"$BASE_REF" || true
-            gitleaks detect --log-opts="$BASE_REF..HEAD" --verbose --redact || true
+            gitleaks detect --log-opts="$BASE_REF..HEAD" --verbose --redact
           else
-            gitleaks detect --log-opts="HEAD~1..HEAD" --verbose --redact || true
+            gitleaks detect --log-opts="HEAD~1..HEAD" --verbose --redact
           fi
