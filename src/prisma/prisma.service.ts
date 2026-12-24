@@ -1,9 +1,17 @@
 // backend/src/prisma/prisma.service.ts
 
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 
-import { auditEncryptionExtension, createAuditEncryptionExtension } from './prisma.extension';
+import {
+  auditEncryptionExtension,
+  createAuditEncryptionExtension,
+} from './prisma.extension';
 import { createReadReplicaRouter } from './read-replica.router';
 
 const logger = new Logger('PrismaService');
@@ -31,7 +39,10 @@ export class PrismaService
     if (replicaUrl) {
       this.replicaClient = new PrismaClient({
         datasources: { db: { url: replicaUrl } },
-        log: process.env.NODE_ENV === 'production' ? ['error', 'warn'] : ['error', 'warn'],
+        log:
+          process.env.NODE_ENV === 'production'
+            ? ['error', 'warn']
+            : ['error', 'warn'],
       });
       // Audit-log writes must always land on the primary — the replica is a
       // read-only standby and would reject the write.
@@ -54,16 +65,18 @@ export class PrismaService
 
   async onModuleInit() {
     await this.$connect();
-    console.log('✅ Database connected');
+    logger.log('Database connected');
 
     if (this.replicaClient) {
       try {
         await this.replicaClient.$connect();
-        logger.log('✅ Read-replica connected');
+        logger.log('Read-replica connected');
       } catch (err) {
         // Don't block app startup on the replica — read calls fall back to
         // primary automatically until it comes back.
-        logger.warn(`Read-replica unreachable at startup, will retry per-query: ${(err as Error).message}`);
+        logger.warn(
+          `Read-replica unreachable at startup, will retry per-query: ${(err as Error).message}`,
+        );
       }
     }
   }

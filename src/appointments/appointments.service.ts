@@ -7,6 +7,7 @@ import {
   ForbiddenException,
   BadRequestException,
   UnprocessableEntityException,
+  Logger,
 } from '@nestjs/common';
 import {
   IDEMPOTENCY_KEY_MISMATCH_MESSAGE,
@@ -31,6 +32,7 @@ import { TriageVitalsDto } from './dto/triage-vitals.dto';
 
 @Injectable()
 export class AppointmentsService {
+  private readonly logger = new Logger(AppointmentsService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
@@ -1078,8 +1080,8 @@ export class AppointmentsService {
             telemedicineDuration: currentDuration + durationSeconds,
           },
         });
-        console.log(
-          `⏱️ Doctor active call duration incremented by ${durationSeconds} seconds for appointment ${id}`,
+        this.logger.debug(
+          `Doctor active call duration incremented by ${durationSeconds} seconds for appointment ${id}`,
         );
       }
     }
@@ -1097,7 +1099,9 @@ export class AppointmentsService {
  * Patients see which doctor they booked, not the doctor's licence number, phone or
  * signature. Staff responses keep the full doctor row.
  */
-export function withoutDoctorPrivate<T extends { doctor?: any }>(appointment: T): T {
+export function withoutDoctorPrivate<T extends { doctor?: any }>(
+  appointment: T,
+): T {
   if (!appointment.doctor) return appointment;
   const { licenseNumber, phone, signatureUrl, ...doctor } = appointment.doctor;
   void licenseNumber;

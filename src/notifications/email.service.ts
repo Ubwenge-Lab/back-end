@@ -1,29 +1,34 @@
 // backend/src/notifications/email.service.ts
 
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
 import { generateIcsString } from '../utils/ics.util';
 
 @Injectable()
 export class EmailService {
+  private readonly logger = new Logger(EmailService.name);
   private resend: Resend | null = null;
 
   constructor(private configService: ConfigService) {
     const apiKey = this.configService.get<string>('RESEND_API_KEY');
 
     if (!apiKey) {
-      console.warn('  RESEND_API_KEY is not set - emails will not be sent');
+      this.logger.warn('RESEND_API_KEY is not set - emails will not be sent');
       return;
     }
 
     this.resend = new Resend(apiKey);
-    console.log(' Resend initialized');
+    this.logger.log('Resend initialized');
   }
 
   async sendCustomEmail(to: string, subject: string, message: string) {
     if (!this.resend) {
-      console.log(`[DEV MODE] Email to ${to}: ${subject} - ${message}`);
+      this.logger.debug(`Email skipped (not configured): ${subject}`);
       return;
     }
     try {
@@ -34,7 +39,7 @@ export class EmailService {
         html: this.baseTemplate(`<p>${message}</p>`),
       });
     } catch (error) {
-      console.error(`Failed to send email to ${to}`, error);
+      this.logger.error(`Failed to send email to ${to}`, error);
     }
   }
 
@@ -90,7 +95,7 @@ export class EmailService {
 
   async sendVerificationEmail(email: string, code: string) {
     if (!this.resend) {
-      console.warn(' Resend not configured - skipping email');
+      this.logger.debug('Email skipped: Resend not configured');
       return;
     }
 
@@ -120,9 +125,9 @@ export class EmailService {
         subject: ' Verify Your Evuze Account',
         html,
       });
-      console.log(` Verification email sent to ${email}`);
+      this.logger.debug(` Verification email sent to ${email}`);
     } catch (error) {
-      console.error(' Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send verification email',
@@ -137,7 +142,7 @@ export class EmailService {
 
   async sendPasswordResetEmail(email: string, resetCode: string) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping email');
+      this.logger.debug('Email skipped: Resend not configured');
       return;
     }
 
@@ -167,9 +172,9 @@ export class EmailService {
         subject: '🔑 Reset Your Evuze Password',
         html,
       });
-      console.log(`✅ Password reset email sent to ${email}`);
+      this.logger.debug(`Password reset email sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send password reset email',
@@ -190,7 +195,7 @@ export class EmailService {
     message: string;
   }) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping email');
+      this.logger.debug('Email skipped: Resend not configured');
       return;
     }
 
@@ -239,9 +244,9 @@ export class EmailService {
         subject: `📦 Order #${data.orderNumber} — ${data.status}`,
         html,
       });
-      console.log(`✅ Order notification sent to ${data.email}`);
+      this.logger.debug(`Order notification sent to ${data.email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 
@@ -277,14 +282,15 @@ export class EmailService {
          <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;text-align:center;">
            Your pharmacy application for <strong>${pharmacyName}</strong> could not be approved at this time.
          </p>
-         ${reason
-          ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
+         ${
+           reason
+             ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
            <tr><td style="background:#fff5f5;border-left:4px solid #ef4444;border-radius:0 8px 8px 0;padding:16px 20px;">
              <p style="margin:0 0 4px;color:#dc2626;font-size:12px;font-weight:700;text-transform:uppercase;">Reason</p>
              <p style="margin:0;color:#555;font-size:14px;">${reason}</p>
            </td></tr></table>`
-          : ''
-        }
+             : ''
+         }
          <a href="${this.configService.get('FRONTEND_URL')}/login"
             style="display:block;text-align:center;padding:14px 24px;background:linear-gradient(135deg,#0a1628 0%,#0d9488 100%);color:#fff;text-decoration:none;border-radius:8px;font-size:15px;font-weight:600;margin:0 0 24px;">
            Update Application →
@@ -300,9 +306,9 @@ export class EmailService {
           : '⚠️ Pharmacy Application Update — Evuze',
         html,
       });
-      console.log(`✅ Pharmacy approval email sent to ${email}`);
+      this.logger.debug(`Pharmacy approval email sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 
@@ -332,14 +338,15 @@ export class EmailService {
          <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
            Your profile update for <strong>${pharmacyName}</strong> requires changes before it can go live.
          </p>
-         ${reason
-          ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
+         ${
+           reason
+             ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
            <tr><td style="background:#fff5f5;border-left:4px solid #ef4444;border-radius:0 8px 8px 0;padding:16px 20px;">
              <p style="margin:0 0 4px;color:#dc2626;font-size:12px;font-weight:700;text-transform:uppercase;">Reason</p>
              <p style="margin:0;color:#555;font-size:14px;">${reason}</p>
            </td></tr></table>`
-          : ''
-        }
+             : ''
+         }
          <a href="${this.configService.get('FRONTEND_URL')}/pharmacy/profile"
             style="display:block;text-align:center;padding:14px 24px;background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);color:#fff;text-decoration:none;border-radius:8px;font-size:15px;font-weight:600;margin:0 0 24px;">
            Update Your Profile →
@@ -355,9 +362,9 @@ export class EmailService {
           : '⚠️ Profile Update Needs Revision — Evuze',
         html,
       });
-      console.log(`✅ Pharmacy update notification sent to ${email}`);
+      this.logger.debug(`Pharmacy update notification sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 
@@ -371,15 +378,11 @@ export class EmailService {
     pharmacyName: string,
   ) {
     if (!this.resend) {
-      console.warn('Resend not configured - skipping email');
+      this.logger.debug('Email skipped: Resend not configured');
       return;
     }
 
     const loginUrl = `${this.configService.get('FRONTEND_URL')}/login`;
-    console.log('==========================================');
-    console.log(`📧 EMAILING BRANCH MANAGER: ${email}`);
-    console.log(`🔑 TEMP PASSWORD: ${tempPassword}`);
-    console.log('==========================================');
 
     const html = this.baseTemplate(`
       <h2 style="margin:0 0 8px;color:#1a1a2e;font-size:22px;">Branch Manager Account Created 🏪</h2>
@@ -421,9 +424,9 @@ export class EmailService {
         subject: `🏪 Branch Manager Account — ${pharmacyName}`,
         html,
       });
-      console.log(`Branch credentials email sent to ${email}`);
+      this.logger.debug(`Branch credentials email sent to ${email}`);
     } catch (error) {
-      console.error('Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 
@@ -453,14 +456,15 @@ export class EmailService {
          <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
            The branch application for <strong>${branchName}</strong> requires attention.
          </p>
-         ${reason
-          ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
+         ${
+           reason
+             ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
            <tr><td style="background:#fff5f5;border-left:4px solid #ef4444;border-radius:0 8px 8px 0;padding:16px 20px;">
              <p style="margin:0 0 4px;color:#dc2626;font-size:12px;font-weight:700;text-transform:uppercase;">Reason</p>
              <p style="margin:0;color:#555;font-size:14px;">${reason}</p>
            </td></tr></table>`
-          : ''
-        }
+             : ''
+         }
          <p style="margin:0;color:#999;font-size:13px;">Please review and address the issues above.</p>`,
     );
 
@@ -474,7 +478,7 @@ export class EmailService {
         html,
       });
     } catch (error) {
-      console.error('Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 
@@ -490,7 +494,7 @@ export class EmailService {
     role: string,
   ) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping email');
+      this.logger.debug('Email skipped: Resend not configured');
       return;
     }
 
@@ -501,12 +505,6 @@ export class EmailService {
       BRANCH_MANAGER: '🏪',
     };
     const emoji = roleEmojis[role.toUpperCase()] || '👤';
-
-    console.log('==========================================');
-    console.log(`📧 EMAILING STAFF MEMBER: ${email}`);
-    console.log(`👤 ROLE: ${role}`);
-    console.log(`🔑 TEMP PASSWORD: ${tempPassword}`);
-    console.log('==========================================');
 
     const html = this.baseTemplate(`
       <h2 style="margin:0 0 8px;color:#1a1a2e;font-size:22px;">Welcome to ${pharmacyName}! ${emoji}</h2>
@@ -567,9 +565,9 @@ export class EmailService {
         subject: `${emoji} Your Staff Account — ${pharmacyName}`,
         html,
       });
-      console.log(`✅ Staff credentials email sent to ${email}`);
+      this.logger.debug(`Staff credentials email sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send staff credentials email',
@@ -601,16 +599,8 @@ export class EmailService {
     const label = roleLabels[role.toUpperCase()] ?? role;
     const emoji = roleEmojis[role.toUpperCase()] ?? '🏥';
 
-    console.log('==========================================');
-    console.log(`📧 HOSPITAL STAFF CREDENTIALS`);
-    console.log(`👤 Email:    ${email}`);
-    console.log(`🏥 Hospital: ${hospitalName}`);
-    console.log(`💼 Role:     ${label}`);
-    console.log(`🔑 Password: ${tempPassword}`);
-    console.log('==========================================');
-
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - credentials logged above only');
+      this.logger.debug('Email skipped: Resend not configured');
       return;
     }
 
@@ -665,9 +655,9 @@ export class EmailService {
         subject: `${emoji} Your ${label} Account — ${hospitalName}`,
         html,
       });
-      console.log(`✅ Hospital staff credentials email sent to ${email}`);
+      this.logger.debug(`Hospital staff credentials email sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send credentials email',
@@ -770,15 +760,16 @@ export class EmailService {
         </tr>
       </table>
 
-      ${isOnline
-        ? `
+      ${
+        isOnline
+          ? `
         <div style="text-align:center;margin:30px 0;">
           <a href="${roomLink}" style="background-color:#0d9488;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:8px;font-weight:bold;display:inline-block;box-shadow:0 4px 6px rgba(13,148,136,0.2);">
             Join Telemedicine Consultation
           </a>
         </div>
         `
-        : ''
+          : ''
       }
 
       <p style="margin:0;color:#bbb;font-size:12px;text-align:center;line-height:1.6;">
@@ -786,21 +777,8 @@ export class EmailService {
       </p>
     `);
 
-    console.log('==========================================');
-    console.log(`📅 APPOINTMENT CONFIRMED (${data.role})`);
-    console.log(`👤 Recipient: ${data.recipientName} (${data.email})`);
-    console.log(`🩺 Doctor:    ${data.doctorName}`);
-    console.log(`👤 Patient:   ${data.patientName}`);
-    console.log(`🏥 Hospital:  ${data.hospitalName}`);
-    console.log(`🕐 When:      ${dateStr} at ${timeStr}`);
-    console.log(`📋 Reason:    ${data.reason}`);
-    console.log(`🔗 Type:      ${data.appointmentType}`);
-    console.log('==========================================');
-
     if (!this.resend) {
-      console.warn(
-        '⚠️  Resend not configured - confirmation logged above only',
-      );
+      this.logger.debug('Email skipped: Resend not configured');
       return;
     }
 
@@ -829,9 +807,9 @@ export class EmailService {
         html,
         ...(attachments.length > 0 && { attachments }),
       });
-      console.log(`✅ Appointment confirmation sent to ${data.email}`);
+      this.logger.debug(`Appointment confirmation sent to ${data.email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 
@@ -851,7 +829,7 @@ export class EmailService {
     prescriptionPdfBuffer: Buffer | null;
   }) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping invoice PDF email');
+      this.logger.debug('Email skipped: Resend not configured');
       return;
     }
 
@@ -936,9 +914,9 @@ export class EmailService {
         html,
         attachments,
       });
-      console.log(`✅ Invoice PDF email sent to ${data.to}`);
+      this.logger.debug(`Invoice PDF email sent to ${data.to}`);
     } catch (error) {
-      console.error('❌ Resend error sending invoice PDF:', error.message);
+      this.logger.error('Resend error sending invoice PDF:', error.message);
     }
   }
 
@@ -985,9 +963,11 @@ export class EmailService {
         subject: `[Super Admin] ${title}`,
         html,
       });
-      console.log(`✅ Super Admin alert sent to ${superAdminEmail}: ${title}`);
+      this.logger.debug(
+        `Super Admin alert sent to ${superAdminEmail}: ${title}`,
+      );
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 
@@ -1018,9 +998,9 @@ export class EmailService {
         subject: `⚠️ Low Stock Alert: ${itemName}`,
         html,
       });
-      console.log(`✅ Stock alert email sent to ${email} for ${itemName}`);
+      this.logger.debug(`Stock alert email sent to ${email} for ${itemName}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 
@@ -1052,9 +1032,9 @@ export class EmailService {
         subject: `⏳ Expiry Warning (${daysLeft} days): ${itemName}`,
         html,
       });
-      console.log(`✅ Expiry alert email sent to ${email} for ${itemName}`);
+      this.logger.debug(`Expiry alert email sent to ${email} for ${itemName}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
     }
   }
 }

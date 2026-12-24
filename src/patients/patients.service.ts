@@ -34,9 +34,8 @@ export class PatientsService {
   async symptomCheck(symptoms: string) {
     const apiKey = this.configService.get<string>('GEMINI_API_KEY');
     if (!apiKey) {
-      console.warn(
-        '⚠️ GEMINI_API_KEY not set - falling back to keyword matrix',
-      );
+      // Gemini is optional; the keyword matrix is the normal path. Stay quiet.
+      this.logger.debug('Symptom check: keyword matrix (no Gemini key)');
       return getLocalSymptomFallback(symptoms);
     }
 
@@ -79,7 +78,9 @@ You must return a JSON object with this exact structure:
       }
       throw new Error('Invalid JSON structure returned from Gemini');
     } catch (error: any) {
-      console.error('Gemini symptom check failed, falling back:', error);
+      this.logger.warn(
+        `Gemini symptom check failed, using keyword matrix: ${error?.message ?? error}`,
+      );
       return getLocalSymptomFallback(symptoms);
     }
   }

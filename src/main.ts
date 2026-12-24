@@ -111,19 +111,13 @@ async function bootstrap() {
   const port = process.env.PORT || 4000;
   await app.listen(port);
 
-  logger.log(
-    `🏥 E-Vuze Pharmacy API is running on http://localhost:${port}`,
-    'Bootstrap',
-  );
-  logger.log(
-    `📚 API Docs available at http://localhost:${port}/api/docs`,
-    'Bootstrap',
-  );
+  logger.log(`E-Vuze API listening on port ${port}`, 'Bootstrap');
+  logger.debug?.(`API docs at /api/docs`, 'Bootstrap');
 }
 
 bootstrap().catch((err) => {
   // Winston not available if bootstrap failed — fall back to stderr
 
-  console.error('❌ Failed to start application:', err);
+  console.error('Failed to start application:', err);
   process.exit(1);
 });
