@@ -17,6 +17,7 @@ import {
   ApiConsumes,
   ApiBearerAuth,
 } from '@nestjs/swagger';
+import { uploadOptions } from '../common/upload-options';
 import { UploadService } from './upload.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -32,6 +33,11 @@ type MulterFile = {
   buffer: Buffer;
 };
 
+const MB = 1024 * 1024;
+const DOC_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'] as const;
+const IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'] as const;
+const DIAG_TYPES = [...DOC_TYPES, 'application/dicom', 'application/octet-stream', 'image/x-dicom'] as const;
+
 @ApiTags('Upload')
 @Controller('upload')
 @UseGuards(JwtAuthGuard)
@@ -42,7 +48,7 @@ export class UploadController {
   @Post('prescription')
   @ApiOperation({ summary: 'Upload prescription — stored as base64 in DB' })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', uploadOptions({ maxBytes: 10 * MB, allowedTypes: DOC_TYPES })))
   async uploadPrescription(@UploadedFile() file: MulterFile) {
     if (!file) throw new BadRequestException('No file uploaded');
     return this.uploadService.uploadPrescription(file);
@@ -54,7 +60,7 @@ export class UploadController {
     summary: 'Upload pharmacy/branch license — stored as base64 in DB',
   })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', uploadOptions({ maxBytes: 10 * MB, allowedTypes: DOC_TYPES })))
   async uploadLicense(@UploadedFile() file: MulterFile) {
     if (!file) throw new BadRequestException('No file uploaded');
     return this.uploadService.uploadLicense(file);
@@ -66,7 +72,7 @@ export class UploadController {
   @Post('medication-image')
   @ApiOperation({ summary: 'Upload medication image — stored as base64 in DB' })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', uploadOptions({ maxBytes: 5 * MB, allowedTypes: IMAGE_TYPES })))
   async uploadMedicationImage(@UploadedFile() file: MulterFile) {
     if (!file) throw new BadRequestException('No file uploaded');
     return this.uploadService.uploadMedicationImage(file);
@@ -82,7 +88,7 @@ export class UploadController {
     summary: 'Upload laboratory or radiology diagnostic result (PDF, DICOM, images) up to 20MB',
   })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', uploadOptions({ maxBytes: 20 * MB, allowedTypes: DIAG_TYPES })))
   async uploadDiagnosticResult(@UploadedFile() file: MulterFile) {
     if (!file) throw new BadRequestException('No file uploaded');
     return this.uploadService.uploadDiagnosticResult(file);
