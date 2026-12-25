@@ -380,6 +380,7 @@ describe('PrescriptionRequestsService doctor-issued presentation (additive)', ()
       matchedMedicationId: null,
       available: true,
       instructions: '1 capsule, 3 times daily, for 7 days',
+      schedule: { timesPerDay: 3, days: 7 },
       dispenseStatus: 'HOSPITAL_DISPENSED',
       isHospitalMed: true,
       pharmacyId: null,

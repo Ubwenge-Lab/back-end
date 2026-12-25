@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { parseSchedule } from './prescription-schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { PatientsService } from '../patients/patients.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -108,6 +109,8 @@ function presentLine(l: PrescriptionLineRow) {
     // Doctor's own text when stored, else derived "<dosage>, <frequency>, for <duration>".
     instructions:
       l.instructions?.trim() || (parts.length ? parts.join(', ') : null),
+    // Additive hint for on-device reminders: numbers only when the free text is clear, else null.
+    schedule: parseSchedule(l.frequency, l.duration),
     dispenseStatus: l.dispenseStatus ?? 'PENDING',
     isHospitalMed: l.isHospitalMed ?? false,
     pharmacyId: l.pharmacyId ?? null,
