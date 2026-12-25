@@ -9,7 +9,8 @@ import {
 import { RegisterDeviceDto } from './dto/register-device.dto';
 
 // Fake tokens are generated at test time (no key-like literals in the repo).
-const fakeToken = () => `t${randomBytes(24).toString('hex')}:${randomBytes(8).toString('hex')}`;
+const fakeToken = () =>
+  `t${randomBytes(24).toString('hex')}:${randomBytes(8).toString('hex')}`;
 
 function fakePrisma() {
   const rows: any[] = [];
@@ -76,11 +77,15 @@ describe('DeviceTokensService', () => {
     const svc = new DeviceTokensService(p as any);
     const t = fakeToken();
     await svc.register('owner', dto(t));
-    await expect(svc.remove('attacker', t)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.remove('attacker', t)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
     expect(p.rows).toHaveLength(1);
     await expect(svc.remove('owner', t)).resolves.toEqual({ removed: true });
     expect(p.rows).toHaveLength(0);
-    await expect(svc.remove('owner', t)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.remove('owner', t)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 
   it('keeps at most MAX_DEVICES_PER_USER tokens per user', async () => {
@@ -99,14 +104,19 @@ describe('DeviceTokensService', () => {
 describe('RegisterDeviceDto validation', () => {
   const check = (o: any) => validate(plainToInstance(RegisterDeviceDto, o));
   it('accepts a well-formed body', async () => {
-    expect(await check({ token: fakeToken(), platform: 'ios', locale: 'fr' })).toHaveLength(0);
+    expect(
+      await check({ token: fakeToken(), platform: 'ios', locale: 'fr' }),
+    ).toHaveLength(0);
   });
   it.each([
     ['short token', { token: 'abc', platform: 'ios' }],
     ['bad chars', { token: 'a'.repeat(30) + ' <script>', platform: 'ios' }],
     ['too long', { token: 'a'.repeat(4097), platform: 'ios' }],
     ['bad platform', { token: 'a'.repeat(40), platform: 'web' }],
-    ['long version', { token: 'a'.repeat(40), platform: 'ios', appVersion: 'x'.repeat(33) }],
+    [
+      'long version',
+      { token: 'a'.repeat(40), platform: 'ios', appVersion: 'x'.repeat(33) },
+    ],
   ])('rejects %s', async (_n, body) => {
     expect((await check(body)).length).toBeGreaterThan(0);
   });

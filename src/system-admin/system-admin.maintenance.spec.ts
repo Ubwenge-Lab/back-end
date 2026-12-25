@@ -5,6 +5,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { generateKeyPairSync, randomBytes } from 'crypto';
 import request from 'supertest';
 import { SystemAdminController } from './system-admin.controller';
 import { SystemAdminService } from './system-admin.service';
@@ -114,6 +115,28 @@ describe('SystemAdminMaintenanceService', () => {
       { latestPerJob: jest.fn().mockResolvedValue([]) } as any,
       { getCronJobs: () => new Map() } as any,
     );
+
+  it('setup-check reports push.configured without exposing the credential', () => {
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 1024,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const sa = JSON.stringify({
+      project_id: 'p-' + randomBytes(3).toString('hex'),
+      client_email: `svc@p.example.test`,
+      private_key: privateKey,
+    });
+    expect(svc().getSetupCheck({}).push).toEqual({ configured: false });
+    expect(svc().getSetupCheck({ FIREBASE_SERVICE_ACCOUNT_JSON: 'nope' }).push).toEqual({ configured: false });
+    const on = svc().getSetupCheck({ FIREBASE_SERVICE_ACCOUNT_JSON: sa });
+    expect(on.push).toEqual({ configured: true });
+    expect(JSON.stringify(on)).not.toContain('PRIVATE KEY');
+    const b64 = svc().getSetupCheck({
+      FIREBASE_SERVICE_ACCOUNT_B64: Buffer.from(sa).toString('base64'),
+    });
+    expect(b64.push).toEqual({ configured: true });
+  });
 
   it('setup-check returns only booleans/non-secret flags and no secret values', () => {
     const env = {

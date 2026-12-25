@@ -9,6 +9,8 @@ import { EmailService } from './email.service';
 import { NotificationsGateway } from './notifications.gateway';
 import { NotificationsController } from './notifications.controller';
 import { DeviceTokensService } from './device-tokens.service';
+import { PushService } from './push.service';
+import { NotificationPrefsService } from './notification-prefs.service';
 import { DiscordService } from './discord.service';
 
 @Module({
@@ -21,7 +23,7 @@ import { DiscordService } from './discord.service';
     }),
   ],
   controllers: [NotificationsController],
-  providers: [NotificationsService, EmailService, NotificationsGateway, DiscordService, PrincipalValidator, DeviceTokensService],
-  exports: [NotificationsService, EmailService, NotificationsGateway, DiscordService],
+  providers: [NotificationsService, EmailService, NotificationsGateway, DiscordService, PrincipalValidator, DeviceTokensService, PushService, NotificationPrefsService],
+  exports: [NotificationsService, EmailService, NotificationsGateway, DiscordService, PushService],
 })
 export class NotificationsModule { }

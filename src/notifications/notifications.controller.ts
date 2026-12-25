@@ -31,6 +31,8 @@ import {
   sendListPage,
 } from '../common/utils/pagination';
 import { NotificationsService } from './notifications.service';
+import { NotificationPrefsService } from './notification-prefs.service';
+import { UpdateNotificationPrefsDto } from './dto/notification-prefs.dto';
 import { DeviceTokensService } from './device-tokens.service';
 import {
   DEVICE_TOKEN_PATTERN,
@@ -49,7 +51,29 @@ export class NotificationsController {
   constructor(
     private notificationsService: NotificationsService,
     private devices: DeviceTokensService,
+    private prefs: NotificationPrefsService,
   ) {}
+
+  @Get('preferences')
+  @ApiOperation({
+    summary: 'Get your push notification preferences',
+    description: 'Defaults (everything on, no quiet hours) when you never saved any.',
+  })
+  getPreferences(@Req() req: any, @Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    return this.prefs.get(req.user.sub);
+  }
+
+  @Put('preferences')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Update your push notification preferences',
+    description:
+      'Partial update: only the fields you send change. quietHours is UTC HH:MM (or null to turn off) and silences push only.',
+  })
+  updatePreferences(@Req() req: any, @Body() dto: UpdateNotificationPrefsDto) {
+    return this.prefs.update(req.user.sub, dto);
+  }
 
   @Post('devices')
   @Throttle({ default: { limit: 30, ttl: 60000 } })

@@ -3,7 +3,10 @@ import {
   ForbiddenException,
   NotFoundException,
   Logger,
+  Optional,
 } from '@nestjs/common';
+import { PushService } from './push.service';
+import type { PushCopyParams } from './push-copy';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsGateway } from './notifications.gateway';
 import { EmailService } from './email.service';
@@ -29,6 +32,8 @@ export interface CreateNotificationInput {
   message: string;
   /** Optional structured fields for clients (no secrets). Stored in notifications.data. */
   data?: Record<string, unknown> | null;
+  /** Values for the localized push text (e.g. the reminder time). Not stored. */
+  pushParams?: PushCopyParams;
 }
 
 @Injectable()
@@ -39,6 +44,7 @@ export class NotificationsService {
     private prisma: PrismaService,
     private gateway: NotificationsGateway,
     private emailService: EmailService,
+    @Optional() private push?: PushService,
   ) {}
 
   /** Transient socket push that is never stored (e.g. a consent code). */
@@ -134,6 +140,17 @@ export class NotificationsService {
         } catch (err) {
           this.logger.warn(`Notification push failed: ${(err as Error).name}`);
         }
+        // The one push hook: fire and forget. PushService never throws and is inert without Firebase.
+        void this.push
+          ?.notifyUser(userId, {
+            type: String(data.type),
+            notificationId: notification.id,
+            appointmentId: data.appointmentId,
+            orderId: data.orderId,
+            prescriptionId: data.prescriptionId,
+            params: data.pushParams,
+          })
+          .catch(() => undefined);
       }
       return first;
     } catch (err) {
