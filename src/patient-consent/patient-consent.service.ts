@@ -259,6 +259,8 @@ export class PatientConsentService {
         type: 'PATIENT_CONSENT_REQUEST',
         title: 'A hospital asks to register you',
         message: `${hospitalName} asked to add you as a patient. Your one-time code was sent to you; share it only if you are at the hospital.`,
+        // Structured so clients do not have to parse the message text.
+        data: { hospitalName },
       }),
       Promise.resolve(
         this.notifications.pushTransient(patientUserId, 'patientConsentCode', {
