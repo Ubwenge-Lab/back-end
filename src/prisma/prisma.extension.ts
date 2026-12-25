@@ -5,7 +5,7 @@ import {
   encryptNonDeterministic, decryptNonDeterministic 
 } from '../common/utils/encryption.util';
 
-import { addKeySelects, clearStaleKeys, hydrateLegacyDocuments } from '../common/legacy-documents/legacy-document-hooks';
+import { addKeySelects, clearStaleKeys, hydrateLegacyDocuments, resolveDocumentRefs } from '../common/legacy-documents/legacy-document-hooks';
 
 const SENSITIVE_DETERMINISTIC_FIELDS = ['phone', 'nationalId', 'mrn'];
 const SENSITIVE_NON_DETERMINISTIC_FIELDS = ['diagnosisSummary', 'notes', 'nurseNotes', 'reason', 'dischargeNotes'];
@@ -84,6 +84,7 @@ export function createAuditEncryptionExtension(auditWriteClient?: unknown) {
             // 1b. Legacy documents: select the storage key next to the column, and drop a stale
             // key when a new value is written.
             addKeySelects(args);
+            resolveDocumentRefs(operation, args);
             clearStaleKeys(operation, args);
 
             // 2. Execute DB Query

@@ -24,7 +24,7 @@ Encrypted diagnostic envelopes are stored **as they are** (content type `applica
 The Prisma extension (`src/prisma/prisma.extension.ts`, helpers in `src/common/legacy-documents/`) selects the key next to any selected legacy column and, when a key is present, rebuilds the **same value** the column used to hold (`data:<type>;base64,...`) from storage. API responses keep their shape; storage keys are never returned. If the key is set but storage is unreachable, the legacy value is returned if it still exists; otherwise the field is empty and a warning is logged.
 Writing a new value into a legacy column clears the stale key (the old object is left for clean-up). Deleting a patient account deletes the prescription and order objects too.
 
-New uploads (`/upload/*`) still return a data URI that clients send to other endpoints, so **new** documents still land in the database until those routes are switched to storage (needs a web/mobile contract change). The migration script is safe to re-run for them.
+New uploads (`/upload/*`) now go straight to storage when it is configured and return a signed reference that the document fields accept in place of a data URI (see docs/UPLOADS.md); without storage they still return a data URI. Rows written before that, or by clients that send data URIs, still land in the database; the migration script is safe to re-run for them.
 
 `/upload/*` now checks magic numbers (PDF, JPEG, PNG, WebP; DICOM only on the diagnostic route). A renamed executable or HTML page, or a file whose bytes contradict its declared type, gets 400; the data URI carries the type the bytes prove.
 

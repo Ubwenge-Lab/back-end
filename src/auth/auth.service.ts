@@ -64,6 +64,8 @@ const safeEqualHex = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
+import { materializeDocumentValue } from '../common/legacy-documents/document-ref';
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -1219,7 +1221,10 @@ export class AuthService {
     return { message: 'Password changed successfully', ...tokens };
   }
 
-  async uploadBranchLicense(userId: string, licenseUrl?: string) {
+  async uploadBranchLicense(userId: string, licenseUrlIn?: string) {
+    // An upload reference (POST /upload/license with document storage) stands for the file:
+    // turn it back into the data URI the rest of this flow already understands.
+    const licenseUrl = await materializeDocumentValue(licenseUrlIn, userId);
     const branch = await this.prisma.branch.findFirst({
       where: { managerId: userId },
     });
