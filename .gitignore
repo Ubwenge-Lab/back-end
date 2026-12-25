@@ -72,6 +72,7 @@ scripts/*
 !scripts/restore-drill.sh
 !scripts/export-openapi.ts
 !scripts/migrate-legacy-documents.ts
+!scripts/reset-admin-password.ts
 scratch/
 src/prisma/backup-data.ts
 src/prisma/data-backup.json

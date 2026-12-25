@@ -87,3 +87,28 @@ Order/appointment windows count rows by `createdAt` (new indexes `orders_created
 ## Database change (additive)
 
 Migration `20261226100000_system_admin_job_runs`: new table `job_runs` plus indexes on `job_runs`, `orders(createdAt)`, `appointments(createdAt)`, `AuditLog(correlationId)`, all `IF NOT EXISTS`.
+
+## Resetting an admin password
+
+Use this when nobody can log in as the seeded `SUPER_ADMIN` (`admin@evuze.rw`) or `SYSTEM_ADMIN` (`sysadmin@evuze.rw`) account. There is no sign-up or e-mail reset for these roles. The tool refuses any other role.
+
+**How these accounts are created.** `src/prisma/seed.ts` hashes `SUPER_ADMIN_PASSWORD` / `SYSTEM_ADMIN_PASSWORD` (bcrypt, cost 10) from the environment of whoever runs the seed. No hash is stored in the repo or in seed JSON, and without those variables the account is not seeded at all. Running the seed again overwrites the password of every seeded account with whatever the variables say. The seed also refuses remote (dotted) database hosts unless `ALLOW_SEED_IN_PRODUCTION=true`, and it re-sets the public demo password on every demo user, so do not use it to fix one admin; use the tool below. To give a *fresh* database its admin passwords, export `SUPER_ADMIN_PASSWORD` and `SYSTEM_ADMIN_PASSWORD` (and optionally `SUPER_ADMIN_EMAIL` / `SYSTEM_ADMIN_EMAIL`) before `npm run seed`.
+
+**What else can block admin login.** Only `isActive = false` ("account deactivated"). There is no must-change-password flag, no lockout or failed-attempt counter on the user, and e-mail verification is not required for these two roles. (A SUPER_ADMIN whose password equals the current `SUPER_ADMIN_PASSWORD` env value is told to change it, but is not blocked. Login is rate limited per IP, which clears on its own after a minute.)
+
+**Steps (run on your own machine; nothing secret goes into chat, files or git):**
+
+1. In the Neon dashboard open the project, select the right branch and database, click **Connect**. Copy the **pooled** connection string; this is `DATABASE_URL`. Turn **Connection pooling** off and copy the string again; this is `DIRECT_URL`. (The same two values are also in the Render service's Environment tab.)
+2. In a terminal inside the `back-end` folder, with `git pull` done and `npm ci` run:
+
+   ```bash
+   export DATABASE_URL='<pooled string>'
+   export DIRECT_URL='<direct string>'
+   npx ts-node scripts/reset-admin-password.ts --list
+   npx ts-node scripts/reset-admin-password.ts --email admin@evuze.rw
+   npx ts-node scripts/reset-admin-password.ts --email admin@evuze.rw --apply --confirm-host=<host part of DATABASE_URL>
+   ```
+
+   `--list` shows email, role, active/verified flags, token version and session count (never hashes). The second command is a dry run and writes nothing. The third asks for the new password twice (hidden, nothing is echoed); at least 12 characters, with upper case, lower case and a number or one of `@$!%*?&#`. For non-interactive use set `NEW_ADMIN_PASSWORD` instead. Repeat for `sysadmin@evuze.rw`. The tool prints only `ok` or `FAIL: <reason>` plus the email.
+3. It hashes with the same algorithm and cost as change-password, raises `tokenVersion` (every old access token stops working), clears the stored refresh token and all sessions, sets `isActive = true`, and writes an `ADMIN_PASSWORD_RESET` audit row (user id and role only, never the password).
+4. Afterwards: `unset DATABASE_URL DIRECT_URL`, log in with the new password, and change nothing else.
