@@ -7,6 +7,7 @@ const appt = {
   patientId: 'p1',
   doctorId: 'd1',
   hospitalId: 'A',
+  date: new Date('2026-12-28T09:00:00Z'),
   type: 'TELEMEDICINE',
   reason: 'r',
   triageVitals: null,

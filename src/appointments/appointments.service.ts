@@ -1,5 +1,10 @@
 import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
-import { telemedicineRoomName } from './telemedicine-room.util';
+import {
+  resolveVideoProvider,
+  telemedicineWindow,
+  VideoRole,
+} from './video/video-provider';
+import { AuditService } from '../audit/audit.service';
 import {
   Injectable,
   NotFoundException,
@@ -8,6 +13,9 @@ import {
   BadRequestException,
   UnprocessableEntityException,
   Logger,
+  Optional,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 import {
   IDEMPOTENCY_KEY_MISMATCH_MESSAGE,
@@ -37,6 +45,7 @@ export class AppointmentsService {
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
     private readonly eventEmitter: EventEmitter2,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   // ========================================
@@ -984,19 +993,100 @@ export class AppointmentsService {
 
     // The room name is derived server-side (HMAC of the appointment id), so knowing
     // an appointment id is not enough to join the call.
-    const roomName = telemedicineRoomName(appointment.id);
+    const { provider } = resolveVideoProvider();
     const staffName = appointment.doctor.user.hospitalStaff;
     const doctorName = staffName
       ? `Dr. ${staffName.firstName} ${staffName.lastName}`
       : 'Doctor';
+    const patientName = `${appointment.patient.firstName} ${appointment.patient.lastName}`;
+    const memberRole: VideoRole =
+      role === 'DOCTOR' ? 'moderator' : 'participant';
+    const window = telemedicineWindow(appointment.date);
+
+    // Tokens are only minted inside the join window and for live appointments;
+    // the tokenless public provider keeps returning the room as before.
+    if (provider.enforcesWindow) {
+      if (
+        appointment.status === AppointmentStatus.CANCELLED ||
+        appointment.status === AppointmentStatus.COMPLETED ||
+        appointment.status === AppointmentStatus.NO_SHOW
+      ) {
+        throw new HttpException(
+          {
+            statusCode: 409,
+            code: 'TELEMEDICINE_CLOSED',
+            message: 'This consultation is closed',
+          },
+          HttpStatus.CONFLICT,
+        );
+      }
+      const now = new Date();
+      if (now < window.opensAt) {
+        throw new HttpException(
+          {
+            statusCode: 403,
+            code: 'TELEMEDICINE_NOT_OPEN',
+            message: 'The consultation room is not open yet',
+            opensAt: window.opensAt.toISOString(),
+            closesAt: window.closesAt.toISOString(),
+          },
+          HttpStatus.FORBIDDEN,
+        );
+      }
+      if (now > window.closesAt) {
+        throw new HttpException(
+          {
+            statusCode: 409,
+            code: 'TELEMEDICINE_CLOSED',
+            message: 'The consultation window has closed',
+            opensAt: window.opensAt.toISOString(),
+            closesAt: window.closesAt.toISOString(),
+          },
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
+
+    const join = provider.join({
+      appointmentId: appointment.id,
+      userId,
+      displayName:
+        role === 'DOCTOR'
+          ? doctorName
+          : role === 'PATIENT'
+            ? patientName
+            : 'Staff',
+      role: memberRole,
+    });
+
+    if (join.jwt) {
+      // ids only: never the token or the room name
+      void this.audit?.log?.({
+        actorId: userId,
+        actorRole: role,
+        action: 'TELEMEDICINE_TOKEN_ISSUED',
+        targetType: 'APPOINTMENT',
+        targetId: appointment.id,
+        metadata: { provider: join.provider, role: memberRole },
+      });
+    }
 
     return {
-      roomName,
-      domain: 'meet.jit.si',
-      jitsiUrl: `https://meet.jit.si/${roomName}`,
+      roomName: join.roomName,
+      provider: join.provider,
+      domain: join.domain,
+      jitsiUrl: join.url,
+      jwt: join.jwt,
+      role: memberRole,
+      window: {
+        opensAt: window.opensAt.toISOString(),
+        closesAt: window.closesAt.toISOString(),
+      },
+      lobbyRequired: true,
+      recordingAllowed: false,
       appointmentId: appointment.id,
       doctorName,
-      patientName: `${appointment.patient.firstName} ${appointment.patient.lastName}`,
+      patientName,
       appointmentType: appointment.type,
       triageVitals: appointment.triageVitals,
       reason: appointment.reason,

@@ -160,6 +160,18 @@ export class SystemAdminMaintenanceService {
       otlp:
         set(env, 'OTEL_EXPORTER_OTLP_ENDPOINT') &&
         env.OTEL_SDK_DISABLED !== 'true',
+      videoProvider: (() => {
+        const requested = (env.VIDEO_PROVIDER ?? 'jitsi-public')
+          .trim()
+          .toLowerCase();
+        const configured =
+          requested === 'jaas'
+            ? set(env, 'JAAS_APP_ID') &&
+              set(env, 'JAAS_KEY_ID') &&
+              set(env, 'JAAS_PRIVATE_KEY')
+            : true;
+        return { name: requested, configured };
+      })(),
       jwt: {
         accessSecretOk: jwtOk('JWT_SECRET'),
         refreshSecretOk: jwtOk('JWT_REFRESH_SECRET'),
