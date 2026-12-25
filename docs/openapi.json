@@ -2223,6 +2223,10 @@
       },
       "RegisterExistingPatientDto": {
         "properties": {
+          "consentToken": {
+            "description": "Grant token from POST /hospitals/:id/patients/consent/verify. Required for a patient who has no link to this hospital yet.",
+            "type": "string"
+          },
           "patientId": {
             "description": "Patient UUID returned by the search",
             "type": "string"
@@ -3588,6 +3592,24 @@
           "email",
           "phone",
           "purpose",
+          "code"
+        ],
+        "type": "object"
+      },
+      "VerifyPatientConsentDto": {
+        "properties": {
+          "challengeId": {
+            "description": "Id returned by the consent request",
+            "type": "string"
+          },
+          "code": {
+            "description": "The 6-digit code the patient read out",
+            "example": "123456",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challengeId",
           "code"
         ],
         "type": "object"
@@ -7782,6 +7804,45 @@
         ]
       }
     },
+    "/api/hospitals/{id}/patients/consent/verify": {
+      "post": {
+        "operationId": "HospitalsController_verifyConsent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyPatientConsentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Submit the code the patient read out; returns a one-time token (valid 24 h) for patients/register",
+        "tags": [
+          "Hospitals"
+        ]
+      }
+    },
     "/api/hospitals/{id}/patients/register": {
       "post": {
         "operationId": "HospitalsController_registerPatient",
@@ -7855,6 +7916,43 @@
           }
         ],
         "summary": "Search for a global patient by National ID or Phone",
+        "tags": [
+          "Hospitals"
+        ]
+      }
+    },
+    "/api/hospitals/{id}/patients/{patientId}/consent/request": {
+      "post": {
+        "operationId": "HospitalsController_requestConsent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "patientId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ask an existing patient (no link to this hospital yet) for a one-time consent code, sent to the patient",
         "tags": [
           "Hospitals"
         ]
@@ -10743,6 +10841,26 @@
           }
         ],
         "summary": "Download a signed discharge summary as a PDF",
+        "tags": [
+          "Patient Portal"
+        ]
+      }
+    },
+    "/api/patient-portal/linked-hospitals": {
+      "get": {
+        "operationId": "PatientPortalController_getLinkedHospitals",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Hospitals that have registered me as a patient",
         "tags": [
           "Patient Portal"
         ]

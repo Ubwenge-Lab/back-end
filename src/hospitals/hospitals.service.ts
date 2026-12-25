@@ -18,6 +18,7 @@ import {
 } from '../doctors/dto/update-leave-status.dto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { LogPostOpReportDto } from './dto/surgery-scheduling.dto';
+import { ConsentCaller, PatientConsentService } from '../patient-consent/patient-consent.service';
 import { CreateHospitalPatientDto } from './dto/create-patient.dto';
 import {
   UpdateReceptionistAppointmentDto,
@@ -129,6 +130,7 @@ export class HospitalsService {
     private readonly flutterwaveService: FlutterwaveService,
     private readonly notificationsService: NotificationsService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly consent: PatientConsentService,
   ) {}
 
   /**
@@ -248,11 +250,45 @@ export class HospitalsService {
     return hits.some(Boolean);
   }
 
-  // Updated to use Nissi's Join Table (HospitalPatientRegistration)
+  /** Staff ask for the patient's one-time consent code (sent to the patient only). */
+  async requestPatientConsent(
+    hospitalId: string,
+    patientId: string,
+    caller: ConsentCaller,
+  ) {
+    await this.assertHospitalScope(hospitalId, caller);
+    if (await this.isPatientRelatedToHospital(patientId, hospitalId)) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'CONSENT_NOT_NEEDED',
+        message: 'This patient already has a link with this hospital.',
+      });
+    }
+    return this.consent.request(hospitalId, patientId, caller);
+  }
+
+  /** Staff submit the code; success returns a one-time token for the registration call. */
+  async verifyPatientConsent(
+    hospitalId: string,
+    challengeId: string,
+    code: string,
+    caller: ConsentCaller,
+  ) {
+    await this.assertHospitalScope(hospitalId, caller);
+    return this.consent.verify(hospitalId, challengeId, code, caller);
+  }
+
+  /**
+   * Links an EXISTING patient to this hospital. A patient with no prior link here needs a valid,
+   * unspent consent grant (one-time code) given for this exact hospital and staff user; a patient
+   * who already has a link (own appointment, admission, prescription, invoice) does not.
+   * Brand-new patients are created by createHospitalPatient and never come through here.
+   */
   async linkPatientToHospital(
     hospitalId: string,
     patientId: string,
-    caller: { userId: string; role: string },
+    caller: ConsentCaller,
+    consentToken?: string | null,
   ) {
     await this.assertHospitalScope(hospitalId, caller);
     const patient = await this.prisma.patient.findUnique({
@@ -261,7 +297,6 @@ export class HospitalsService {
 
     if (!patient) throw new NotFoundException('Patient record not found');
 
-    // Check if registration already exists in the join table
     const existingRegistration =
       await this.prisma.hospitalPatientRegistration.findUnique({
         where: {
@@ -278,14 +313,31 @@ export class HospitalsService {
       );
     }
 
-    // Create the registration in the join table
-    return this.prisma.hospitalPatientRegistration.create({
-      data: {
-        hospitalId,
-        patientId,
-        mrn: generateMRN(),
+    const needsConsent = !(await this.isPatientRelatedToHospital(
+      patientId,
+      hospitalId,
+    ));
+
+    const { registration, consentId } = await this.prisma.$transaction(
+      async (tx) => {
+        const consentId = needsConsent
+          ? await this.consent.consumeGrant(tx as any, {
+              token: consentToken,
+              patientId,
+              hospitalId,
+              userId: caller.userId,
+            })
+          : null;
+        const registration = await tx.hospitalPatientRegistration.create({
+          data: { hospitalId, patientId, mrn: generateMRN() },
+        });
+        return { registration, consentId };
       },
-    });
+    );
+    if (consentId) {
+      await this.consent.auditConsumed(caller, consentId, hospitalId, patientId);
+    }
+    return registration;
   }
 
   /**

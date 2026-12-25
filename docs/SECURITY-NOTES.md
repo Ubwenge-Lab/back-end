@@ -147,3 +147,14 @@ Both socket gateways no longer answer CORS with `*`. They use the same allow-lis
 5. Make sure the web origin is listed in `FRONTEND_URL` or `WEB_COOKIE_ORIGINS` on the API, served over https. Browsers that block third-party cookies (Safari, some Chrome settings) will not keep a `SameSite=None` cookie when the web app and the API are on different sites; the cut-over is only safe when both share a registrable domain (for example `app.example.org` and `api.example.org`) or after testing the target browsers. Until then keep the bearer flow.
 
 Not covered: other routes that return tokens (registration, email verification, password change) do not set the cookie yet.
+
+## Consent before registering an existing patient (F-08)
+
+**Behaviour.** A hospital cannot link an existing patient who has no prior link to it unless the patient gives a one-time code (6 digits, CSPRNG, 10 minutes, 5 attempts, resend cooldown, hourly limits per patient / patient+hospital / staff user). The code goes to the patient only (transient socket event, plus email if configured; the stored in-app notification has no code). Staff never see the code; the response does not reveal whether delivery worked. Verifying returns a single-use token (24 h) bound to patient, hospital and the requesting staff user; the register call spends it in the same transaction as the registration.
+
+**Residual risks and decisions.**
+- The code is stored only as `HMAC-SHA256(key, challengeId:code)`; `CONSENT_HMAC_KEY` (falls back to `JWT_SECRET`). Rotating the key invalidates open challenges only.
+- A patient with no connected app and no working email cannot receive the code; staff then cannot register them (intended: no consent, no link). Resend is cooldown-gated.
+- Patients with an existing link (appointment, admission, prescription, invoice) skip consent: they already have a relationship with that hospital.
+- Revoking a hospital link from the patient side is not built; the read-only list is `GET /patient-portal/linked-hospitals`. Revocation needs a retention policy for existing medical records.
+- Details and API contract: `docs/CONSENT.md`.

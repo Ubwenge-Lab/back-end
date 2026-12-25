@@ -740,6 +740,26 @@ You must return a JSON object with this exact structure:
   // GET RECEIPTS (Patient Portal — pharmacy + hospital billing)
   // ========================================
 
+  /** Hospitals this patient is registered at (read-only; revoking is a policy follow-up). */
+  async getLinkedHospitals(userId: string) {
+    const patient = await this.findByUserId(userId);
+    const rows = await this.prisma.hospitalPatientRegistration.findMany({
+      where: { patientId: patient.id },
+      select: {
+        registeredAt: true,
+        hospital: { select: { id: true, name: true, address: true } },
+      },
+      orderBy: { registeredAt: 'desc' },
+      take: 200,
+    });
+    return rows.map((r) => ({
+      hospitalId: r.hospital.id,
+      name: r.hospital.name,
+      address: r.hospital.address,
+      registeredAt: r.registeredAt,
+    }));
+  }
+
   async getReceipts(userId: string) {
     const patient = await this.findByUserId(userId);
 

@@ -1,6 +1,7 @@
 import {
   SearchPatientDto,
   RegisterExistingPatientDto,
+  VerifyPatientConsentDto,
 } from './dto/patient-lookup.dto';
 import {
   Controller,
@@ -198,10 +199,57 @@ export class HospitalsController {
     return this.hospitalsService.linkPatientToHospital(
       hospitalId,
       dto.patientId,
-      {
-        userId: req.user.sub,
-        role: req.user.role,
-      },
+      this.consentCaller(req),
+      dto.consentToken,
+    );
+  }
+
+  private consentCaller(req: any) {
+    return {
+      userId: req.user.sub,
+      role: req.user.role,
+      email: req.user.email,
+      ip: req.ip,
+      userAgent: req.headers?.['user-agent'],
+    };
+  }
+
+  @Post(':id/patients/:patientId/consent/request')
+  @HttpCode(200)
+  @Roles(Role.HOSPITAL_ADMIN, Role.RECEPTIONIST)
+  @ApiOperation({
+    summary:
+      'Ask an existing patient (no link to this hospital yet) for a one-time consent code, sent to the patient',
+  })
+  requestConsent(
+    @Param('id') hospitalId: string,
+    @Param('patientId') patientId: string,
+    @Req() req: any,
+  ) {
+    return this.hospitalsService.requestPatientConsent(
+      hospitalId,
+      patientId,
+      this.consentCaller(req),
+    );
+  }
+
+  @Post(':id/patients/consent/verify')
+  @HttpCode(200)
+  @Roles(Role.HOSPITAL_ADMIN, Role.RECEPTIONIST)
+  @ApiOperation({
+    summary:
+      'Submit the code the patient read out; returns a one-time token (valid 24 h) for patients/register',
+  })
+  verifyConsent(
+    @Param('id') hospitalId: string,
+    @Body() dto: VerifyPatientConsentDto,
+    @Req() req: any,
+  ) {
+    return this.hospitalsService.verifyPatientConsent(
+      hospitalId,
+      dto.challengeId,
+      dto.code,
+      this.consentCaller(req),
     );
   }
 

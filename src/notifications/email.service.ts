@@ -183,6 +183,46 @@ export class EmailService {
     }
   }
 
+  /**
+   * One-time consent code for the PATIENT (a hospital wants to register them). Never logged;
+   * never throws (delivery must not reveal anything to the requesting staff member).
+   */
+  async sendPatientConsentCode(
+    email: string,
+    data: { code: string; hospitalName: string; ttlMinutes: number },
+  ): Promise<boolean> {
+    if (!this.resend) return false;
+    const esc = (v: string) =>
+      String(v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const html = this.baseTemplate(`
+      <h2 style="margin:0 0 8px;color:#1a1a2e;font-size:22px;">A hospital asks to register you</h2>
+      <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
+        <strong>${esc(data.hospitalName)}</strong> asked to add you as a patient. If you are at the hospital and agree, read this code to the receptionist. Otherwise ignore this message.
+      </p>
+      <div style="background:#1a1a2e;border-radius:12px;padding:32px;text-align:center;margin:0 0 28px;">
+        <p style="margin:0 0 8px;color:rgba(255,255,255,0.6);font-size:13px;text-transform:uppercase;letter-spacing:2px;">Consent code</p>
+        <h1 style="margin:0;color:#ffffff;font-size:48px;font-weight:800;letter-spacing:12px;">${esc(data.code)}</h1>
+      </div>
+      <p style="margin:0;color:#999;font-size:13px;">This code expires in ${Number(data.ttlMinutes)} minutes. Never share it with anyone who is not in front of you at the hospital.</p>
+    `);
+    try {
+      await this.resend.emails.send({
+        to: email,
+        from: this.getFrom(),
+        subject: 'Your Evuze consent code',
+        html,
+      });
+      return true;
+    } catch (error) {
+      this.logger.error(`Consent code email failed: ${(error as Error).name}`);
+      return false;
+    }
+  }
+
   // ========================================
   // 3. ORDER NOTIFICATION
   // ========================================
