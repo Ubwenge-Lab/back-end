@@ -6,9 +6,19 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import type { Response } from 'express';
+import { ApiQuery } from '@nestjs/swagger';
+import {
+  DEFAULT_LIST_LIMIT,
+  MAX_LIST_LIMIT,
+  parseListPageParams,
+  sendListPage,
+} from '../common/utils/pagination';
+import { cleanFilter } from '../audit/audit.service';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -111,5 +121,43 @@ export class SystemAdminController {
       metadata: { considered: result?.considered, sent: result?.sent },
     });
     return { job: 'appointment-reminders', ...result };
+  }
+
+  // ---- Audit logs (SYSTEM_ADMIN only: SUPER_ADMIN is excluded by the class-level @Roles) ----
+
+  @Get('audit-logs')
+  @ApiOperation({
+    summary:
+      'Audit log browser (newest first). Plain array body; X-Total-Count and X-Next-Cursor headers describe paging. Actor e-mail, IP and user agent are not returned and metadata is redacted. Cache-Control: private, no-store',
+  })
+  @ApiQuery({ name: 'limit', required: false, description: `Max rows (default ${DEFAULT_LIST_LIMIT}, max ${MAX_LIST_LIMIT})` })
+  @ApiQuery({ name: 'cursor', required: false, description: 'Value of the previous response X-Next-Cursor header' })
+  @ApiQuery({ name: 'action', required: false, example: 'LOGIN_SUCCESS' })
+  @ApiQuery({ name: 'actorId', required: false })
+  @ApiQuery({ name: 'entity', required: false, description: 'Target type, e.g. User, APPOINTMENT', example: 'APPOINTMENT' })
+  @ApiQuery({ name: 'from', required: false, description: 'ISO instant, or YYYY-MM-DD (start of that Kigali day)' })
+  @ApiQuery({ name: 'to', required: false, description: 'ISO instant, or YYYY-MM-DD (end of that Kigali day)' })
+  async getAuditLogs(
+    @Res({ passthrough: true }) res: Response,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+    @Query('action') action?: string,
+    @Query('actorId') actorId?: string,
+    @Query('entity') entity?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const page = parseListPageParams(limit, cursor);
+    const result = await this.audit.listPage(
+      {
+        action: cleanFilter('action', action),
+        actorId: cleanFilter('actorId', actorId),
+        entity: cleanFilter('entity', entity),
+        from: cleanFilter('from', from),
+        to: cleanFilter('to', to),
+      },
+      page,
+    );
+    return sendListPage(res, result);
   }
 }
