@@ -3920,6 +3920,7 @@
     },
     "/api/appointments": {
       "get": {
+        "description": "ONLINE appointments carry an additive `telemedicine: { opensAt, closesAt }` (ISO UTC), the same join window as GET /appointments/{id}/telemedicine-room.",
         "operationId": "AppointmentsController_findAll",
         "parameters": [
           {
@@ -4043,6 +4044,7 @@
     },
     "/api/appointments/{id}": {
       "get": {
+        "description": "ONLINE appointments carry an additive `telemedicine: { opensAt, closesAt }` (ISO UTC), the same join window as GET /appointments/{id}/telemedicine-room.",
         "operationId": "AppointmentsController_findOne",
         "parameters": [
           {

@@ -29,6 +29,10 @@ Video goes through a small provider adapter (`src/appointments/video/video-provi
 
 Staging stays on `jitsi-public` until the owner does this.
 
+## Join window on appointment list and detail
+
+`GET /appointments` and `GET /appointments/:id` add `telemedicine: { opensAt, closesAt }` (ISO UTC) to every `ONLINE` appointment; other types do not get the field. It is computed by the same function as the room endpoint's `window` (`TELEMEDICINE_OPEN_BEFORE_MIN`, default 15, and `TELEMEDICINE_CLOSE_AFTER_MIN`, default 90, relative to the appointment date), so the app can show "Join" without calling the room endpoint first. It is informational: the window is only enforced by the room endpoint with `VIDEO_PROVIDER=jaas`.
+
 ## `GET /appointments/:id/telemedicine-room`
 
 Access is unchanged: only the appointment's doctor, its patient, the admin of its hospital, or a super admin.
