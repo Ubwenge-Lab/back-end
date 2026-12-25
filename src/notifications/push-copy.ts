@@ -1,0 +1,132 @@
+/**
+ * Short, neutral push copy (en/fr/rw). No medical detail, no names, no codes: a lock screen is
+ * public. Only types in PUSH_TYPES are ever pushed; everything else stays in-app only.
+ */
+export type PushLocale = 'en' | 'fr' | 'rw';
+
+export interface PushCopyParams {
+  /** APPOINTMENT_REMINDER: which reminder. */
+  variant?: 'h24' | 'h1' | 'h1_online';
+  /** APPOINTMENT_REMINDER: already formatted, e.g. "09:00 (UTC)". */
+  time?: string;
+}
+
+type Copy = { title: string; body: (p: PushCopyParams) => string };
+
+const T = (
+  title: string,
+  body: string | ((p: PushCopyParams) => string),
+): Copy => ({
+  title,
+  body: typeof body === 'function' ? body : () => body,
+});
+
+const COPY: Record<string, Record<PushLocale, Copy>> = {
+  PRESCRIPTION_READY: {
+    en: T('Prescription', 'Your prescription is ready.'),
+    fr: T('Ordonnance', 'Votre ordonnance est prête.'),
+    rw: T('Ordonansi', 'Ordonansi yawe irateguye.'),
+  },
+  ORDER_PLACED: {
+    en: T('Order', 'A new order was placed. Open the app.'),
+    fr: T('Commande', 'Une nouvelle commande a été passée. Ouvrez l’app.'),
+    rw: T('Komande', 'Komande nshya yashyizweho. Fungura porogaramu.'),
+  },
+  ORDER_ACCEPTED: {
+    en: T('Order update', 'Your order was accepted.'),
+    fr: T('Commande', 'Votre commande a été acceptée.'),
+    rw: T('Komande', 'Komande yawe yemewe.'),
+  },
+  ORDER_PREPARING: {
+    en: T('Order update', 'Your order is being prepared.'),
+    fr: T('Commande', 'Votre commande est en préparation.'),
+    rw: T('Komande', 'Komande yawe iritegurwa.'),
+  },
+  ORDER_OUT_FOR_DELIVERY: {
+    en: T('Order update', 'Your order is on its way.'),
+    fr: T('Commande', 'Votre commande est en route.'),
+    rw: T('Komande', 'Komande yawe iri mu nzira.'),
+  },
+  ORDER_READY_FOR_PICKUP: {
+    en: T('Order update', 'Your order is ready for pickup.'),
+    fr: T('Commande', 'Votre commande est prête à être retirée.'),
+    rw: T('Komande', 'Komande yawe irateguye gufatwa.'),
+  },
+  ORDER_DELIVERED: {
+    en: T('Order update', 'Your order was delivered.'),
+    fr: T('Commande', 'Votre commande a été livrée.'),
+    rw: T('Komande', 'Komande yawe yagejejwe.'),
+  },
+  ORDER_CANCELLED: {
+    en: T('Order update', 'Your order was cancelled.'),
+    fr: T('Commande', 'Votre commande a été annulée.'),
+    rw: T('Komande', 'Komande yawe yahagaritswe.'),
+  },
+  APPOINTMENT_BOOKED: {
+    en: T(
+      'Appointment',
+      'An appointment was booked. Open the app for details.',
+    ),
+    fr: T('Rendez-vous', 'Un rendez-vous a été réservé. Ouvrez l’app.'),
+    rw: T('Gahunda', 'Gahunda yashyizweho. Fungura porogaramu.'),
+  },
+  APPOINTMENT_REMINDER: {
+    en: T('Appointment reminder', (p) =>
+      p.variant === 'h24'
+        ? `Appointment tomorrow at ${p.time ?? ''}`.trim()
+        : p.variant === 'h1_online'
+          ? 'Your video visit starts in about 1 hour. The room opens soon.'
+          : `Appointment in about 1 hour (${p.time ?? ''})`.replace(' ()', ''),
+    ),
+    fr: T('Rappel de rendez-vous', (p) =>
+      p.variant === 'h24'
+        ? `Rendez-vous demain à ${p.time ?? ''}`.trim()
+        : p.variant === 'h1_online'
+          ? 'Votre consultation vidéo commence dans environ 1 heure. La salle ouvre bientôt.'
+          : `Rendez-vous dans environ 1 heure (${p.time ?? ''})`.replace(
+              ' ()',
+              '',
+            ),
+    ),
+    rw: T('Kwibutsa gahunda', (p) =>
+      p.variant === 'h24'
+        ? `Gahunda ejo saa ${p.time ?? ''}`.trim()
+        : p.variant === 'h1_online'
+          ? 'Isura ya videwo itangira nyuma y’isaha imwe. Icyumba kigiye gufungurwa.'
+          : `Gahunda nyuma y’isaha imwe (${p.time ?? ''})`.replace(' ()', ''),
+    ),
+  },
+  PATIENT_CONSENT_REQUEST: {
+    en: T(
+      'Consent request',
+      'A hospital asked to add you as a patient. Open the app.',
+    ),
+    fr: T(
+      'Demande de consentement',
+      'Un hôpital demande à vous ajouter comme patient. Ouvrez l’app.',
+    ),
+    rw: T(
+      'Gusaba uburenganzira',
+      'Ibitaro byasabye kukwandika nk’umurwayi. Fungura porogaramu.',
+    ),
+  },
+};
+
+/** Types that may be pushed. Anything else (chat text, stock, admin alerts) never leaves the app. */
+export const PUSH_TYPES: ReadonlySet<string> = new Set(Object.keys(COPY));
+
+export function normalizeLocale(raw?: string | null): PushLocale {
+  const l = (raw ?? '').toLowerCase().slice(0, 2);
+  return l === 'fr' || l === 'rw' ? l : 'en';
+}
+
+export function buildPushMessage(
+  type: string,
+  locale?: string | null,
+  params: PushCopyParams = {},
+): { title: string; body: string } | null {
+  const entry = COPY[type];
+  if (!entry) return null;
+  const c = entry[normalizeLocale(locale)];
+  return { title: c.title, body: c.body(params) };
+}

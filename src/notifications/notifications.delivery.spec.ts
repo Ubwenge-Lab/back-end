@@ -137,3 +137,28 @@ describe('NotificationsService.create delivery', () => {
     ]);
   });
 });
+
+describe('NotificationsService.create push hook', () => {
+  it('calls PushService once per recipient with deep-link ids, and a failing push never fails create', async () => {
+    const { prisma, gateway } = build();
+    const push: any = { notifyUser: jest.fn().mockRejectedValue(new Error('x')) };
+    const svc = new NotificationsService(prisma, gateway, {} as any, push);
+    const n = await svc.create({
+      userId: 'u1',
+      type: 'APPOINTMENT_REMINDER',
+      title: 't',
+      message: 'm',
+      appointmentId: 'a1',
+      pushParams: { variant: 'h24', time: '09:00 (UTC)' },
+    });
+    expect(n).not.toBeNull();
+    expect(push.notifyUser).toHaveBeenCalledWith('u1', {
+      type: 'APPOINTMENT_REMINDER',
+      notificationId: n.id,
+      appointmentId: 'a1',
+      orderId: undefined,
+      prescriptionId: undefined,
+      params: { variant: 'h24', time: '09:00 (UTC)' },
+    });
+  });
+});

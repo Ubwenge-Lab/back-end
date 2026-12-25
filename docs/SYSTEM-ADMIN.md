@@ -40,6 +40,7 @@ Existing routes are unchanged: `GET /system-admin/stats`, `GET /system-admin/use
 {
   "database": true, "redis": false, "documentStorage": true, "emailProvider": true,
   "sentry": true, "otlp": false,
+  "push": { "configured": false },
   "jwt": { "accessSecretOk": true, "refreshSecretOk": true, "secretsDiffer": true },
   "flags": {
     "appEnv": "staging", "enforceVerificationDocs": false,
@@ -48,7 +49,7 @@ Existing routes are unchanged: `GET /system-admin/stats`, `GET /system-admin/use
 }
 ```
 
-`jwt.*Ok` means set, at least 32 characters and not a placeholder (same rule as boot validation). Values are never read into the response.
+`jwt.*Ok` means set, at least 32 characters and not a placeholder (same rule as boot validation). Values are never read into the response. `push.configured` is true only when `FIREBASE_SERVICE_ACCOUNT_JSON` (or `_B64`) holds a parseable service account (project id, client email, private key); see `docs/PUSH-NOTIFICATIONS.md`. Without it push is a silent no-op.
 
 ## `GET /api/system-admin/usage`
 

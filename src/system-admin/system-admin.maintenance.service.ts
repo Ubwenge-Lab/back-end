@@ -6,6 +6,7 @@ import { JobRunService } from './job-run';
 import { looksLikePlaceholder, resolveAppEnv } from '../config/env.validation';
 import { REQUEST_ID_PATTERN } from '../observability/request-id';
 import { enforceVerificationDocs } from '../verification/verification.config';
+import { isPushConfigured } from '../notifications/push-config';
 
 type Env = Record<string, string | undefined>;
 
@@ -172,6 +173,7 @@ export class SystemAdminMaintenanceService {
             : true;
         return { name: requested, configured };
       })(),
+      push: { configured: isPushConfigured(env) },
       jwt: {
         accessSecretOk: jwtOk('JWT_SECRET'),
         refreshSecretOk: jwtOk('JWT_REFRESH_SECRET'),

@@ -2123,6 +2123,21 @@
         ],
         "type": "object"
       },
+      "QuietHoursDto": {
+        "properties": {
+          "end": {
+            "description": "UTC, HH:MM; may be earlier than start (wraps midnight)",
+            "example": "07:00",
+            "type": "string"
+          },
+          "start": {
+            "description": "UTC, HH:MM",
+            "example": "22:00",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ReceptionistBookAppointmentDto": {
         "properties": {
           "date": {
@@ -3220,6 +3235,32 @@
           "requiresPrescription": {
             "default": false,
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateNotificationPrefsDto": {
+        "properties": {
+          "appointmentReminders": {
+            "type": "boolean"
+          },
+          "medicationReminders": {
+            "description": "Stored for the mobile app, which schedules medication reminders on the device; the server sends none.",
+            "type": "boolean"
+          },
+          "pushEnabled": {
+            "description": "Master switch for push on all your devices",
+            "type": "boolean"
+          },
+          "quietHours": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/QuietHoursDto"
+              }
+            ],
+            "description": "Push stays silent in this UTC window; null turns quiet hours off. The in-app list is unaffected.",
+            "nullable": true,
+            "type": "object"
           }
         },
         "type": "object"
@@ -10476,6 +10517,56 @@
           }
         ],
         "summary": "Remove this device (call on logout)",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/preferences": {
+      "get": {
+        "description": "Defaults (everything on, no quiet hours) when you never saved any.",
+        "operationId": "NotificationsController_getPreferences",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get your push notification preferences",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "put": {
+        "description": "Partial update: only the fields you send change. quietHours is UTC HH:MM (or null to turn off) and silences push only.",
+        "operationId": "NotificationsController_updatePreferences",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationPrefsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update your push notification preferences",
         "tags": [
           "Notifications"
         ]
