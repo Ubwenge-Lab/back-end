@@ -35,6 +35,7 @@ Code: `src/notifications/push.service.ts`, `push-config.ts`, `push-copy.ts`,
 | --- | --- |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | The full service-account JSON as one string. |
 | `FIREBASE_SERVICE_ACCOUNT_B64` | Alternative: the same JSON, base64-encoded (handy when the dashboard mangles quotes/newlines). Used only when the plain variable is empty. |
+| `APPOINTMENT_REMINDER_LEADS_MIN` | Optional. Minutes before the start, comma separated, default `1440,60,10` (24 h, 1 h, 10 min). 1440 and 60 keep their `H24` / `H1` keys in `reminder_log`; any other value N is stored as `M<N>`. Values outside 2..2880 are ignored. |
 | `APPOINTMENT_REMINDERS_CRON` | Optional. Cron expression for the reminder job, default `*/5 * * * *`. |
 | `APPOINTMENT_REMINDERS_ENABLED` | Optional. `false` stops the job without any database access. |
 
@@ -86,15 +87,29 @@ Texts are short and neutral, with no medical detail, names or codes. English exa
 - "Appointment tomorrow at 09:00 (Kigali time)" (24 h reminder)
 - "Appointment in about 1 hour, at 09:00 (Kigali time)" (1 h reminder)
 - "Your video visit starts in about 1 hour. The room opens soon." (1 h reminder, online)
+- "Your appointment starts in 10 minutes, at 09:00 (Kigali time)" (10 minute reminder)
+- "Your video room is open, join now." (10 minute reminder, online)
 - "A hospital asked to add you as a patient. Open the app." (consent request: the code is never stored or pushed; it only arrives over the live socket and the app must fetch details after opening)
 
 All times are Kigali time (owner decision, see `docs/TIMEZONE.md`); the text says so explicitly ("Kigali time" / "heure de Kigali" / "isaha ya Kigali").
 
 ## Appointment reminders
 
-Job `appointment-reminders` (visible in `GET /system-admin/health`, recorded in `job_runs`) runs every 5 minutes. SCHEDULED appointments get a reminder about 24 h and about 1 h before they start (windows: 23 h to 24 h 5 min, and 45 min to 1 h 5 min, so one missed run loses nothing), for both the patient and the doctor. A 24 h reminder is skipped for appointments booked in the last hour. Each (appointment, user, kind) is claimed once in `reminder_log` (unique key), so repeated runs and two API instances cannot duplicate it; if creating the notification fails the claim is released and the next run retries. `appointmentReminders=false` silences the reminder completely; `pushEnabled=false` or quiet hours still leave the in-app notification.
+Job `appointment-reminders` (visible in `GET /system-admin/health`, recorded in `job_runs`) runs every 5 minutes. SCHEDULED appointments get a reminder about 24 h, about 1 h and about 10 minutes before they start (configurable with `APPOINTMENT_REMINDER_LEADS_MIN`), for both the patient and the doctor. Windows: 24 h = 23 h to 24 h 5 min, 1 h = 45 min to 1 h 5 min, 10 min = 4 to 11 minutes before the start (wider than the 5-minute tick, so one missed run loses nothing, tight enough that "in 10 minutes" stays true). The 10 minute reminder says "Your appointment starts in 10 minutes, at 09:00 (Kigali time)"; for ONLINE appointments "Your video room is open, join now." (the room opens `TELEMEDICINE_OPEN_BEFORE_MIN`, default 15, before the start; with a smaller value the plain text is used). A 24 h reminder is skipped for appointments booked in the last hour. Each (appointment, user, kind) is claimed once in `reminder_log` (unique key), so repeated runs and two API instances cannot duplicate it; if creating the notification fails the claim is released and the next run retries. `appointmentReminders=false` silences the reminder completely; `pushEnabled=false` or quiet hours (Kigali time) still leave the in-app notification.
 
-If the database suspends when idle, a 5-minute job keeps it awake: set `APPOINTMENT_REMINDERS_CRON` to something sparser or `APPOINTMENT_REMINDERS_ENABLED=false`.
+Times in the texts are Kigali time (see `docs/TIMEZONE.md`). The Kinyarwanda wording of the new texts is best effort and needs a native review.
+
+### Where the job can run (free plans)
+
+The 10 minute reminder needs a tick at least every 5 minutes. That has two costs on free plans:
+
+- **Neon free plan:** a 5-minute job wakes the (auto-suspending) database every 5 minutes, so it effectively never sleeps (compute hours). Each tick is a few small queries. Options: accept it, use a sparser `APPOINTMENT_REMINDERS_CRON` (then the 10 minute reminder is skipped; configure `APPOINTMENT_REMINDER_LEADS_MIN=1440,60`), or `APPOINTMENT_REMINDERS_ENABLED=false`.
+- **Render free plan:** the web service sleeps after about 15 minutes without traffic, and the in-process cron does **not** run while it sleeps. Reminders then go out late (next time something wakes the service) or, for the 10 minute one, not at all. Options, none of which needs a paid service:
+  1. Later: an always-on paid instance (the in-process cron then just works).
+  2. A free external pinger (for example UptimeRobot or cron-job.org) calling `GET /api/health/live` every 10 minutes keeps the service awake at the cost of using the free instance hours (about 730 h/month, a bit under a Render free workspace's 750 h).
+  3. A free external scheduler calling the protected endpoint below every 5 minutes; this also wakes the service for the call (cold start about 60 s), so it combines well with option 2 or runs the job even when the in-process cron is disabled.
+
+`POST /system-admin/jobs/appointment-reminders/run` (SYSTEM_ADMIN only; SUPER_ADMIN gets 403) runs one job tick now and returns `{ job, considered, sent }` (counts only, `Cache-Control: no-store`, throttled to 12/min). It is idempotent (the `reminder_log` claims mean extra calls send nothing new), recorded in `job_runs`, and writes an audit row `JOB_RUN_TRIGGERED` (ids and counts only). It runs even when `APPOINTMENT_REMINDERS_ENABLED=false`. Caveat: an external scheduler needs a SYSTEM_ADMIN access token, which expires, so the scheduler must log in first (two calls); keep those credentials in the scheduler's secret store, never in the repo. If this is too fiddly, prefer option 2.
 
 ## Medication reminders (on the device)
 

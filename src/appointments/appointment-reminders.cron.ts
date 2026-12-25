@@ -35,7 +35,7 @@ export class AppointmentRemindersCron {
   @TrackJob('appointment-reminders')
   async tracked() {
     try {
-      await this.reminders.run();
+      return await this.reminders.run();
     } catch (e) {
       this.logger.error(`Appointment reminders failed: ${(e as Error).name}`);
       throw e;

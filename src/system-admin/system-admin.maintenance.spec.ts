@@ -11,6 +11,8 @@ import { SystemAdminController } from './system-admin.controller';
 import { SystemAdminService } from './system-admin.service';
 import { SystemAdminMaintenanceService } from './system-admin.maintenance.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { AppointmentRemindersCron } from '../appointments/appointment-reminders.cron';
+import { AuditService } from '../audit/audit.service';
 import { TrackJob, JobRunService, truncateJobError } from './job-run';
 
 /** Test auth: "Authorization: <ROLE>"; missing header -> 401 like the real guard. */
@@ -37,20 +39,24 @@ describe('system-admin maintenance routes (HTTP)', () => {
     getHealth: jest.fn().mockResolvedValue({ ok: 1 }),
     getSetupCheck: jest.fn().mockReturnValue({ ok: 1 }),
     getUsage: jest.fn().mockResolvedValue({ ok: 1 }),
-    lookupRequest: jest
-      .fn()
-      .mockResolvedValue({
-        requestId: 'abcdef123456',
-        sentryUrl: null,
-        auditLogs: [],
-      }),
+    lookupRequest: jest.fn().mockResolvedValue({
+      requestId: 'abcdef123456',
+      sentryUrl: null,
+      auditLogs: [],
+    }),
   };
+  const cron = {
+    tracked: jest.fn().mockResolvedValue({ considered: 4, sent: 3 }),
+  };
+  const audit = { log: jest.fn().mockResolvedValue(undefined) };
   beforeAll(async () => {
     const mod = await Test.createTestingModule({
       controllers: [SystemAdminController],
       providers: [
         { provide: SystemAdminService, useValue: {} },
         { provide: SystemAdminMaintenanceService, useValue: maint },
+        { provide: AppointmentRemindersCron, useValue: cron },
+        { provide: AuditService, useValue: audit },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -128,7 +134,9 @@ describe('SystemAdminMaintenanceService', () => {
       private_key: privateKey,
     });
     expect(svc().getSetupCheck({}).push).toEqual({ configured: false });
-    expect(svc().getSetupCheck({ FIREBASE_SERVICE_ACCOUNT_JSON: 'nope' }).push).toEqual({ configured: false });
+    expect(
+      svc().getSetupCheck({ FIREBASE_SERVICE_ACCOUNT_JSON: 'nope' }).push,
+    ).toEqual({ configured: false });
     const on = svc().getSetupCheck({ FIREBASE_SERVICE_ACCOUNT_JSON: sa });
     expect(on.push).toEqual({ configured: true });
     expect(JSON.stringify(on)).not.toContain('PRIVATE KEY');
@@ -185,19 +193,17 @@ describe('SystemAdminMaintenanceService', () => {
   });
 
   it('lookup builds a Sentry URL only when the org slug is set; audit select is minimal', async () => {
-    const findMany = jest
-      .fn()
-      .mockResolvedValue([
-        {
-          id: 'a',
-          createdAt: new Date(0),
-          action: 'X',
-          outcome: 'SUCCESS',
-          actorRole: 'R',
-          targetType: null,
-          targetId: null,
-        },
-      ]);
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        id: 'a',
+        createdAt: new Date(0),
+        action: 'X',
+        outcome: 'SUCCESS',
+        actorRole: 'R',
+        targetType: null,
+        targetId: null,
+      },
+    ]);
     const s = svc({ auditLog: { findMany } });
     const none = await s.lookupRequest('abcdef123456', {});
     expect(none.sentryUrl).toBeNull();
@@ -287,5 +293,76 @@ describe('TrackJob', () => {
 
   it('truncateJobError caps length', () => {
     expect(truncateJobError(new Error('y'.repeat(900))).length).toBe(300);
+  });
+});
+
+describe('POST /system-admin/jobs/appointment-reminders/run', () => {
+  let app: INestApplication;
+  const cron = {
+    tracked: jest.fn().mockResolvedValue({ considered: 4, sent: 3 }),
+  };
+  const audit = { log: jest.fn().mockResolvedValue(undefined) };
+  beforeAll(async () => {
+    const mod = await Test.createTestingModule({
+      controllers: [SystemAdminController],
+      providers: [
+        { provide: SystemAdminService, useValue: {} },
+        { provide: SystemAdminMaintenanceService, useValue: {} },
+        { provide: AppointmentRemindersCron, useValue: cron },
+        { provide: AuditService, useValue: audit },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useClass(FakeJwtGuard)
+      .compile();
+    app = mod.createNestApplication();
+    await app.init();
+  });
+  afterAll(async () => app?.close());
+  beforeEach(() => {
+    cron.tracked.mockClear();
+    audit.log.mockClear();
+  });
+  const url = '/system-admin/jobs/appointment-reminders/run';
+
+  it('401 without a token, 403 for every other role (SUPER_ADMIN included): the job never runs', async () => {
+    await request(app.getHttpServer()).post(url).expect(403); // FakeJwtGuard denies (no header)
+    for (const role of [
+      'SUPER_ADMIN',
+      'HOSPITAL_ADMIN',
+      'DOCTOR',
+      'PATIENT',
+      'PHARMACIST',
+    ]) {
+      await request(app.getHttpServer())
+        .post(url)
+        .set('Authorization', role)
+        .expect(403);
+    }
+    expect(cron.tracked).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it('SYSTEM_ADMIN runs it: counts only, no-store, audited once per call', async () => {
+    const res = await request(app.getHttpServer())
+      .post(url)
+      .set('Authorization', 'SYSTEM_ADMIN')
+      .expect(200);
+    expect(res.body).toEqual({
+      job: 'appointment-reminders',
+      considered: 4,
+      sent: 3,
+    });
+    expect(res.headers['cache-control']).toContain('no-store');
+    expect(cron.tracked).toHaveBeenCalledTimes(1);
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorId: 'u1',
+        action: 'JOB_RUN_TRIGGERED',
+        targetType: 'JOB',
+        targetId: 'appointment-reminders',
+        metadata: { considered: 4, sent: 3 },
+      }),
+    );
   });
 });

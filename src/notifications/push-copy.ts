@@ -6,7 +6,9 @@ export type PushLocale = 'en' | 'fr' | 'rw';
 
 export interface PushCopyParams {
   /** APPOINTMENT_REMINDER: which reminder. */
-  variant?: 'h24' | 'h1' | 'h1_online';
+  variant?: 'h24' | 'h1' | 'h1_online' | 'min' | 'min_online';
+  /** APPOINTMENT_REMINDER min / min_online: minutes before the start (e.g. 10). */
+  minutes?: number;
   /** APPOINTMENT_REMINDER: already formatted, e.g. "09:00 (Kigali time)". */
   time?: string;
   /** APPOINTMENT_REMINDER h24: where the appointment day falls relative to now (Kigali dates). */
@@ -74,25 +76,37 @@ const COPY: Record<string, Record<PushLocale, Copy>> = {
   },
   APPOINTMENT_REMINDER: {
     en: T('Appointment reminder', (p) =>
-      p.variant === 'h1_online'
-        ? 'Your video visit starts in about 1 hour. The room opens soon.'
-        : p.variant === 'h1'
-          ? `Appointment in about 1 hour, at ${p.time ?? ''}`
-          : `Appointment ${p.day === 'tomorrow' ? 'tomorrow ' : p.day === 'today' ? 'today ' : ''}at ${p.time ?? ''}`,
+      p.variant === 'min_online'
+        ? 'Your video room is open, join now.'
+        : p.variant === 'min'
+          ? `Your appointment starts in ${p.minutes ?? 10} minutes, at ${p.time ?? ''}`
+          : p.variant === 'h1_online'
+            ? 'Your video visit starts in about 1 hour. The room opens soon.'
+            : p.variant === 'h1'
+              ? `Appointment in about 1 hour, at ${p.time ?? ''}`
+              : `Appointment ${p.day === 'tomorrow' ? 'tomorrow ' : p.day === 'today' ? 'today ' : ''}at ${p.time ?? ''}`,
     ),
     fr: T('Rappel de rendez-vous', (p) =>
-      p.variant === 'h1_online'
-        ? 'Votre consultation vidéo commence dans environ 1 heure. La salle ouvre bientôt.'
-        : p.variant === 'h1'
-          ? `Rendez-vous dans environ 1 heure, à ${p.time ?? ''}`
-          : `Rendez-vous ${p.day === 'tomorrow' ? 'demain ' : p.day === 'today' ? 'aujourd’hui ' : ''}à ${p.time ?? ''}`,
+      p.variant === 'min_online'
+        ? 'Votre salle vidéo est ouverte, rejoignez maintenant.'
+        : p.variant === 'min'
+          ? `Votre rendez-vous commence dans ${p.minutes ?? 10} minutes, à ${p.time ?? ''}`
+          : p.variant === 'h1_online'
+            ? 'Votre consultation vidéo commence dans environ 1 heure. La salle ouvre bientôt.'
+            : p.variant === 'h1'
+              ? `Rendez-vous dans environ 1 heure, à ${p.time ?? ''}`
+              : `Rendez-vous ${p.day === 'tomorrow' ? 'demain ' : p.day === 'today' ? 'aujourd’hui ' : ''}à ${p.time ?? ''}`,
     ),
     rw: T('Kwibutsa gahunda', (p) =>
-      p.variant === 'h1_online'
-        ? 'Isura ya videwo itangira nyuma y’isaha imwe. Icyumba kigiye gufungurwa.'
-        : p.variant === 'h1'
-          ? `Gahunda nyuma y’isaha imwe, saa ${p.time ?? ''}`
-          : `Gahunda ${p.day === 'tomorrow' ? 'ejo ' : p.day === 'today' ? 'uyu munsi ' : ''}saa ${p.time ?? ''}`,
+      p.variant === 'min_online'
+        ? 'Icyumba cya videwo cyarafunguwe, injira nonaha.' // rw: best effort, needs native review
+        : p.variant === 'min'
+          ? `Gahunda yawe itangira nyuma y’iminota ${p.minutes ?? 10}, saa ${p.time ?? ''}` // rw: best effort
+          : p.variant === 'h1_online'
+            ? 'Isura ya videwo itangira nyuma y’isaha imwe. Icyumba kigiye gufungurwa.'
+            : p.variant === 'h1'
+              ? `Gahunda nyuma y’isaha imwe, saa ${p.time ?? ''}`
+              : `Gahunda ${p.day === 'tomorrow' ? 'ejo ' : p.day === 'today' ? 'uyu munsi ' : ''}saa ${p.time ?? ''}`,
     ),
   },
   PATIENT_CONSENT_REQUEST: {

@@ -80,7 +80,11 @@ d('appointment reminders (real Postgres)', () => {
     const a = async (inMs: number, extra: any = {}) =>
       (
         await prisma.appointment.create({
-          data: { ...base, date: new Date(NOW.getTime() + inMs), ...extra },
+          data: {
+            ...base, // stored as the Kigali wall clock labelled Z (default mode): real start + 2 h
+            date: new Date(NOW.getTime() + inMs + 2 * H),
+            ...extra,
+          },
         })
       ).id;
     ids.appts = [
@@ -88,6 +92,7 @@ d('appointment reminders (real Postgres)', () => {
       await a(1 * H, { type: 'ONLINE' }),
       await a(6 * H),
       await a(1 * H, { status: 'CANCELLED' }),
+      await a(10 * 60_000, { type: 'ONLINE' }),
     ];
   });
 
@@ -112,22 +117,43 @@ d('appointment reminders (real Postgres)', () => {
       ids.appts[1],
     ]);
 
+    expect((await svc.findDue('M10', NOW)).map((x) => x.id)).toEqual([
+      ids.appts[4],
+    ]);
+
     const [r1, r2] = await Promise.all([svc.run(NOW), svc2.run(NOW)]);
-    expect(r1.sent + r2.sent).toBe(4); // 2 appointments x (patient + doctor), claimed once
+    expect(r1.sent + r2.sent).toBe(6); // 3 appointments x (patient + doctor), claimed once
     expect(sent.map((s) => s.appointmentId).sort()).toEqual(
-      [ids.appts[0], ids.appts[0], ids.appts[1], ids.appts[1]].sort(),
+      [
+        ids.appts[0],
+        ids.appts[0],
+        ids.appts[1],
+        ids.appts[1],
+        ids.appts[4],
+        ids.appts[4],
+      ].sort(),
     );
     const patientMsg = sent.find(
       (s) => s.userId === ids.users[1] && s.appointmentId === ids.appts[1],
     );
     expect(patientMsg.message).toMatch(/Icyumba|videwo/); // rw locale, online variant
+    const tenMin = sent.find(
+      (s) => s.userId === ids.users[1] && s.appointmentId === ids.appts[4],
+    );
+    expect(tenMin.message).toMatch(/Icyumba cya videwo/); // 10 minute reminder, online, rw
 
     expect((await svc.run(new Date(NOW.getTime() + 5 * 60_000))).sent).toBe(0);
     expect(
       await prisma.reminderLog.count({
         where: { appointmentId: { in: ids.appts } },
       }),
-    ).toBe(4);
+    ).toBe(6);
+    // the 10 minute reminder is logged under its own kind, so it never blocks or repeats the others
+    expect(
+      await prisma.reminderLog.count({
+        where: { appointmentId: ids.appts[4], kind: 'M10' },
+      }),
+    ).toBe(2);
   });
 
   it('deleting an appointment removes its reminder log rows', async () => {

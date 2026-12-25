@@ -3,8 +3,11 @@ import { SystemAdminController } from './system-admin.controller';
 import { SystemAdminService } from './system-admin.service';
 import { SystemAdminMaintenanceService } from './system-admin.maintenance.service';
 import { JobRunService } from './job-run';
+import { AppointmentsModule } from '../appointments/appointments.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
+  imports: [AppointmentsModule, AuditModule],
   controllers: [SystemAdminController],
   providers: [SystemAdminService, SystemAdminMaintenanceService, JobRunService],
   exports: [JobRunService],
