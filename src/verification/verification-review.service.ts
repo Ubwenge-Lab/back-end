@@ -15,7 +15,7 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ListPage, toListPage, ListPageParams } from '../common/utils/pagination';
 import { AuthUser, cleanText, VerificationService } from './verification.service';
-import { effectiveDocStatus } from './verification-status.util';
+import { documentCompleteness, DocumentCompleteness, effectiveDocStatus } from './verification-status.util';
 import { enforceVerificationDocs, signedUrlTtlSeconds } from './verification.config';
 
 type Meta = { ip?: string; userAgent?: string };
@@ -122,6 +122,19 @@ export class VerificationReviewService {
     return out;
   }
 
+  /** Document completeness for many subjects of one type with a single query (queue screens). */
+  async completenessFor(type: VerificationSubjectType, ids: string[], now = new Date()): Promise<Map<string, DocumentCompleteness>> {
+    const out = new Map<string, DocumentCompleteness>();
+    if (ids.length === 0) return out;
+    const docs = (await this.prisma.verificationDocument.findMany({
+      where: { subjectType: type, subjectId: { in: ids } },
+    })) as any[];
+    for (const id of ids) {
+      out.set(id, documentCompleteness(type, docs.filter((d) => d.subjectId === id), now));
+    }
+    return out;
+  }
+
   /** Checklist of any subject for the review screen. */
   async subjectChecklist(type: VerificationSubjectType, id: string) {
     const row = await this.findSubject(type, id);
@@ -132,6 +145,7 @@ export class VerificationReviewService {
     });
     return {
       ...base,
+      completeness: documentCompleteness(type, docs as any[]),
       documents: (docs as any[]).map((d) => toReviewView(d, row.name)),
     };
   }

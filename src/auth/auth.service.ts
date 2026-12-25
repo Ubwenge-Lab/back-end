@@ -7,8 +7,10 @@ import {
   BadRequestException,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Role } from '../common/constants/role.enum';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,6 +20,11 @@ import { PharmaciesService } from '../pharmacies/pharmacies.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
 import * as Sentry from '@sentry/nestjs';
+import {
+  PreparedLegacy,
+  SignupDocumentsService,
+  verificationNextStep,
+} from '../verification/signup-documents.service';
 import {
   LoginDto,
   RegisterPatientDto,
@@ -71,7 +78,16 @@ export class AuthService {
     private notificationsService: NotificationsService,
     private auditService: AuditService,
     private principalValidator: PrincipalValidator,
+    @Optional() private signupDocs?: SignupDocumentsService,
   ) { }
+
+  /** Splits legacy base64 document fields; without the verification module they pass through unchanged. */
+  private prepareLegacy(inputs: Array<{ field: any; value?: string | null }>): PreparedLegacy {
+    if (this.signupDocs) return this.signupDocs.prepare(inputs);
+    const columns: any = {};
+    for (const i of inputs) if (typeof i.value === 'string' && i.value) columns[i.field] = i.value;
+    return { columns, files: [] };
+  }
 
   // ========================================
   // LOGIN (For ALL users including SUPER_ADMIN)
@@ -563,6 +579,13 @@ export class AuthService {
       throw new BadRequestException('Passwords do not match');
     }
 
+    // Validate any legacy base64 documents BEFORE creating anything (400/413 with no side effects).
+    const legacy = this.prepareLegacy([
+      { field: 'rdbCertificate', value: dto.rdbCertificate },
+      { field: 'pharmacyLicense', value: dto.pharmacyLicense },
+      { field: 'businessRegistration', value: dto.businessRegistration },
+    ]);
+
     const hashedPassword = await bcrypt.hash(dto.password, 10);
     const verificationCode = this.generateVerificationCode();
     const verificationCodeExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -584,15 +607,22 @@ export class AuthService {
             latitude: dto.latitude,
             longitude: dto.longitude,
             dateOfIncorporation: new Date(dto.dateOfIncorporation),
-            rdbCertificate: dto.rdbCertificate,
-            pharmacyLicense: dto.pharmacyLicense,
-            businessRegistration: dto.businessRegistration,
+            rdbCertificate: legacy.columns.rdbCertificate,
+            pharmacyLicense: legacy.columns.pharmacyLicense,
+            businessRegistration: legacy.columns.businessRegistration,
             status: 'PENDING',
           },
         },
       },
       include: { pharmacy: true },
     });
+
+    await this.signupDocs?.store(
+      { id: user.id, email: user.email, role: Role.PHARMACY },
+      'PHARMACY',
+      user.pharmacy.id,
+      legacy.files,
+    );
 
     try {
       await this.notificationsService.sendVerificationEmail(
@@ -612,6 +642,7 @@ export class AuthService {
       userId: user.id,
       pharmacyId: user.pharmacy.id,
       status: 'PENDING',
+      verification: verificationNextStep('PHARMACY', user.pharmacy.id),
     };
   }
 
@@ -628,6 +659,12 @@ export class AuthService {
     if (dto.password !== dto.confirmPassword) {
       throw new BadRequestException('Passwords do not match');
     }
+
+    const legacy = this.prepareLegacy([
+      { field: 'rdbCertificate', value: dto.rdbCertificate },
+      { field: 'hospitalLicense', value: dto.hospitalLicense },
+      { field: 'businessRegistration', value: dto.businessRegistration },
+    ]);
 
     const hashedPassword = await bcrypt.hash(dto.password, 10);
     const verificationCode = this.generateVerificationCode();
@@ -652,15 +689,22 @@ export class AuthService {
             dateOfIncorporation: dto.dateOfIncorporation
               ? new Date(dto.dateOfIncorporation)
               : null,
-            rdbCertificate: dto.rdbCertificate,
-            pharmacyLicense: dto.hospitalLicense,
-            businessRegistration: dto.businessRegistration,
+            rdbCertificate: legacy.columns.rdbCertificate,
+            pharmacyLicense: legacy.columns.hospitalLicense,
+            businessRegistration: legacy.columns.businessRegistration,
             status: 'PENDING',
           },
         },
       },
       include: { hospital: true },
     });
+
+    await this.signupDocs?.store(
+      { id: user.id, email: user.email, role: Role.HOSPITAL_ADMIN },
+      'HOSPITAL',
+      user.hospital.id,
+      legacy.files,
+    );
 
     try {
       await this.notificationsService.sendVerificationEmail(
@@ -681,6 +725,7 @@ export class AuthService {
       userId: user.id,
       hospitalId: user.hospital.id,
       status: 'PENDING',
+      verification: verificationNextStep('HOSPITAL', user.hospital.id),
     };
   }
 
@@ -1174,19 +1219,36 @@ export class AuthService {
     return { message: 'Password changed successfully', ...tokens };
   }
 
-  async uploadBranchLicense(userId: string, licenseUrl: string) {
+  async uploadBranchLicense(userId: string, licenseUrl?: string) {
     const branch = await this.prisma.branch.findFirst({
       where: { managerId: userId },
     });
 
     if (!branch) throw new BadRequestException('Branch not found');
+    const verification = verificationNextStep('BRANCH', branch.id);
 
+    // No legacy value: nothing to store. The manager uploads the SECTOR_LICENCE through the
+    // verification endpoints; the branch stays visible to the super admin as INVITED/PENDING.
+    if (!licenseUrl) {
+      return {
+        message: 'No document received. Upload your licence through the verification endpoints.',
+        verification,
+      };
+    }
+
+    const legacy = this.prepareLegacy([{ field: 'pharmacyLicense', value: licenseUrl }]);
     await this.prisma.branch.update({
       where: { id: branch.id },
-      data: { pharmacyLicense: licenseUrl, branchStatus: 'PENDING' },
+      data: { pharmacyLicense: legacy.columns.pharmacyLicense, branchStatus: 'PENDING' },
     });
+    await this.signupDocs?.store(
+      { id: userId, email: branch.branchManagerEmail ?? '', role: Role.BRANCH_MANAGER },
+      'BRANCH',
+      branch.id,
+      legacy.files,
+    );
 
-    return { message: 'License uploaded. Awaiting admin approval.' };
+    return { message: 'License uploaded. Awaiting admin approval.', verification };
   }
 
   // ========================================

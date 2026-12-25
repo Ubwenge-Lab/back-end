@@ -60,3 +60,46 @@ export function deriveSubjectStatus(
   if (anyPending || (allAccepted && !parentOk)) return 'PENDING_REVIEW';
   return 'UNVERIFIED';
 }
+
+export interface DocumentCompleteness {
+  requiredTotal: number;
+  requiredAccepted: number;
+  /** Required slots with no document at all. */
+  missing: VerificationDocType[];
+  /** Required slots with a document waiting for review. */
+  pendingReview: VerificationDocType[];
+  /** Required slots whose document was rejected or has expired. */
+  rejectedOrExpired: VerificationDocType[];
+  complete: boolean;
+}
+
+/** Required slots accepted vs missing, for the super admin's queue. Ids and slot names only. */
+export function documentCompleteness(
+  subject: VerificationSubjectType,
+  docs: DocLike[],
+  now: Date = new Date(),
+): DocumentCompleteness {
+  const latest = latestPerSlot(docs);
+  const required = REQUIRED_SLOTS[subject];
+  const out: DocumentCompleteness = {
+    requiredTotal: required.length,
+    requiredAccepted: 0,
+    missing: [],
+    pendingReview: [],
+    rejectedOrExpired: [],
+    complete: false,
+  };
+  for (const slot of required) {
+    const d = latest.get(slot);
+    if (!d) {
+      out.missing.push(slot);
+      continue;
+    }
+    const st = effectiveDocStatus(d, now);
+    if (st === 'ACCEPTED') out.requiredAccepted += 1;
+    else if (st === 'PENDING_REVIEW') out.pendingReview.push(slot);
+    else out.rejectedOrExpired.push(slot);
+  }
+  out.complete = out.requiredAccepted === out.requiredTotal;
+  return out;
+}

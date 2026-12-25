@@ -2243,6 +2243,8 @@
             "type": "string"
           },
           "businessRegistration": {
+            "deprecated": true,
+            "description": "DEPRECATED. Optional. Stored as the RDB_FULL_REGISTRATION document. Prefer the verification upload endpoints.",
             "type": "string"
           },
           "confirmPassword": {
@@ -2255,6 +2257,8 @@
             "type": "string"
           },
           "hospitalLicense": {
+            "deprecated": true,
+            "description": "DEPRECATED. Optional. Stored as the SECTOR_LICENCE document (MOH facility licence). Prefer the verification upload endpoints.",
             "type": "string"
           },
           "hospitalName": {
@@ -2273,6 +2277,8 @@
             "type": "string"
           },
           "rdbCertificate": {
+            "deprecated": true,
+            "description": "DEPRECATED. Optional. Stored as the RDB_CERTIFICATE document when it is a PDF/JPEG/PNG/WebP (data URL or base64, max 5 MB) and document storage is configured. Prefer uploading the document after sign-up via the `verification.uploadPath` in the response.",
             "type": "string"
           },
           "representativeName": {
@@ -2289,10 +2295,7 @@
           "address",
           "latitude",
           "longitude",
-          "dateOfIncorporation",
-          "rdbCertificate",
-          "hospitalLicense",
-          "businessRegistration"
+          "dateOfIncorporation"
         ],
         "type": "object"
       },
@@ -2354,7 +2357,8 @@
             "type": "string"
           },
           "businessRegistration": {
-            "description": "Business registration certificate/number",
+            "deprecated": true,
+            "description": "DEPRECATED. Optional. Stored as the RDB_FULL_REGISTRATION document (same rules as rdbCertificate). Prefer the verification upload endpoints.",
             "type": "string"
           },
           "confirmPassword": {
@@ -2379,7 +2383,8 @@
             "type": "string"
           },
           "pharmacyLicense": {
-            "description": "Pharmacy license number/certificate",
+            "deprecated": true,
+            "description": "DEPRECATED. Optional. Stored as the SECTOR_LICENCE document (same rules as rdbCertificate). Prefer the verification upload endpoints.",
             "type": "string"
           },
           "pharmacyName": {
@@ -2389,7 +2394,8 @@
             "type": "string"
           },
           "rdbCertificate": {
-            "description": "RDB (Rwanda Development Board) certificate",
+            "deprecated": true,
+            "description": "DEPRECATED. Optional. Stored as the RDB_CERTIFICATE document when it is a PDF/JPEG/PNG/WebP (data URL or base64, max 5 MB) and document storage is configured. Prefer uploading the document after sign-up via the `verification.uploadPath` in the response.",
             "type": "string"
           },
           "representativeName": {
@@ -2406,10 +2412,7 @@
           "address",
           "latitude",
           "longitude",
-          "dateOfIncorporation",
-          "rdbCertificate",
-          "pharmacyLicense",
-          "businessRegistration"
+          "dateOfIncorporation"
         ],
         "type": "object"
       },
@@ -3454,7 +3457,13 @@
         "type": "object"
       },
       "UploadBranchLicenseDto": {
-        "properties": {},
+        "properties": {
+          "pharmacyLicense": {
+            "deprecated": true,
+            "description": "DEPRECATED. Optional. A licence as a PDF/JPEG/PNG/WebP data URL or base64 (max 5 MB) is stored as the SECTOR_LICENCE document when document storage is configured. Prefer POST /verification/BRANCH/{id}/documents.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "UploadLabResultDto": {

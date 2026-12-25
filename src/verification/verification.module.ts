@@ -7,6 +7,7 @@ import { VerificationController } from './verification.controller';
 import { VerificationExpiryCron } from './verification-expiry.cron';
 import { VerificationReviewService } from './verification-review.service';
 import { VerificationService } from './verification.service';
+import { SignupDocumentsService } from './signup-documents.service';
 
 /**
  * Document verification (Phase 0). Storage is bound behind the DOCUMENT_STORAGE token so the
@@ -19,9 +20,10 @@ import { VerificationService } from './verification.service';
   providers: [
     { provide: DOCUMENT_STORAGE, useFactory: () => new R2DocumentStorage() },
     VerificationService,
+    SignupDocumentsService,
     VerificationReviewService,
     VerificationExpiryCron,
   ],
-  exports: [DOCUMENT_STORAGE, VerificationService, VerificationReviewService],
+  exports: [DOCUMENT_STORAGE, VerificationService, SignupDocumentsService, VerificationReviewService],
 })
 export class VerificationModule {}
