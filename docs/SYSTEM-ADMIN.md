@@ -32,7 +32,9 @@ Existing routes are unchanged: `GET /system-admin/stats`, `GET /system-admin/use
 
 ### Recording job runs
 
-`@TrackJob('job-name')` (in `src/system-admin/job-run.ts`) goes directly under `@Cron` on each scheduled method. It inserts a `job_runs` row at start, updates `finishedAt`/`ok`/`errorMessage` (redacted, max 300 chars) at the end, rethrows the original error, and never lets a recording failure affect the job. Retention: rows older than 30 days are deleted after every run. Tracked jobs: `verification-expiry-job`, `platform-monthly-subscription`, `growth-table-cleanup`, `audit-cleanup-job`, `reporting-views-refresh`, `inventory-low-stock`, `inventory-expiry-check`, `inpatient-daily-ward-charges`.
+`@TrackJob('job-name')` (in `src/system-admin/job-run.ts`) goes directly under `@Cron` on each scheduled method. It inserts a `job_runs` row at start, updates `finishedAt`/`ok`/`errorMessage` (redacted, max 300 chars) at the end, rethrows the original error, and never lets a recording failure affect the job. Retention: rows older than 30 days are deleted after every run. Tracked jobs: `verification-expiry-job`, `platform-monthly-subscription`, `growth-table-cleanup`, `audit-cleanup-job`, `reporting-views-refresh`, `inventory-low-stock`, `inventory-expiry-check`, `inpatient-daily-ward-charges`, `appointment-reminders`.
+
+`appointment-reminders` runs every 5 minutes (`APPOINTMENT_REMINDERS_CRON` overrides the schedule; `APPOINTMENT_REMINDERS_ENABLED=false` turns it off with no database access at all). It sends SCHEDULED appointments a reminder about 24 h and about 1 h before the start (UTC times, shown with an explicit "UTC"; ONLINE appointments say the video room opens soon). Each reminder goes out once per appointment, recipient and kind (`reminder_log` unique key, safe with two API instances). The in-app notification is always created; the push is added only when Firebase is configured and the user's preferences allow it. If the database is a serverless one that suspends when idle, a 5-minute job keeps it awake: lower the frequency or disable the job.
 
 ## `GET /api/system-admin/setup-check`
 

@@ -377,6 +377,7 @@ export class AppointmentsService {
       await this.notificationsService.create({
         userId: patientUserId,
         type: 'APPOINTMENT_BOOKED',
+        appointmentId: appointment.id,
         title: 'Appointment Confirmed',
         message: `Your appointment with ${doctorName} is confirmed for ${date.toDateString()}.`,
       });

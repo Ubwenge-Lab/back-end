@@ -588,6 +588,7 @@ model Appointment {
   triageVitals          TriageVitals?
   idempotencyKeys       AppointmentIdempotencyKey[]
   chatMessages          ChatMessage[]
+  reminderLogs          ReminderLog[]
 
   @@index([patientId])
   @@index([hospitalId])
@@ -1240,6 +1241,7 @@ enum NotificationType {
   PRESCRIPTION_READY
   VERIFICATION_UPDATE
   PATIENT_CONSENT_REQUEST
+  APPOINTMENT_REMINDER
 }
 
 enum PrescriptionStatus {
@@ -2266,4 +2268,20 @@ model NotificationPref {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("notification_prefs")
+}
+
+/// One row per reminder actually claimed (appointment x recipient x kind). The unique key is what
+/// makes the reminder job idempotent, also across two API instances running at once.
+model ReminderLog {
+  id            String   @id @default(uuid())
+  appointmentId String
+  userId        String
+  /// 'H24' | 'H1'
+  kind          String
+  sentAt        DateTime @default(now())
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@unique([appointmentId, userId, kind])
+  @@map("reminder_log")
 }
