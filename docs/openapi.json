@@ -10343,6 +10343,7 @@
     },
     "/api/notifications": {
       "get": {
+        "description": "Each item may carry an optional `data` object with structured fields (additive; null for most types). PATIENT_CONSENT_REQUEST carries `data.hospitalName`; the English `message` text is unchanged.",
         "operationId": "NotificationsController_getNotifications",
         "parameters": [
           {

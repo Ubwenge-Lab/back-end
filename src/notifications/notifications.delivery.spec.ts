@@ -41,6 +41,14 @@ function build() {
 }
 
 describe('NotificationsService.create delivery', () => {
+  it('stores the optional structured data additively, and nothing when absent', async () => {
+    const { svc, rows } = build();
+    await svc.create({ userId: 'u1', type: 'X', title: 't', message: 'm', data: { hospitalName: 'CHUK' } });
+    await svc.create({ userId: 'u2', type: 'X', title: 't', message: 'm' });
+    expect(rows[0].data).toEqual({ hospitalName: 'CHUK' });
+    expect('data' in rows[1]).toBe(false);
+  });
+
   it('delivers a pharmacy order notification to owner, manager and branch pharmacist only (deduped)', async () => {
     const { svc, rows, inbox, gateway } = build();
     await svc.create({

@@ -27,6 +27,8 @@ export interface CreateNotificationInput {
   type: any;
   title: string;
   message: string;
+  /** Optional structured fields for clients (no secrets). Stored in notifications.data. */
+  data?: Record<string, unknown> | null;
 }
 
 @Injectable()
@@ -123,6 +125,7 @@ export class NotificationsService {
             type: data.type,
             title: data.title,
             message: data.message,
+            ...(data.data ? { data: data.data as any } : {}),
           },
         });
         first ??= notification;

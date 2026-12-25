@@ -885,6 +885,8 @@ model Notification {
   type           NotificationType
   title          String
   message        String
+  /// Additive structured fields for clients (ids/names only, never a secret or a code). Null for most types.
+  data           Json?
   isRead         Boolean          @default(false)
   createdAt      DateTime         @default(now())
   order          Order?           @relation(fields: [orderId], references: [id], onDelete: Cascade)

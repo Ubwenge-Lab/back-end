@@ -36,6 +36,13 @@ describe('patient consent service', () => {
     // delivery: persisted notification has no code; email gets it; socket push is transient
     expect(JSON.stringify((h.notifications.create as jest.Mock).mock.calls)).not.toContain(code);
     expect((h.notifications.create as jest.Mock).mock.calls[0][0].userId).toBe('pat-user');
+    // structured hospital name so the app does not parse the message; message text is unchanged
+    const notif = (h.notifications.create as jest.Mock).mock.calls[0][0];
+    expect(notif.type).toBe('PATIENT_CONSENT_REQUEST');
+    expect(Object.keys(notif.data)).toEqual(['hospitalName']);
+    expect(typeof notif.data.hospitalName).toBe('string');
+    expect(notif.message).toContain(notif.data.hospitalName);
+    expect(notif.message).toMatch(/asked to add you as a patient/);
     expect(h.email.sendPatientConsentCode).toHaveBeenCalledWith(
       'patient@example.test',
       expect.objectContaining({ code }),

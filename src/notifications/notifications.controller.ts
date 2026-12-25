@@ -38,7 +38,11 @@ export class NotificationsController {
   constructor(private notificationsService: NotificationsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Get user notifications' })
+  @ApiOperation({
+    summary: 'Get user notifications',
+    description:
+      'Each item may carry an optional `data` object with structured fields (additive; null for most types). PATIENT_CONSENT_REQUEST carries `data.hospitalName`; the English `message` text is unchanged.',
+  })
   @ApiQuery({
     name: 'limit',
     required: false,
