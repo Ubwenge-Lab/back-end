@@ -2221,6 +2221,35 @@
         ],
         "type": "object"
       },
+      "RegisterDeviceDto": {
+        "properties": {
+          "appVersion": {
+            "example": "1.4.2",
+            "type": "string"
+          },
+          "locale": {
+            "description": "Device UI language, e.g. en, fr, rw (en-US is accepted)",
+            "example": "rw",
+            "type": "string"
+          },
+          "platform": {
+            "enum": [
+              "android",
+              "ios"
+            ],
+            "type": "string"
+          },
+          "token": {
+            "description": "FCM registration token of this device (20-4096 chars: letters, digits, _ - : .). Never returned by the API.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "platform"
+        ],
+        "type": "object"
+      },
       "RegisterExistingPatientDto": {
         "properties": {
           "consentToken": {
@@ -10386,6 +10415,67 @@
           }
         ],
         "summary": "Get user notifications",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/devices": {
+      "post": {
+        "description": "Call after login and whenever the FCM token refreshes. Upserts by token; the token is never returned.",
+        "operationId": "NotificationsController_registerDevice",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDeviceDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Register or refresh this device for push notifications",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/devices/{token}": {
+      "delete": {
+        "description": "Only your own device tokens can be removed; others return 404.",
+        "operationId": "NotificationsController_removeDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove this device (call on logout)",
         "tags": [
           "Notifications"
         ]

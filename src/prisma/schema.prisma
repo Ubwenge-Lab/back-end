@@ -48,6 +48,7 @@ model User {
   leaveBalances              LeaveBalance[]              @relation("LeaveBalanceOwner")
   leaveBalancesSet           LeaveBalance[]              @relation("LeaveBalanceSetter")
   phoneOtps                  PhoneOtp[]
+  deviceTokens               DeviceToken[]
 
   /// The E.164 number this user has proven control of via SMS OTP, and when.
   /// Deliberately separate from the profile `phone` fields on Patient /
@@ -2226,4 +2227,25 @@ model VerificationDocument {
   @@index([status, createdAt, id])
   @@index([expiresAt])
   @@map("verification_documents")
+}
+
+/// Push (FCM) registration tokens of a user's devices. The token is a credential for
+/// sending to that device: it is never returned by any endpoint and never logged.
+model DeviceToken {
+  id         String    @id @default(uuid())
+  userId     String
+  token      String    @unique
+  /// 'android' | 'ios' (validated at the API boundary)
+  platform   String
+  appVersion String?
+  locale     String?
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  /// Set when FCM reports the token invalid/unregistered; revoked tokens are never sent to.
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
 }

@@ -10,7 +10,13 @@ import {
   Req,
   Res,
   Delete,
+  Post,
+  BadRequestException,
+  Body,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiTags,
   ApiOperation,
@@ -25,6 +31,11 @@ import {
   sendListPage,
 } from '../common/utils/pagination';
 import { NotificationsService } from './notifications.service';
+import { DeviceTokensService } from './device-tokens.service';
+import {
+  DEVICE_TOKEN_PATTERN,
+  RegisterDeviceDto,
+} from './dto/register-device.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -35,7 +46,36 @@ import { Role } from '../common/constants/role.enum';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiBearerAuth()
 export class NotificationsController {
-  constructor(private notificationsService: NotificationsService) {}
+  constructor(
+    private notificationsService: NotificationsService,
+    private devices: DeviceTokensService,
+  ) {}
+
+  @Post('devices')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Register or refresh this device for push notifications',
+    description:
+      'Call after login and whenever the FCM token refreshes. Upserts by token; the token is never returned.',
+  })
+  registerDevice(@Req() req: any, @Body() dto: RegisterDeviceDto) {
+    return this.devices.register(req.user.sub, dto);
+  }
+
+  @Delete('devices/:token')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Remove this device (call on logout)',
+    description: 'Only your own device tokens can be removed; others return 404.',
+  })
+  removeDevice(@Req() req: any, @Param('token') token: string) {
+    if (!DEVICE_TOKEN_PATTERN.test(token)) {
+      throw new BadRequestException('token has an invalid format');
+    }
+    return this.devices.remove(req.user.sub, token);
+  }
+
 
   @Get()
   @ApiOperation({

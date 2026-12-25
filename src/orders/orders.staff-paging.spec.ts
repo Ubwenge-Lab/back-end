@@ -152,7 +152,7 @@ describe('summary / unread-count controllers', () => {
   it('notifications unread-count is no-store and user scoped', async () => {
     const svc: any = { unreadCount: jest.fn(async () => ({ unread: 2 })) };
     const res: any = { setHeader: jest.fn() };
-    const out = await new NotificationsController(svc).getUnreadCount(
+    const out = await new NotificationsController(svc, {} as any).getUnreadCount(
       { user: { sub: 'u9' } },
       res,
     );
