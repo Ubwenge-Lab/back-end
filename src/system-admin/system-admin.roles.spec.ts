@@ -20,4 +20,8 @@ describe('SystemAdminController roles', () => {
   it('keeps the user list system-admin only', () => {
     expect(rolesFor('getAllUsers')).toEqual([Role.SYSTEM_ADMIN]);
   });
+
+  it('keeps the audit-log browser system-admin only (super admin excluded)', () => {
+    expect(rolesFor('getAuditLogs')).toEqual([Role.SYSTEM_ADMIN]);
+  });
 });

@@ -4,7 +4,7 @@ Read-only operational views for the `SYSTEM_ADMIN` role. `SUPER_ADMIN` is **not*
 
 All responses carry `Cache-Control: private, no-store`. No secret, credential, token, email, phone or log content is ever returned: only booleans, counts, ids and timestamps.
 
-Existing routes are unchanged: `GET /system-admin/stats`, `GET /system-admin/users` (plus the audit-log and settings routes elsewhere).
+Existing routes are unchanged: `GET /system-admin/stats`, `GET /system-admin/users` (plus the settings routes elsewhere; audit logs are described below).
 
 ## `GET /api/system-admin/health`
 
@@ -115,3 +115,16 @@ Use this when nobody can log in as the seeded `SUPER_ADMIN` (`admin@evuze.rw`) o
    `--list` shows email, role, active/verified flags, token version and session count (never hashes). The second command is a dry run and writes nothing. The third asks for the new password twice (hidden, nothing is echoed); at least 12 characters, with upper case, lower case and a number or one of `@$!%*?&#`. For non-interactive use set `NEW_ADMIN_PASSWORD` instead. Repeat for `sysadmin@evuze.rw`. The tool prints only `ok` or `FAIL: <reason>` plus the email.
 3. It hashes with the same algorithm and cost as change-password, raises `tokenVersion` (every old access token stops working), clears the stored refresh token and all sessions, sets `isActive = true`, and writes an `ADMIN_PASSWORD_RESET` audit row (user id and role only, never the password).
 4. Afterwards: `unset DATABASE_URL DIRECT_URL`, log in with the new password, and change nothing else.
+
+## Audit logs (SYSTEM_ADMIN only)
+
+Audit logs belong to the SYSTEM_ADMIN. `GET /system-admin/audit-logs` is the browser; the SUPER_ADMIN gets 403 there like on the other system-admin routes.
+
+- Newest first, plain array body. `limit` (default 100, max 200) and `cursor` (the previous response's `X-Next-Cursor`), headers `X-Total-Count` and `X-Next-Cursor`, `Cache-Control: private, no-store`.
+- Filters: `action`, `actorId`, `entity` (the target type, e.g. `APPOINTMENT`), `from` and `to` (an ISO instant, or `YYYY-MM-DD` meaning the whole Kigali day). A bad date or `from` after `to` is 400.
+- Row: `id, createdAt, action, outcome, actorId, actorRole, entity, targetId, correlationId, metadata`. Actor e-mail, IP address and user agent are not returned, and `metadata` goes through the shared redaction (`src/observability/redact.ts`: passwords, tokens, codes, phone and ID numbers, signed URLs and bearer/JWT strings become `[REDACTED]`).
+- `GET /errors/lookup` (above) keeps returning the few audit rows of one request id.
+
+**Old route, deprecated:** `GET /audit/logs` (offset paging, unbounded `offset`) still works for SUPER_ADMIN and SYSTEM_ADMIN for ONE release so the web can switch pages, answers with `Deprecation: true` and a `Link` to the new route, and is marked `deprecated` in OpenAPI. It will then be removed (or reduced to SYSTEM_ADMIN). Its `metadata` is now redacted too. Nothing else exposes audit rows; `GET /system-admin/stats` only shows a count.
+
+The SUPER_ADMIN keeps the review history of a specific hospital or pharmacy inside the verification review screen (`/super-admin/verification/...`); only the global audit-log browser moved.

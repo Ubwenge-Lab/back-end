@@ -4856,6 +4856,7 @@
     },
     "/api/audit/logs": {
       "get": {
+        "deprecated": true,
         "operationId": "AuditController_getLogs",
         "parameters": [
           {
@@ -4926,7 +4927,7 @@
             "bearer": []
           }
         ],
-        "summary": "Retrieve audit logs (SUPER_ADMIN only)",
+        "summary": "DEPRECATED: use GET /system-admin/audit-logs (SYSTEM_ADMIN only). Kept for SUPER_ADMIN and SYSTEM_ADMIN for one release, then removed.",
         "tags": [
           "Audit"
         ]
@@ -14912,6 +14913,90 @@
         "summary": "Get public platform settings (e.g. support contact info)",
         "tags": [
           "Support"
+        ]
+      }
+    },
+    "/api/system-admin/audit-logs": {
+      "get": {
+        "operationId": "SystemAdminController_getAuditLogs",
+        "parameters": [
+          {
+            "description": "Max rows (default 100, max 200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "example": "LOGIN_SUCCESS",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actorId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target type, e.g. User, APPOINTMENT",
+            "in": "query",
+            "name": "entity",
+            "required": false,
+            "schema": {
+              "example": "APPOINTMENT",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ISO instant, or YYYY-MM-DD (start of that Kigali day)",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "ISO instant, or YYYY-MM-DD (end of that Kigali day)",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Audit log browser (newest first). Plain array body; X-Total-Count and X-Next-Cursor headers describe paging. Actor e-mail, IP and user agent are not returned and metadata is redacted. Cache-Control: private, no-store",
+        "tags": [
+          "System Admin"
         ]
       }
     },
