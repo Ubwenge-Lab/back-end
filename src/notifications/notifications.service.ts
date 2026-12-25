@@ -39,6 +39,15 @@ export class NotificationsService {
     private emailService: EmailService,
   ) {}
 
+  /** Transient socket push that is never stored (e.g. a consent code). */
+  pushTransient(userId: string, event: string, payload: unknown): boolean {
+    try {
+      return this.gateway.sendEventToUser(userId, event, payload);
+    } catch {
+      return false;
+    }
+  }
+
   /** Drop a user's live notification sockets (their session was revoked). */
   disconnectUser(userId: string) {
     this.gateway.disconnectUser(userId);

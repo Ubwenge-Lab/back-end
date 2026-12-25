@@ -125,6 +125,13 @@ export class NotificationsGateway
     this.server?.in(`user_${userId}`).disconnectSockets(true);
   }
 
+  /** Transient push (not stored). Used for values that must never be persisted, e.g. consent codes. */
+  sendEventToUser(userId: string, event: string, payload: unknown): boolean {
+    if (!this.server) return false;
+    this.server.to(`user_${userId}`).emit(event, payload);
+    return true;
+  }
+
   sendNotificationToUser(userId: string, notification: any) {
     if (this.server) {
       this.server.to(`user_${userId}`).emit('newNotification', notification);

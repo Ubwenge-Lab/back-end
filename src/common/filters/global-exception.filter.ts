@@ -120,8 +120,25 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
       });
     }
 
+    // Optional machine-readable extras an exception may carry (stable error code, retry hints).
+    const extras: Record<string, unknown> = {};
+    if (exception instanceof HttpException) {
+      const r = exception.getResponse();
+      if (typeof r === 'object' && r !== null) {
+        const o = r as Record<string, unknown>;
+        if (typeof o.code === 'string') extras.code = o.code;
+        if (typeof o.retryAfterSeconds === 'number')
+          extras.retryAfterSeconds = o.retryAfterSeconds;
+        if (typeof o.attemptsRemaining === 'number')
+          extras.attemptsRemaining = o.attemptsRemaining;
+        if (status === HttpStatus.TOO_MANY_REQUESTS && typeof o.retryAfterSeconds === 'number')
+          response.setHeader?.('Retry-After', String(o.retryAfterSeconds));
+      }
+    }
+
     response.status(status).json({
       statusCode: status,
+      ...extras,
       message:
         typeof clientMessage === 'string'
           ? clientMessage

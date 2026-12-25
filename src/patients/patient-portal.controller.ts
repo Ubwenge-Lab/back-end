@@ -20,6 +20,13 @@ import { Role } from '../common/constants/role.enum';
 export class PatientPortalController {
   constructor(private readonly patientsService: PatientsService) {}
 
+  @Get('linked-hospitals')
+  @Roles(Role.PATIENT)
+  @ApiOperation({ summary: 'Hospitals that have registered me as a patient' })
+  getLinkedHospitals(@Req() req: any) {
+    return this.patientsService.getLinkedHospitals(req.user.sub);
+  }
+
   @Get('receipts')
   @Roles(Role.PATIENT)
   @ApiOperation({

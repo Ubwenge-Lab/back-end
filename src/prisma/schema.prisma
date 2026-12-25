@@ -93,6 +93,7 @@ model Hospital {
   consumableStock             HospitalConsumableStock[]
   hospitalInvoices            HospitalInvoice[]
   hospitalRegistrations       HospitalPatientRegistration[]
+  linkConsents                PatientLinkConsent[]
   staff                       HospitalStaff[]
   invoices                    Invoice[]
   platformSubscriptionCharges PlatformSubscriptionCharge[]
@@ -250,6 +251,7 @@ model Patient {
   cartItems              CartItem[]
   hospitalInvoices       HospitalInvoice[]
   hospitalRegistrations  HospitalPatientRegistration[]
+  linkConsents           PatientLinkConsent[]
   hospitalPayments       HospitalPayment[]
   invoices               Invoice[]
   medicalHistoryAccesses MedicalHistoryAccess[]
@@ -284,6 +286,36 @@ model HospitalPatientRegistration {
   @@index([patientId])
   @@index([hospitalId])
   @@map("hospital_patient_registrations")
+}
+
+// One-time-code consent before a hospital registers an EXISTING patient (see docs/CONSENT.md).
+// status: PENDING (code sent) | GRANTED (code verified, token issued) | CONSUMED (registration created)
+//         | LOCKED (too many wrong codes). Expiry is computed from expiresAt / grantExpiresAt.
+// Only keyed hashes are stored: never the code, never the grant token.
+model PatientLinkConsent {
+  id                String    @id @default(uuid())
+  patientId         String
+  hospitalId        String
+  requestedByUserId String
+  status            String    @default("PENDING")
+  codeHash          String
+  attempts          Int       @default(0)
+  sendCount         Int       @default(1)
+  lastSentAt        DateTime  @default(now())
+  expiresAt         DateTime
+  grantTokenHash    String?
+  grantedAt         DateTime?
+  grantExpiresAt    DateTime?
+  consumedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  patient           Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  hospital          Hospital  @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+
+  @@index([patientId, createdAt])
+  @@index([hospitalId, patientId, createdAt])
+  @@index([requestedByUserId, createdAt])
+  @@index([grantTokenHash])
+  @@map("patient_link_consents")
 }
 
 model Pharmacy {
@@ -1193,6 +1225,7 @@ enum NotificationType {
   EXPIRY_WARNING
   PRESCRIPTION_READY
   VERIFICATION_UPDATE
+  PATIENT_CONSENT_REQUEST
 }
 
 enum PrescriptionStatus {
