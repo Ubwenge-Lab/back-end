@@ -18,7 +18,10 @@ import {
 } from '../doctors/dto/update-leave-status.dto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { LogPostOpReportDto } from './dto/surgery-scheduling.dto';
-import { ConsentCaller, PatientConsentService } from '../patient-consent/patient-consent.service';
+import {
+  ConsentCaller,
+  PatientConsentService,
+} from '../patient-consent/patient-consent.service';
 import { CreateHospitalPatientDto } from './dto/create-patient.dto';
 import {
   UpdateReceptionistAppointmentDto,
@@ -36,6 +39,11 @@ const RECEPTIONIST_TRANSITIONS: Record<
   CANCELLED: ['SCHEDULED', 'ARRIVED'],
 };
 import { SurgeryStatus } from '@prisma/client';
+import {
+  appointmentInstant,
+  appointmentWall,
+  formatKigaliDateTime,
+} from '../common/time/kigali';
 
 /** Readable temporary password that satisfies the patient password policy. */
 function createTemporaryPassword(): string {
@@ -335,7 +343,12 @@ export class HospitalsService {
       },
     );
     if (consentId) {
-      await this.consent.auditConsumed(caller, consentId, hospitalId, patientId);
+      await this.consent.auditConsumed(
+        caller,
+        consentId,
+        hospitalId,
+        patientId,
+      );
     }
     return registration;
   }
@@ -1276,11 +1289,7 @@ export class HospitalsService {
 
       return {
         id: a.id,
-        time: a.date.toLocaleTimeString('en-US', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: true,
-        }),
+        time: appointmentWall(a.date).time,
         patientName: `${a.patient.firstName} ${a.patient.lastName}`,
         doctorName: a.doctor
           ? `Dr. ${a.doctor.firstName ?? ''} ${a.doctor.lastName ?? ''}`.trim()
@@ -1670,7 +1679,7 @@ export class HospitalsService {
           userId: appointment.patient.user.id,
           type: 'ORDER_CANCELLED',
           title: 'Appointment Cancelled',
-          message: `Your appointment on ${appointment.date.toDateString()} with Dr. ${leave.doctor.firstName ?? ''} ${leave.doctor.lastName ?? ''} has been cancelled due to approved doctor leave.`,
+          message: `Your appointment on ${formatKigaliDateTime(appointmentInstant(appointment.date))} with Dr. ${leave.doctor.firstName ?? ''} ${leave.doctor.lastName ?? ''} has been cancelled due to approved doctor leave.`,
         });
       } catch (e) {
         console.error(

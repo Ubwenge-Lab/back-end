@@ -7,9 +7,9 @@ export type PushLocale = 'en' | 'fr' | 'rw';
 export interface PushCopyParams {
   /** APPOINTMENT_REMINDER: which reminder. */
   variant?: 'h24' | 'h1' | 'h1_online';
-  /** APPOINTMENT_REMINDER: already formatted, e.g. "09:00 (UTC)". */
+  /** APPOINTMENT_REMINDER: already formatted, e.g. "09:00 (Kigali time)". */
   time?: string;
-  /** APPOINTMENT_REMINDER h24: where the appointment day falls relative to now (UTC dates). */
+  /** APPOINTMENT_REMINDER h24: where the appointment day falls relative to now (Kigali dates). */
   day?: 'today' | 'tomorrow';
 }
 

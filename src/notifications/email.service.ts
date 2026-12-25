@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
 import { generateIcsString } from '../utils/ics.util';
+import { formatKigali, formatKigaliDateTime } from '../common/time/kigali';
 
 @Injectable()
 export class EmailService {
@@ -723,16 +724,12 @@ export class EmailService {
     appointmentType: 'ONLINE' | 'IN_PERSON';
     hospitalAddress?: string;
   }) {
-    const dateStr = data.date.toLocaleDateString('en-GB', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-    const timeStr = data.date.toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    // `data.date` is the real start instant; the email always shows Kigali time.
+    const dateStr = formatKigaliDateTime(data.date).replace(
+      /, \d{2}:\d{2} \(Kigali time\)$/,
+      '',
+    );
+    const timeStr = formatKigali(data.date);
 
     const isPatient = data.role === 'PATIENT';
     const isOnline = data.appointmentType === 'ONLINE';

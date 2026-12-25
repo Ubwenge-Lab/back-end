@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { AppointmentsService } from './appointments.service';
 import { AppointmentsController } from './appointments.controller';
+import { parseBookingDate } from '../common/time/kigali';
 import {
   IDEMPOTENCY_WINDOW_MS,
   fingerprintBody,
@@ -16,7 +17,7 @@ const KEY = '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b';
 // A Monday-ish future slot on the 30 minute grid, inside a 00:00-23:59 shift (local time).
 function futureSlot() {
   const d = new Date(Date.now() + 3 * 86_400_000);
-  d.setHours(10, 0, 0, 0);
+  d.setUTCHours(10, 0, 0, 0); // 10:00 Kigali wall clock labelled Z (default storage mode)
   return d;
 }
 const slot = futureSlot();
@@ -26,7 +27,7 @@ const dto: any = {
   reason: 'checkup',
 };
 const hash = (d: any = dto) =>
-  fingerprintBody({ ...d, date: new Date(d.date).toISOString() });
+  fingerprintBody({ ...d, date: parseBookingDate(d.date).toISOString() });
 
 const created: any = {
   id: 'a1',
@@ -41,13 +42,15 @@ const created: any = {
   patient: { firstName: 'P', lastName: 'Q' },
 };
 
-function build(o: {
-  claim?: any;
-  sameDay?: any[];
-  txConflicts?: any[];
-  createClaimError?: any;
-  claimAfterFailure?: any;
-} = {}) {
+function build(
+  o: {
+    claim?: any;
+    sameDay?: any[];
+    txConflicts?: any[];
+    createClaimError?: any;
+    claimAfterFailure?: any;
+  } = {},
+) {
   const calls: string[] = [];
   let claimReads = 0;
   const tx: any = {
@@ -117,7 +120,11 @@ function build(o: {
 describe('AppointmentsService.book Idempotency-Key', () => {
   it('replays the original booking for a live claim, creating nothing and notifying nobody', async () => {
     const { svc, prisma, notifications } = build({
-      claim: { requestHash: hash(), appointmentId: 'orig', createdAt: new Date() },
+      claim: {
+        requestHash: hash(),
+        appointmentId: 'orig',
+        createdAt: new Date(),
+      },
     });
     const out: any = await svc.book('patUser', dto, { idempotencyKey: KEY });
     expect(out.appointment.id).toBe('orig');
@@ -130,7 +137,11 @@ describe('AppointmentsService.book Idempotency-Key', () => {
 
   it('same instant written differently still counts as the same body', async () => {
     const { svc, prisma } = build({
-      claim: { requestHash: hash(), appointmentId: 'orig', createdAt: new Date() },
+      claim: {
+        requestHash: hash(),
+        appointmentId: 'orig',
+        createdAt: new Date(),
+      },
     });
     const alt = { ...dto, date: slot.toISOString().replace('Z', '+00:00') };
     await svc.book('patUser', alt, { idempotencyKey: KEY });
@@ -139,7 +150,11 @@ describe('AppointmentsService.book Idempotency-Key', () => {
 
   it('422 when the key was used with a different body', async () => {
     const { svc, prisma } = build({
-      claim: { requestHash: hash(), appointmentId: 'orig', createdAt: new Date() },
+      claim: {
+        requestHash: hash(),
+        appointmentId: 'orig',
+        createdAt: new Date(),
+      },
     });
     await expect(
       svc.book('patUser', { ...dto, reason: 'other' }, { idempotencyKey: KEY }),
@@ -151,7 +166,13 @@ describe('AppointmentsService.book Idempotency-Key', () => {
     const { svc, calls, notifications, tx } = build();
     const out: any = await svc.book('patUser', dto, { idempotencyKey: KEY });
     expect(out.appointment.id).toBe('a1');
-    expect(calls).toEqual(['claim', 'advisory', 'lock', 'create', 'claim-update']);
+    expect(calls).toEqual([
+      'claim',
+      'advisory',
+      'lock',
+      'create',
+      'claim-update',
+    ]);
     expect(tx.appointmentIdempotencyKey.create).toHaveBeenCalledWith({
       data: { userId: 'patUser', key: KEY, requestHash: hash() },
     });
@@ -211,7 +232,9 @@ describe('AppointmentsService.book Idempotency-Key', () => {
       withKey.svc.book('patUser', dto, { idempotencyKey: KEY }),
     ).rejects.toThrow(ConflictException);
     const noKey = build({ sameDay: [{ date: slot }] });
-    await expect(noKey.svc.book('patUser', dto)).rejects.toThrow(ConflictException);
+    await expect(noKey.svc.book('patUser', dto)).rejects.toThrow(
+      ConflictException,
+    );
   });
 
   it('no key: no claim table is touched', async () => {
@@ -238,13 +261,19 @@ describe('AppointmentsController Idempotency-Key header', () => {
     const c = new AppointmentsController(service);
     const req = { user: { sub: 'u1' } };
     expect(() => c.book(req, dto, 'nope')).toThrow(BadRequestException);
-    expect(() => c.bookForPatient(req, dto, 'nope')).toThrow(BadRequestException);
+    expect(() => c.bookForPatient(req, dto, 'nope')).toThrow(
+      BadRequestException,
+    );
     expect(service.book).not.toHaveBeenCalled();
     c.book(req, dto, KEY);
-    expect(service.book).toHaveBeenCalledWith('u1', dto, { idempotencyKey: KEY });
+    expect(service.book).toHaveBeenCalledWith('u1', dto, {
+      idempotencyKey: KEY,
+    });
     c.bookForPatient(req, dto, KEY);
     expect(service.bookForPatient).toHaveBeenCalledWith('u1', dto, KEY);
     c.book(req, dto);
-    expect(service.book).toHaveBeenLastCalledWith('u1', dto, { idempotencyKey: undefined });
+    expect(service.book).toHaveBeenLastCalledWith('u1', dto, {
+      idempotencyKey: undefined,
+    });
   });
 });

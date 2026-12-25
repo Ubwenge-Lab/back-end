@@ -57,7 +57,8 @@ export class NotificationsController {
   @Get('preferences')
   @ApiOperation({
     summary: 'Get your push notification preferences',
-    description: 'Defaults (everything on, no quiet hours) when you never saved any.',
+    description:
+      'Defaults (everything on, no quiet hours) when you never saved any.',
   })
   getPreferences(@Req() req: any, @Res({ passthrough: true }) res: Response) {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -69,7 +70,7 @@ export class NotificationsController {
   @ApiOperation({
     summary: 'Update your push notification preferences',
     description:
-      'Partial update: only the fields you send change. quietHours is UTC HH:MM (or null to turn off) and silences push only.',
+      'Partial update: only the fields you send change. quietHours is Kigali time (Africa/Kigali) HH:MM (or null to turn off) and silences push only.',
   })
   updatePreferences(@Req() req: any, @Body() dto: UpdateNotificationPrefsDto) {
     return this.prefs.update(req.user.sub, dto);
@@ -91,7 +92,8 @@ export class NotificationsController {
   @Throttle({ default: { limit: 30, ttl: 60000 } })
   @ApiOperation({
     summary: 'Remove this device (call on logout)',
-    description: 'Only your own device tokens can be removed; others return 404.',
+    description:
+      'Only your own device tokens can be removed; others return 404.',
   })
   removeDevice(@Req() req: any, @Param('token') token: string) {
     if (!DEVICE_TOKEN_PATTERN.test(token)) {
@@ -99,7 +101,6 @@ export class NotificationsController {
     }
     return this.devices.remove(req.user.sub, token);
   }
-
 
   @Get()
   @ApiOperation({

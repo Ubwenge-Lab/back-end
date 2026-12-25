@@ -16,7 +16,8 @@ function make(over: any = {}) {
     status: 'SCHEDULED',
     reason: 'r',
     triageVitals: null,
-    date: new Date(Date.now() + 5 * 60_000),
+    // stored as the Kigali wall clock labelled Z (default mode): real start + 2 h
+    date: new Date(Date.now() + 5 * 60_000 + 2 * 3600_000),
     patient: { firstName: 'P', lastName: 'Q' },
     doctor: { user: { hospitalStaff: { firstName: 'D', lastName: 'R' } } },
     ...over,
@@ -130,14 +131,18 @@ describe('telemedicine room with jaas', () => {
     ).rejects.toThrow(ForbiddenException);
   });
   it('is TELEMEDICINE_NOT_OPEN before the window with opensAt/closesAt', async () => {
-    const { svc } = make({ date: new Date(Date.now() + 3 * 3600_000) });
+    const { svc } = make({
+      date: new Date(Date.now() + 3 * 3600_000 + 2 * 3600_000),
+    });
     const e = await codeOf(svc.getTelemedicineRoom('a1', 'pu', 'PATIENT'));
     expect(e).toMatchObject({ statusCode: 403, code: 'TELEMEDICINE_NOT_OPEN' });
     expect(e.opensAt).toBeDefined();
     expect(e.closesAt).toBeDefined();
   });
   it('is TELEMEDICINE_CLOSED after the window', async () => {
-    const { svc } = make({ date: new Date(Date.now() - 3 * 3600_000) });
+    const { svc } = make({
+      date: new Date(Date.now() - 3 * 3600_000 + 2 * 3600_000),
+    });
     expect(
       await codeOf(svc.getTelemedicineRoom('a1', 'du', 'DOCTOR')),
     ).toMatchObject({ statusCode: 409, code: 'TELEMEDICINE_CLOSED' });

@@ -1,5 +1,6 @@
 import { createHmac, createPrivateKey, sign } from 'crypto';
 import { telemedicineRoomName } from '../telemedicine-room.util';
+import { appointmentInstant } from '../../common/time/kigali';
 
 export type VideoRole = 'moderator' | 'participant';
 
@@ -179,16 +180,23 @@ export function telemedicineWindow(
  * with the same window (TELEMEDICINE_OPEN_BEFORE_MIN / TELEMEDICINE_CLOSE_AFTER_MIN) as the room
  * endpoint. Other appointment types are returned unchanged.
  */
-export function withTelemedicineWindow<T extends { type?: unknown; date?: Date | string | null }>(
+export function withTelemedicineWindow<
+  T extends { type?: unknown; date?: Date | string | null },
+>(
   appointment: T,
   env: NodeJS.ProcessEnv = process.env,
 ): T | (T & { telemedicine: { opensAt: string; closesAt: string } }) {
-  if (!appointment || appointment.type !== 'ONLINE' || !appointment.date) return appointment;
-  const when = new Date(appointment.date);
-  if (Number.isNaN(when.getTime())) return appointment;
-  const w = telemedicineWindow(when, env);
+  if (!appointment || appointment.type !== 'ONLINE' || !appointment.date)
+    return appointment;
+  const stored = new Date(appointment.date);
+  if (Number.isNaN(stored.getTime())) return appointment;
+  // The window is computed from the REAL start (Kigali schedule), not the stored label.
+  const w = telemedicineWindow(appointmentInstant(stored, env), env);
   return {
     ...appointment,
-    telemedicine: { opensAt: w.opensAt.toISOString(), closesAt: w.closesAt.toISOString() },
+    telemedicine: {
+      opensAt: w.opensAt.toISOString(),
+      closesAt: w.closesAt.toISOString(),
+    },
   };
 }

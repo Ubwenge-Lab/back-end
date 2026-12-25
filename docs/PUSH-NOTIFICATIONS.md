@@ -13,7 +13,7 @@ domain event (booking, order status, prescription ready, consent request, remind
         -> PushService.notifyUser()          ONE hook, fire and forget, never throws
              1. Firebase configured?          no -> stop (one debug line, ever)
              2. type in the allow-list?       no -> stop
-             3. notification_prefs            pushEnabled, appointmentReminders, quiet hours (UTC)
+             3. notification_prefs            pushEnabled, appointmentReminders, quiet hours (Kigali time)
              4. device_tokens (not revoked)   none -> stop
              5. localized neutral text        en / fr / rw (account language, else device language)
              6. FCM sendEachForMulticast      batches of at most 500 tokens
@@ -62,7 +62,7 @@ All calls need the user's access token.
 
 - A token belongs to the last user who registered it (shared device). A user keeps at most 10 devices; the least recently seen are dropped. Tokens are removed when the account is deleted. A token FCM reports as invalid is revoked server-side and comes back by registering it again.
 - Topics are not used. Do not subscribe devices to topics.
-- Preferences (`PUT`, partial update): `{ pushEnabled?, appointmentReminders?, medicationReminders?, quietHours?: { start: "22:00", end: "07:00" } | null }`. Quiet hours are UTC and silence push only. `medicationReminders` is only stored: the app reads it to decide whether to schedule local medication reminders.
+- Preferences (`PUT`, partial update): `{ pushEnabled?, appointmentReminders?, medicationReminders?, quietHours?: { start: "22:00", end: "07:00" } | null }`. Quiet hours are Kigali time (Africa/Kigali) and silence push only. `medicationReminders` is only stored: the app reads it to decide whether to schedule local medication reminders.
 - Messages carry both a `notification` (title/body, shown by the OS) and `data` (all values are strings). Android uses high priority; reminders expire after 2 hours, other messages after 24 hours.
 
 ### Data keys (deep links)
@@ -83,12 +83,12 @@ Texts are short and neutral, with no medical detail, names or codes. English exa
 
 - "Your prescription is ready."
 - "Your order is on its way."
-- "Appointment tomorrow at 09:00 (UTC)" (24 h reminder)
-- "Appointment in about 1 hour, at 09:00 (UTC)" (1 h reminder)
+- "Appointment tomorrow at 09:00 (Kigali time)" (24 h reminder)
+- "Appointment in about 1 hour, at 09:00 (Kigali time)" (1 h reminder)
 - "Your video visit starts in about 1 hour. The room opens soon." (1 h reminder, online)
 - "A hospital asked to add you as a patient. Open the app." (consent request: the code is never stored or pushed; it only arrives over the live socket and the app must fetch details after opening)
 
-All times are UTC (owner decision); the text says so explicitly.
+All times are Kigali time (owner decision, see `docs/TIMEZONE.md`); the text says so explicitly ("Kigali time" / "heure de Kigali" / "isaha ya Kigali").
 
 ## Appointment reminders
 
@@ -106,7 +106,7 @@ The server schedules nothing. `GET /api/prescription-requests` and `/:id` return
 2. On a real device: log in, grant notification permission, check `POST /notifications/devices` succeeded (200).
 3. Trigger an in-app event for that user (for example place an order with the demo flow, or book an appointment) and confirm the push arrives with the localized text and that tapping it opens the right screen using `type` and the id keys.
 4. Set the account language to `fr` and `rw` and repeat: text follows the language.
-5. `PUT /notifications/preferences { pushEnabled: false }`, trigger again: in-app row only, no push. Restore. Try quiet hours covering the current UTC time.
+5. `PUT /notifications/preferences { pushEnabled: false }`, trigger again: in-app row only, no push. Restore. Try quiet hours covering the current Kigali time.
 6. Book an ONLINE appointment about 1 h ahead (or wait for the window) and confirm one reminder only, with the "room opens soon" text; check `reminder_log` has one row per recipient and the next job runs add nothing.
 7. Log out (`DELETE /notifications/devices/:token`) and confirm no push arrives afterwards. Uninstall the app, trigger an event, and confirm the token ends up revoked.
 8. Watch the Render logs: no tokens, no key material, no repeated warnings.

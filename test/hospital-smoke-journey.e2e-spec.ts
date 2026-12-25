@@ -13,6 +13,7 @@
 // removed by scripts/cleanup-staging.ts without touching real data or
 // core config (HospitalConfig, MedicationRegistry, etc.).
 
+import { toKigaliIso } from '../src/common/time/kigali';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -327,7 +328,7 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
         .send({
           doctorId: doctor.id,
           // next 30-minute grid slot at least an hour from now
-          date: new Date(Math.ceil((Date.now() + 60 * 60 * 1000) / (30 * 60 * 1000)) * 30 * 60 * 1000).toISOString(),
+          date: toKigaliIso(new Date(Math.ceil((Date.now() + 60 * 60 * 1000) / (30 * 60 * 1000)) * 30 * 60 * 1000)),
           reason: 'Smoke test consultation',
           type: 'IN_PERSON',
         })

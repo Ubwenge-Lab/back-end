@@ -1,7 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { buildPushMessage, PushCopyParams } from '../notifications/push-copy';
+import {
+  buildPushMessage,
+  normalizeLocale,
+  PushCopyParams,
+} from '../notifications/push-copy';
+import {
+  appointmentInstant,
+  formatKigali,
+  storedShiftMs,
+} from '../common/time/kigali';
 
 export type ReminderKind = 'H24' | 'H1';
 
@@ -22,14 +31,9 @@ export const REMINDER_WINDOWS: Record<
 const H24_MIN_AGE_MS = 60 * MIN;
 const MAX_PER_KIND = 500;
 
-export function formatUtcTime(d: Date): string {
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${hh}:${mm} (UTC)`;
-}
-
-function utcDay(d: Date): number {
-  return Math.floor(d.getTime() / 86_400_000);
+/** Whole Kigali calendar days since the epoch (for today / tomorrow wording). */
+function kigaliDay(d: Date): number {
+  return Math.floor((d.getTime() + 2 * 3_600_000) / 86_400_000);
 }
 
 export interface RemindersRunResult {
@@ -60,12 +64,15 @@ export class AppointmentRemindersService {
   /** SCHEDULED appointments starting inside the window of `kind` (the status model has no CONFIRMED). */
   async findDue(kind: ReminderKind, now: Date) {
     const w = REMINDER_WINDOWS[kind];
+    // appointments.date may hold the Kigali wall clock labelled Z (see common/time/kigali.ts):
+    // shift the real-instant window into the stored representation.
+    const shift = storedShiftMs();
     return this.prisma.appointment.findMany({
       where: {
         status: 'SCHEDULED',
         date: {
-          gte: new Date(now.getTime() + w.minMs),
-          lte: new Date(now.getTime() + w.maxMs),
+          gte: new Date(now.getTime() + w.minMs + shift),
+          lte: new Date(now.getTime() + w.maxMs + shift),
         },
         ...(kind === 'H24'
           ? { createdAt: { lte: new Date(now.getTime() - H24_MIN_AGE_MS) } }
@@ -129,6 +136,8 @@ export class AppointmentRemindersService {
         if (claim.count !== 1) continue;
         if (optedOut.has(userId)) continue; // claimed, deliberately silent
 
+        const start = appointmentInstant(appt.date);
+        const lang = normalizeLocale(locale.get(userId));
         const params: PushCopyParams = {
           variant:
             kind === 'H24'
@@ -136,12 +145,12 @@ export class AppointmentRemindersService {
               : appt.type === 'ONLINE'
                 ? 'h1_online'
                 : 'h1',
-          time: formatUtcTime(appt.date),
+          time: formatKigali(start, lang),
           day:
             kind === 'H24'
-              ? utcDay(appt.date) - utcDay(now) === 1
+              ? kigaliDay(start) - kigaliDay(now) === 1
                 ? 'tomorrow'
-                : utcDay(appt.date) === utcDay(now)
+                : kigaliDay(start) === kigaliDay(now)
                   ? 'today'
                   : undefined
               : undefined,

@@ -1,6 +1,7 @@
 // Hospital consult billing: insurance claim creation + mock checkout session.
 // All records are prefixed TEST_BILL_ / test_bill_ and removed in afterAll.
 
+import { toKigaliIso } from '../src/common/time/kigali';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -76,7 +77,7 @@ describe('Hospital billing: claims + checkout session (e2e)', () => {
     const book = await request(server)
       .post('/appointments/book')
       .set('Authorization', `Bearer ${patients[patientKey].token}`)
-      .send({ doctorId: doctor.id, date: date.toISOString(), reason: 'billing e2e', type: 'IN_PERSON' })
+      .send({ doctorId: doctor.id, date: toKigaliIso(date), reason: 'billing e2e', type: 'IN_PERSON' })
       .expect(201);
     const id = book.body.appointment.id;
     await request(server).put(`/appointments/${id}/check-in`).set('Authorization', `Bearer ${receptionistToken}`).expect(200);
