@@ -1230,6 +1230,18 @@ export class AuthService {
     // No legacy value: nothing to store. The manager uploads the SECTOR_LICENCE through the
     // verification endpoints; the branch stays visible to the super admin as INVITED/PENDING.
     if (!licenseUrl) {
+      // Finishing sign-up with no legacy value still puts an INVITED branch in front of the
+      // super admin (PENDING). Only INVITED moves: PENDING/APPROVED/REJECTED are left alone.
+      if (branch.branchStatus === 'INVITED') {
+        await this.prisma.branch.update({
+          where: { id: branch.id },
+          data: { branchStatus: 'PENDING' },
+        });
+        return {
+          message: 'Sign-up complete. Awaiting admin approval. Upload your licence through the verification endpoints.',
+          verification,
+        };
+      }
       return {
         message: 'No document received. Upload your licence through the verification endpoints.',
         verification,

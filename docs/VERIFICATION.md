@@ -137,7 +137,7 @@ Sign-up no longer needs any document. `POST /auth/register/pharmacy`, `POST /aut
 
 **What to send now**
 
-* Pharmacy: the same fields as before, minus the three documents. Hospital: unchanged (documents were already optional). Branch manager: `PUT /auth/branch/upload-license` with `{}` or no value is accepted.
+* Pharmacy: the same fields as before, minus the three documents. Hospital: unchanged (documents were already optional). Branch manager: `PUT /auth/branch/upload-license` with `{}` or no value is accepted and moves an `INVITED` branch to `PENDING` (so the super admin sees it); a branch that is already `PENDING`, `APPROVED` or `REJECTED` is left unchanged. A legacy value behaves as before.
 * After sign-up, log in (once the email is verified) and upload each slot with `POST /verification/{subjectType}/{subjectId}/documents` (multipart, `file` + `docType`).
 
 **What the response now contains** (additive; existing fields are unchanged):
