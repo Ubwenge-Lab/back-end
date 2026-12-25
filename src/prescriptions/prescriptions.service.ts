@@ -63,6 +63,8 @@ interface ExtractedMedication {
   available?: boolean;
 }
 
+import { materializeDocumentValue } from '../common/legacy-documents/document-ref';
+
 @Injectable()
 export class PrescriptionsService {
   private readonly logger = new Logger(PrescriptionsService.name);
@@ -114,11 +116,11 @@ export class PrescriptionsService {
 
     // Process prescription with AI (async - don't block response)
     if (this.genAI) {
-      this.processPrescriptionWithAI(prescription.id, dto.fileUrl).catch(
-        (error) => {
+      materializeDocumentValue(dto.fileUrl, userId)
+        .then((v) => this.processPrescriptionWithAI(prescription.id, v as string))
+        .catch((error) => {
           this.logger.error('AI processing failed', error);
-        },
-      );
+        });
     }
 
     return {
@@ -1966,14 +1968,14 @@ Do not include any explanation, only the JSON array.`,
 
     // Trigger AI processing if enabled (same path as patient upload)
     if (this.genAI) {
-      this.processPrescriptionWithAI(prescription.id, dto.fileUrl).catch(
-        (err) => {
+      materializeDocumentValue(dto.fileUrl, staffUserId)
+        .then((v) => this.processPrescriptionWithAI(prescription.id, v as string))
+        .catch((err) => {
           console.error(
             'AI processing failed for staff-uploaded prescription:',
             err,
           );
-        },
-      );
+        });
     }
 
     return {

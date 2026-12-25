@@ -15341,7 +15341,17 @@
     "/api/upload/diagnostic-result": {
       "post": {
         "operationId": "UploadController_uploadDiagnosticResult",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Send legacy=1 to get the old inline data URI even when document storage is configured.",
+            "in": "query",
+            "name": "legacy",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": ""
@@ -15352,7 +15362,7 @@
             "bearer": []
           }
         ],
-        "summary": "Upload laboratory or radiology diagnostic result (PDF, DICOM, images) up to 20MB",
+        "summary": "Upload laboratory or radiology diagnostic result (PDF, DICOM, images) up to 20MB. With document storage: storage reference; otherwise a data URI",
         "tags": [
           "Upload"
         ]
@@ -15372,7 +15382,7 @@
             "bearer": []
           }
         ],
-        "summary": "Delete file (no-op for DB storage — clear the DB field instead)",
+        "summary": "Discard an uploaded document reference that is not attached to any record (legacy values: no-op)",
         "tags": [
           "Upload"
         ]
@@ -15381,7 +15391,17 @@
     "/api/upload/license": {
       "post": {
         "operationId": "UploadController_uploadLicense",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Send legacy=1 to get the old inline data URI even when document storage is configured.",
+            "in": "query",
+            "name": "legacy",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": ""
@@ -15392,7 +15412,7 @@
             "bearer": []
           }
         ],
-        "summary": "Upload pharmacy/branch license — stored as base64 in DB",
+        "summary": "Upload pharmacy/branch license. With document storage: storage reference + storageKey + previewUrl; otherwise a data URI",
         "tags": [
           "Upload"
         ]
@@ -15412,7 +15432,7 @@
             "bearer": []
           }
         ],
-        "summary": "Upload medication image — stored as base64 in DB",
+        "summary": "Upload medication image (always an inline data URI: small images shown in lists)",
         "tags": [
           "Upload"
         ]
@@ -15421,7 +15441,17 @@
     "/api/upload/prescription": {
       "post": {
         "operationId": "UploadController_uploadPrescription",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Send legacy=1 to get the old inline data URI even when document storage is configured.",
+            "in": "query",
+            "name": "legacy",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": ""
@@ -15432,7 +15462,36 @@
             "bearer": []
           }
         ],
-        "summary": "Upload prescription — stored as base64 in DB",
+        "summary": "Upload prescription. With document storage: returns a storage reference (`url`/`ref`) + storageKey + short-lived previewUrl; otherwise a data URI",
+        "tags": [
+          "Upload"
+        ]
+      }
+    },
+    "/api/upload/preview": {
+      "get": {
+        "operationId": "UploadController_preview",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fresh short-lived signed URL for a document reference you uploaded (never store the URL)",
         "tags": [
           "Upload"
         ]

@@ -1,9 +1,12 @@
 import { Logger } from '@nestjs/common';
 import { LEGACY_FIELD_NAMES, keyColumnFor } from './legacy-document-columns';
 import { getLegacyDocumentStorage, readLegacyValue } from './legacy-document-store';
+import { isDocRef, verifyDocRef } from './document-ref';
+import { correlationStorage } from '../../logger/correlation.storage';
 
 const logger = new Logger('LegacyDocuments');
 const WRITE_OPS = new Set(['update', 'updateMany', 'upsert']);
+const REF_OPS = new Set(['create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'upsert']);
 const CONCURRENCY = 4;
 
 function isObj(v: unknown): v is Record<string, any> {
@@ -26,6 +29,33 @@ export function addKeySelects(node: unknown): void {
         addKeySelects(v);
       }
     }
+  }
+}
+
+/**
+ * A document field that carries an upload reference (`evzdoc:v1:...`, see document-ref.ts) is
+ * stored as the object key only: the key column is set and the legacy column left empty. The
+ * reference must have been issued to the user making this request (400 otherwise). Runs before
+ * clearStaleKeys, which then leaves the key we just set alone.
+ */
+export function resolveDocumentRefs(operation: string, args: any): void {
+  if (!REF_OPS.has(operation) || !isObj(args)) return;
+  const userId = correlationStorage.getStore()?.userId;
+  const fix = (data: unknown) => {
+    if (Array.isArray(data)) return data.forEach(fix);
+    if (!isObj(data)) return;
+    for (const name of LEGACY_FIELD_NAMES) {
+      const v = data[name];
+      if (!isDocRef(v)) continue;
+      data[keyColumnFor(name)] = verifyDocRef(v, userId);
+      data[name] = null;
+    }
+  };
+  if (operation === 'upsert') {
+    fix(args.create);
+    fix(args.update);
+  } else {
+    fix(args.data);
   }
 }
 
