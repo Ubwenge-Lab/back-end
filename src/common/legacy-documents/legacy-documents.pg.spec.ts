@@ -2,7 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { createHash } from 'crypto';
 import { InMemoryDocumentStorage } from '../../verification/storage/in-memory-document-storage';
 import { createAuditEncryptionExtension } from '../../prisma/prisma.extension';
-import { runMigration } from './legacy-document-migration';
+import { reportState, runMigration } from './legacy-document-migration';
 import { setLegacyDocumentStorage } from './legacy-document-store';
 
 /**
@@ -71,6 +71,14 @@ d('legacy documents against real Postgres', () => {
     await prisma.hospital.deleteMany({ where: { id: { in: Object.values(ids) } } });
     await prisma.user.deleteMany({ where: { email: { startsWith: tag } } });
     await prisma.$disconnect();
+  });
+
+  it('report counts legacy only / storage only / both without writing', async () => {
+    const [r] = await reportState(prisma, only);
+    expect(r.legacyOnly).toBeGreaterThanOrEqual(5);
+    expect(r.storageOnly).toBe(0);
+    expect(r.both).toBe(0);
+    expect(storage.objects.size).toBe(0);
   });
 
   it('dry run reports candidates and writes nothing', async () => {

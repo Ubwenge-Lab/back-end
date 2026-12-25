@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { DocumentStorage } from '../../verification/storage/document-storage';
 import { sniffFileType } from '../file-sniff';
@@ -65,10 +65,84 @@ export function planValue(
   return { reason: 'not_a_data_uri' };
 }
 
+export interface ColumnState {
+  target: string;
+  /** Legacy value present, no storage key yet: still to copy. */
+  legacyOnly: number;
+  /** Key present, legacy value cleared: fully migrated. */
+  storageOnly: number;
+  /** Key and legacy value both present: copied, not finalized yet. */
+  both: number;
+  /** Rows with neither (no document). */
+  neither: number;
+}
+
+/** The SQL that counts a column's states. Identifiers come from the fixed registry only. */
+export function stateSql(col: LegacyDocColumn): string {
+  const c = q(col.column);
+  const k = q(keyColumnFor(col.column));
+  const has = `(${c} IS NOT NULL AND ${c} <> '')`;
+  return (
+    `SELECT count(*) FILTER (WHERE ${has} AND ${k} IS NULL) AS legacy_only, ` +
+    `count(*) FILTER (WHERE NOT ${has} AND ${k} IS NOT NULL) AS storage_only, ` +
+    `count(*) FILTER (WHERE ${has} AND ${k} IS NOT NULL) AS both_present, ` +
+    `count(*) FILTER (WHERE NOT ${has} AND ${k} IS NULL) AS neither FROM ${q(col.table)}`
+  );
+}
+
+export function selectColumns(only?: string[]): LegacyDocColumn[] {
+  const known = LEGACY_DOCUMENT_COLUMNS.map(label);
+  const unknown = (only ?? []).filter((x) => !known.includes(x));
+  if (unknown.length > 0) throw new Error(`unknown --only target(s): ${unknown.join(', ')}`);
+  return LEGACY_DOCUMENT_COLUMNS.filter((c) => !only?.length || only.includes(label(c)));
+}
+
+/** Read-only: per column, how many rows are legacy only / storage only / both / empty. */
+export async function reportState(prisma: PrismaClient, only?: string[]): Promise<ColumnState[]> {
+  const out: ColumnState[] = [];
+  for (const col of selectColumns(only)) {
+    const r = await prisma.$queryRawUnsafe<
+      { legacy_only: bigint; storage_only: bigint; both_present: bigint; neither: bigint }[]
+    >(stateSql(col));
+    out.push({
+      target: label(col),
+      legacyOnly: Number(r[0]?.legacy_only ?? 0),
+      storageOnly: Number(r[0]?.storage_only ?? 0),
+      both: Number(r[0]?.both_present ?? 0),
+      neither: Number(r[0]?.neither ?? 0),
+    });
+  }
+  return out;
+}
+
+/** Every `<column>StorageKey` must exist (the additive migration must be deployed). */
+export async function missingKeyColumns(prisma: PrismaClient): Promise<string[]> {
+  const rows = await prisma.$queryRawUnsafe<{ table_name: string; column_name: string }[]>(
+    `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_name LIKE '%StorageKey'`,
+  );
+  const have = new Set(rows.map((r) => `${r.table_name}.${r.column_name}`));
+  return LEGACY_DOCUMENT_COLUMNS.filter((c) => !have.has(`${c.table}.${keyColumnFor(c.column)}`)).map(
+    (c) => `${c.table}.${keyColumnFor(c.column)}`,
+  );
+}
+
+/** Write, read back and delete one tiny object: proves credentials and bucket before any row is touched. */
+export async function storageProbe(storage: DocumentStorage): Promise<void> {
+  const key = `legacy/_probe/${randomBytes(8).toString('hex')}`;
+  const body = Buffer.from('%PDF-1.4 probe');
+  await storage.put(key, body, { contentType: 'application/pdf' });
+  try {
+    const back = await storage.get(key);
+    if (sha256(back.body) !== sha256(body)) throw new Error('probe_mismatch');
+  } finally {
+    await storage.delete(key).catch(() => undefined);
+  }
+}
+
 export async function runMigration(o: MigrationOptions): Promise<ColumnReport[]> {
   const reports: ColumnReport[] = [];
   let remaining = o.limit ?? Number.POSITIVE_INFINITY;
-  const cols = LEGACY_DOCUMENT_COLUMNS.filter((c) => !o.only?.length || o.only.includes(label(c)));
+  const cols = selectColumns(o.only);
   if (o.apply && !o.storage.isConfigured()) throw new Error('document storage is not configured');
 
   for (const col of cols) {
