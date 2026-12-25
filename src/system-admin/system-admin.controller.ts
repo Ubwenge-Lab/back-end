@@ -1,4 +1,14 @@
-import { Controller, Get, Header, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -7,6 +17,8 @@ import { Role } from '../common/constants/role.enum';
 import { SystemAdminService } from './system-admin.service';
 import { SystemAdminMaintenanceService } from './system-admin.maintenance.service';
 import { RequestLookupQueryDto } from './dto-request-lookup';
+import { AppointmentRemindersCron } from '../appointments/appointment-reminders.cron';
+import { AuditService } from '../audit/audit.service';
 
 @ApiTags('System Admin')
 @Controller('system-admin')
@@ -17,6 +29,8 @@ export class SystemAdminController {
   constructor(
     private readonly systemAdminService: SystemAdminService,
     private readonly maintenance: SystemAdminMaintenanceService,
+    private readonly remindersCron: AppointmentRemindersCron,
+    private readonly audit: AuditService,
   ) {}
 
   // Super admin sees the same platform stats; the user list below stays system-admin only.
@@ -68,5 +82,34 @@ export class SystemAdminController {
   })
   lookupRequest(@Query() query: RequestLookupQueryDto) {
     return this.maintenance.lookupRequest(query.requestId);
+  }
+
+  // ---- Jobs ----
+
+  /**
+   * Runs the appointment-reminder job once, now. For an external free scheduler (with this
+   * admin's token) when the in-process cron cannot run, e.g. a sleeping free web service.
+   * Idempotent: every reminder is claimed once in reminder_log, so extra calls send nothing new.
+   * Works even when APPOINTMENT_REMINDERS_ENABLED=false (an explicit call is an explicit choice).
+   */
+  @Post('jobs/appointment-reminders/run')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 12, ttl: 60000 } })
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'Run the appointment-reminder job now (SYSTEM_ADMIN only, idempotent, audited)',
+  })
+  async runAppointmentReminders(@Req() req: any) {
+    const result = await this.remindersCron.tracked();
+    await this.audit.log({
+      actorId: req.user?.sub ?? req.user?.id,
+      actorRole: req.user?.role,
+      action: 'JOB_RUN_TRIGGERED',
+      targetType: 'JOB',
+      targetId: 'appointment-reminders',
+      metadata: { considered: result?.considered, sent: result?.sent },
+    });
+    return { job: 'appointment-reminders', ...result };
   }
 }

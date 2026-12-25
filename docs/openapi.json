@@ -14966,6 +14966,26 @@
         ]
       }
     },
+    "/api/system-admin/jobs/appointment-reminders/run": {
+      "post": {
+        "operationId": "SystemAdminController_runAppointmentReminders",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Run the appointment-reminder job now (SYSTEM_ADMIN only, idempotent, audited)",
+        "tags": [
+          "System Admin"
+        ]
+      }
+    },
     "/api/system-admin/setup-check": {
       "get": {
         "operationId": "SystemAdminController_getSetupCheck",

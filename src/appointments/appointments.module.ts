@@ -11,6 +11,6 @@ import { NotificationsModule } from '../notifications/notifications.module';
   imports: [PrismaModule, NotificationsModule, AuditModule],
   controllers: [AppointmentsController],
   providers: [AppointmentsService, AppointmentRemindersService, AppointmentRemindersCron],
-  exports: [AppointmentsService],
+  exports: [AppointmentsService, AppointmentRemindersCron],
 })
 export class AppointmentsModule {}
