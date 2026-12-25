@@ -1,7 +1,13 @@
 // backend/src/super-admin/super-admin.service.ts
 // FIXED VERSION - Added getAllPatients and document preview methods
 
-import { Injectable, NotFoundException, ConflictException, BadRequestException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+  Logger,
+} from '@nestjs/common';
 import { VerificationSubjectType } from '@prisma/client';
 import { VerificationReviewService } from '../verification/verification-review.service';
 import { cleanText } from '../verification/verification.service';
@@ -383,15 +389,9 @@ export class SuperAdminService {
       },
     });
 
-    // Group by date
-    const revenueByDate = payments.reduce((acc: any, payment) => {
-      const date = payment.createdAt.toISOString().split('T')[0];
-      if (!acc[date]) {
-        acc[date] = 0;
-      }
-      acc[date] += payment.amount;
-      return acc;
-    }, {});
+    // Group by date. Prisma returns Decimal for money columns: convert to a
+    // number before adding, otherwise `+=` concatenates strings.
+    const revenueByDate = sumRevenueByDate(payments);
 
     return {
       totalRevenue: payments.reduce((sum, p) => sum + Number(p.amount), 0),
@@ -425,7 +425,9 @@ export class SuperAdminService {
     if (!pharmacy) throw new NotFoundException('Pharmacy not found');
 
     if (!dto.verified && !pharmacy.isLocationVerified)
-      throw new ConflictException('Pharmacy location is already flagged as unverified');
+      throw new ConflictException(
+        'Pharmacy location is already flagged as unverified',
+      );
 
     if (dto.verified && pharmacy.isLocationVerified)
       throw new ConflictException('Pharmacy location is already verified');
@@ -464,7 +466,9 @@ export class SuperAdminService {
     if (!branch) throw new NotFoundException('Branch not found');
 
     if (!dto.verified && !branch.isLocationVerified)
-      throw new ConflictException('Branch location is already flagged as unverified');
+      throw new ConflictException(
+        'Branch location is already flagged as unverified',
+      );
 
     if (dto.verified && branch.isLocationVerified)
       throw new ConflictException('Branch location is already verified');
@@ -582,7 +586,10 @@ export class SuperAdminService {
       await this.approveBranch(id);
     } else {
       await this.verificationReview.assertCanApprove('HOSPITAL', id);
-      await this.prisma.hospital.update({ where: { id }, data: { status: 'APPROVED' } });
+      await this.prisma.hospital.update({
+        where: { id },
+        data: { status: 'APPROVED' },
+      });
       await this.verificationReview.notifyApplicant(
         'HOSPITAL',
         id,
@@ -591,15 +598,23 @@ export class SuperAdminService {
       );
     }
     await this.verificationReview.stamp(type, id, user.sub);
-    await this.verificationReview.auditSubject(user, 'VERIFICATION_SUBJECT_APPROVED', type, id, meta, {
-      previousStatus: operating,
-      note: cleanText(dto.note, 500),
-    });
+    await this.verificationReview.auditSubject(
+      user,
+      'VERIFICATION_SUBJECT_APPROVED',
+      type,
+      id,
+      meta,
+      {
+        previousStatus: operating,
+        note: cleanText(dto.note, 500),
+      },
+    );
     return {
       subjectType: type,
       subjectId: id,
       status: 'APPROVED',
-      verificationStatus: (await this.verificationReview.findSubject(type, id)).verificationStatus,
+      verificationStatus: (await this.verificationReview.findSubject(type, id))
+        .verificationStatus,
     };
   }
 
@@ -619,7 +634,10 @@ export class SuperAdminService {
     } else if (type === 'BRANCH') {
       await this.rejectBranch(id, clean);
     } else {
-      await this.prisma.hospital.update({ where: { id }, data: { status: 'REJECTED' } });
+      await this.prisma.hospital.update({
+        where: { id },
+        data: { status: 'REJECTED' },
+      });
       await this.verificationReview.notifyApplicant(
         'HOSPITAL',
         id,
@@ -628,26 +646,48 @@ export class SuperAdminService {
       );
     }
     const delegate: any =
-      type === 'PHARMACY' ? this.prisma.pharmacy : type === 'HOSPITAL' ? this.prisma.hospital : this.prisma.branch;
+      type === 'PHARMACY'
+        ? this.prisma.pharmacy
+        : type === 'HOSPITAL'
+          ? this.prisma.hospital
+          : this.prisma.branch;
     await delegate.update({
       where: { id },
       data: { verificationStatus: 'REJECTED', verificationReason: clean },
     });
     await this.verificationReview.stamp(type, id, user.sub);
-    await this.verificationReview.auditSubject(user, 'VERIFICATION_SUBJECT_REJECTED', type, id, meta, {
-      previousStatus: operating,
-    });
-    return { subjectType: type, subjectId: id, status: 'REJECTED', verificationStatus: 'REJECTED' };
+    await this.verificationReview.auditSubject(
+      user,
+      'VERIFICATION_SUBJECT_REJECTED',
+      type,
+      id,
+      meta,
+      {
+        previousStatus: operating,
+      },
+    );
+    return {
+      subjectType: type,
+      subjectId: id,
+      status: 'REJECTED',
+      verificationStatus: 'REJECTED',
+    };
   }
 
-  async updatePlatformSettings(
-    dto: { supportEmail?: string; supportPhone?: string; supportName?: string },
-  ) {
+  async updatePlatformSettings(dto: {
+    supportEmail?: string;
+    supportPhone?: string;
+    supportName?: string;
+  }) {
     return this.prisma.platformSettings.upsert({
       where: { id: 'singleton' },
       update: {
-        ...(dto.supportEmail !== undefined && { supportEmail: dto.supportEmail }),
-        ...(dto.supportPhone !== undefined && { supportPhone: dto.supportPhone }),
+        ...(dto.supportEmail !== undefined && {
+          supportEmail: dto.supportEmail,
+        }),
+        ...(dto.supportPhone !== undefined && {
+          supportPhone: dto.supportPhone,
+        }),
         ...(dto.supportName !== undefined && { supportName: dto.supportName }),
       },
       create: {
@@ -658,4 +698,20 @@ export class SuperAdminService {
       },
     });
   }
+}
+
+/**
+ * Sum payment amounts per UTC day. Amounts may be Prisma Decimal, string or
+ * number; they are always added as numbers (rounded to cents to avoid float drift).
+ */
+export function sumRevenueByDate(
+  payments: Array<{ amount: unknown; createdAt: Date }>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const payment of payments) {
+    const date = payment.createdAt.toISOString().split('T')[0];
+    out[date] =
+      Math.round(((out[date] ?? 0) + Number(payment.amount)) * 100) / 100;
+  }
+  return out;
 }
