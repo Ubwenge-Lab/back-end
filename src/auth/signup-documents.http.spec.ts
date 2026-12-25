@@ -83,8 +83,11 @@ async function build(configured: boolean) {
     {} as any,
     signup,
   );
+  prisma.branchStatusForTest = 'INVITED';
   prisma.branch.findFirst = jest.fn(async ({ where }: any) =>
-    where.managerId === 'uM' ? { id: 'b-1', managerId: 'uM', branchManagerEmail: 'm@x.rw' } : null,
+    where.managerId === 'uM'
+      ? { id: 'b-1', managerId: 'uM', branchManagerEmail: 'm@x.rw', branchStatus: prisma.branchStatusForTest }
+      : null,
   );
   const branchUpdate = jest.spyOn(prisma.branch, 'update');
   const mod = await Test.createTestingModule({
@@ -173,10 +176,18 @@ describe.each([[true], [false]])('sign-up onto verification slots (storage confi
     }
   });
 
-  it('branch licence: optional; without a value nothing changes and the next step is returned', async () => {
+  it('branch licence: optional; an empty body moves an INVITED branch to PENDING and returns the next step', async () => {
     const res = await http().put('/auth/branch/upload-license').set('Authorization', 'uM:BRANCH_MANAGER').send({}).expect(200);
     expect(res.body.verification.required).toEqual(['SECTOR_LICENCE']);
     expect(res.body.verification.uploadPath).toBe('/verification/BRANCH/b-1/documents');
+    expect(ctx.branchUpdate).toHaveBeenCalledTimes(1);
+    expect((ctx.branchUpdate.mock.calls[0][0] as any).data).toEqual({ branchStatus: 'PENDING' });
+    expect(ctx.h.docs.rows).toHaveLength(0);
+  });
+
+  it.each(['PENDING', 'APPROVED', 'REJECTED'])('branch licence: an empty body leaves a %s branch untouched', async (status) => {
+    ctx.prisma.branchStatusForTest = status;
+    await http().put('/auth/branch/upload-license').set('Authorization', 'uM:BRANCH_MANAGER').send({}).expect(200);
     expect(ctx.branchUpdate).not.toHaveBeenCalled();
   });
 
