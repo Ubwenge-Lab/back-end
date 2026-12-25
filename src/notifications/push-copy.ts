@@ -9,6 +9,8 @@ export interface PushCopyParams {
   variant?: 'h24' | 'h1' | 'h1_online';
   /** APPOINTMENT_REMINDER: already formatted, e.g. "09:00 (UTC)". */
   time?: string;
+  /** APPOINTMENT_REMINDER h24: where the appointment day falls relative to now (UTC dates). */
+  day?: 'today' | 'tomorrow';
 }
 
 type Copy = { title: string; body: (p: PushCopyParams) => string };
@@ -72,28 +74,25 @@ const COPY: Record<string, Record<PushLocale, Copy>> = {
   },
   APPOINTMENT_REMINDER: {
     en: T('Appointment reminder', (p) =>
-      p.variant === 'h24'
-        ? `Appointment tomorrow at ${p.time ?? ''}`.trim()
-        : p.variant === 'h1_online'
-          ? 'Your video visit starts in about 1 hour. The room opens soon.'
-          : `Appointment in about 1 hour (${p.time ?? ''})`.replace(' ()', ''),
+      p.variant === 'h1_online'
+        ? 'Your video visit starts in about 1 hour. The room opens soon.'
+        : p.variant === 'h1'
+          ? `Appointment in about 1 hour, at ${p.time ?? ''}`
+          : `Appointment ${p.day === 'tomorrow' ? 'tomorrow ' : p.day === 'today' ? 'today ' : ''}at ${p.time ?? ''}`,
     ),
     fr: T('Rappel de rendez-vous', (p) =>
-      p.variant === 'h24'
-        ? `Rendez-vous demain à ${p.time ?? ''}`.trim()
-        : p.variant === 'h1_online'
-          ? 'Votre consultation vidéo commence dans environ 1 heure. La salle ouvre bientôt.'
-          : `Rendez-vous dans environ 1 heure (${p.time ?? ''})`.replace(
-              ' ()',
-              '',
-            ),
+      p.variant === 'h1_online'
+        ? 'Votre consultation vidéo commence dans environ 1 heure. La salle ouvre bientôt.'
+        : p.variant === 'h1'
+          ? `Rendez-vous dans environ 1 heure, à ${p.time ?? ''}`
+          : `Rendez-vous ${p.day === 'tomorrow' ? 'demain ' : p.day === 'today' ? 'aujourd’hui ' : ''}à ${p.time ?? ''}`,
     ),
     rw: T('Kwibutsa gahunda', (p) =>
-      p.variant === 'h24'
-        ? `Gahunda ejo saa ${p.time ?? ''}`.trim()
-        : p.variant === 'h1_online'
-          ? 'Isura ya videwo itangira nyuma y’isaha imwe. Icyumba kigiye gufungurwa.'
-          : `Gahunda nyuma y’isaha imwe (${p.time ?? ''})`.replace(' ()', ''),
+      p.variant === 'h1_online'
+        ? 'Isura ya videwo itangira nyuma y’isaha imwe. Icyumba kigiye gufungurwa.'
+        : p.variant === 'h1'
+          ? `Gahunda nyuma y’isaha imwe, saa ${p.time ?? ''}`
+          : `Gahunda ${p.day === 'tomorrow' ? 'ejo ' : p.day === 'today' ? 'uyu munsi ' : ''}saa ${p.time ?? ''}`,
     ),
   },
   PATIENT_CONSENT_REQUEST: {

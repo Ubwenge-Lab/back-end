@@ -22,6 +22,7 @@ describe('push copy', () => {
     expect(
       buildPushMessage('APPOINTMENT_REMINDER', 'en', {
         variant: 'h24',
+        day: 'tomorrow',
         time: t,
       })!.body,
     ).toBe('Appointment tomorrow at 09:00 (UTC)');
