@@ -14,6 +14,7 @@ import { cleanText } from '../verification/verification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EmailService } from '../notifications/email.service';
+import { ListPage, toListPage } from '../common/utils/pagination';
 import {
   ApprovePharmacyDto,
   RejectPharmacyDto,
@@ -96,6 +97,45 @@ export class SuperAdminService {
     // Additive: required document slots accepted vs missing (derived from the verification module).
     const completeness = await this.verificationReview.completenessFor('PHARMACY', rows.map((r) => r.id));
     return rows.map((r) => ({ ...r, documentCompleteness: completeness.get(r.id) }));
+  }
+
+  // ========================================
+  // GET PENDING HOSPITALS (bounded list; newest first)
+  // ========================================
+
+  async getPendingHospitals(page: { take: number; cursor?: string }): Promise<ListPage<any>> {
+    const where = { status: 'PENDING' as const };
+    const [rows, total] = await Promise.all([
+      this.prisma.hospital.findMany({
+        where,
+        // Explicit select: the legacy base64 document columns are never returned here.
+        select: {
+          id: true,
+          name: true,
+          representativeName: true,
+          address: true,
+          phone: true,
+          licenseNumber: true,
+          status: true,
+          verificationStatus: true,
+          createdAt: true,
+          user: { select: { email: true, createdAt: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: page.take + 1,
+        ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+      }),
+      this.prisma.hospital.count({ where }),
+    ]);
+    const result = toListPage(rows, page.take, total);
+    const completeness = await this.verificationReview.completenessFor(
+      'HOSPITAL',
+      result.items.map((r) => r.id),
+    );
+    return {
+      ...result,
+      items: result.items.map((r) => ({ ...r, documentCompleteness: completeness.get(r.id) })),
+    };
   }
 
   // ========================================
