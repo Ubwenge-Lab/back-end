@@ -74,8 +74,11 @@ model Hospital {
   longitude                   Float?
   dateOfIncorporation         DateTime?
   rdbCertificate              String?
+  rdbCertificateStorageKey String? // object key in DocumentStorage; preferred over rdbCertificate when set
   pharmacyLicense             String?
+  pharmacyLicenseStorageKey String? // object key in DocumentStorage; preferred over pharmacyLicense when set
   businessRegistration        String?
+  businessRegistrationStorageKey String? // object key in DocumentStorage; preferred over businessRegistration when set
   status                      PharmacyStatus                @default(PENDING)
   createdAt                   DateTime                      @default(now())
   updatedAt                   DateTime                      @updatedAt
@@ -329,8 +332,11 @@ model Pharmacy {
   longitude            Float?
   dateOfIncorporation  DateTime?
   rdbCertificate       String?
+  rdbCertificateStorageKey String? // object key in DocumentStorage; preferred over rdbCertificate when set
   pharmacyLicense      String?
+  pharmacyLicenseStorageKey String? // object key in DocumentStorage; preferred over pharmacyLicense when set
   businessRegistration String?
+  businessRegistrationStorageKey String? // object key in DocumentStorage; preferred over businessRegistration when set
   operatingHours       Json?
   status               PharmacyStatus @default(PENDING)
   rejectionReason      String?
@@ -371,6 +377,7 @@ model Branch {
   branchStatus       BranchStatus    @default(INVITED)
   branchManagerEmail String?
   pharmacyLicense    String?
+  pharmacyLicenseStorageKey String? // object key in DocumentStorage; preferred over pharmacyLicense when set
   tempPasswordHash   String?
   tempPasswordExpiry DateTime?
   createdAt          DateTime        @default(now())
@@ -379,6 +386,7 @@ model Branch {
   locationVerifiedAt DateTime?
   branchManagerName  String?
   licenseUrl         String?
+  licenseUrlStorageKey String? // object key in DocumentStorage; preferred over licenseUrl when set
   // Document verification (additive). The old string document fields stay for compatibility (deprecated).
   verificationStatus           VerificationStatus @default(UNVERIFIED)
   verificationReason           String?
@@ -606,6 +614,7 @@ model Prescription {
   id                      String                   @id @default(uuid())
   patientId               String
   fileUrl                 String?
+  fileUrlStorageKey String? // object key in DocumentStorage; preferred over fileUrl when set
   fileName                String?
   fileType                String?
   status                  PrescriptionStatus       @default(PENDING)
@@ -783,6 +792,7 @@ model Order {
   orderDate               DateTime?             @default(now())
   phone                   String?
   prescriptionImageUrl    String?
+  prescriptionImageUrlStorageKey String? // object key in DocumentStorage; preferred over prescriptionImageUrl when set
   totalItems              Int?
   paymentStatus           String?
   notifications           Notification[]
@@ -1598,6 +1608,7 @@ model DiagnosticOrder {
   resultValue      String?
   structuredResult Json?
   fileUrl          String?
+  fileUrlStorageKey String? // object key in DocumentStorage; preferred over fileUrl when set
   fileName         String?
   fileType         String?
   technicianId     String?
@@ -1623,6 +1634,7 @@ model LabResultRevision {
   id                String   @id @default(uuid())
   diagnosticOrderId String
   fileUrl           String?
+  fileUrlStorageKey String? // object key in DocumentStorage; preferred over fileUrl when set
   fileName          String?
   fileType          String?
   findings          String?
@@ -1916,6 +1928,7 @@ model LeaveRequest {
   totalDays       Float
   reason          String
   attachmentUrl   String?
+  attachmentUrlStorageKey String? // object key in DocumentStorage; preferred over attachmentUrl when set
   status          LeaveStatus @default(PENDING)
   reviewerId      String?
   reviewedAt      DateTime?

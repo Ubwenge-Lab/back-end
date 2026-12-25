@@ -42,7 +42,7 @@ export class R2DocumentStorage implements DocumentStorage {
     return this.config() !== null;
   }
 
-  private get(): { s3: S3Client; bucket: string } {
+  private conn(): { s3: S3Client; bucket: string } {
     const cfg = this.config();
     if (!cfg) throw new DocumentStorageNotConfiguredError();
     if (!this.client) {
@@ -57,7 +57,7 @@ export class R2DocumentStorage implements DocumentStorage {
   }
 
   async put(key: string, body: Buffer, opts: { contentType: string }): Promise<void> {
-    const { s3, bucket } = this.get();
+    const { s3, bucket } = this.conn();
     try {
       await s3.send(
         new PutObjectCommand({
@@ -76,7 +76,7 @@ export class R2DocumentStorage implements DocumentStorage {
   }
 
   async getSignedUrl(key: string, opts: { ttlSeconds: number; contentType?: string }) {
-    const { s3, bucket } = this.get();
+    const { s3, bucket } = this.conn();
     try {
       const url = await getSignedUrl(
         s3,
@@ -96,8 +96,20 @@ export class R2DocumentStorage implements DocumentStorage {
     }
   }
 
+  async get(key: string): Promise<{ body: Buffer; contentType: string }> {
+    const { s3, bucket } = this.conn();
+    try {
+      const out = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      const bytes = out.Body ? await out.Body.transformToByteArray() : new Uint8Array();
+      return { body: Buffer.from(bytes), contentType: out.ContentType || 'application/octet-stream' };
+    } catch (err) {
+      this.logger.error(`Document read failed: ${(err as Error).name}`);
+      throw new DocumentStorageUnavailableError();
+    }
+  }
+
   async delete(key: string): Promise<void> {
-    const { s3, bucket } = this.get();
+    const { s3, bucket } = this.conn();
     try {
       await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     } catch (err) {
@@ -107,7 +119,7 @@ export class R2DocumentStorage implements DocumentStorage {
   }
 
   async exists(key: string): Promise<boolean> {
-    const { s3, bucket } = this.get();
+    const { s3, bucket } = this.conn();
     try {
       await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
       return true;

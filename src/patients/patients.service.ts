@@ -1,5 +1,6 @@
 // backend/src/patients/patients.service.ts
 
+import { purgeLegacyObjects } from '../common/legacy-documents/legacy-document-store';
 import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import {
   Injectable,
@@ -329,6 +330,7 @@ You must return a JSON object with this exact structure:
     const anonymizedEmail = `deleted-${user.id}@deleted.evuze.invalid`;
     const now = new Date();
     let scansToPurge: { id: string; objectKey: string }[] = [];
+    let legacyObjectKeys: string[] = [];
 
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -377,6 +379,15 @@ You must return a JSON object with this exact structure:
         // Legacy inline images: `prescriptions.fileUrl` holds a base64 data URI
         // (and orders.prescriptionImageUrl may hold one). Clear the blob and the
         // original filename/type; the typed line items stay the source of truth.
+        // Objects that hold the same files in document storage (keys are hidden from normal
+        // reads, so ask the database directly); they are deleted after commit.
+        const keyRows = await tx.$queryRaw<{ k: string }[]>`
+          SELECT "fileUrlStorageKey" AS k FROM "prescriptions"
+            WHERE "patientId" = ${patientId} AND "fileUrlStorageKey" IS NOT NULL
+          UNION ALL
+          SELECT "prescriptionImageUrlStorageKey" AS k FROM "orders"
+            WHERE "patientId" = ${patientId} AND "prescriptionImageUrlStorageKey" IS NOT NULL`;
+        legacyObjectKeys = keyRows.map((r) => r.k);
         await tx.prescription.updateMany({
           where: { patientId },
           data: { fileUrl: null, fileName: null, fileType: null },
@@ -410,6 +421,10 @@ You must return a JSON object with this exact structure:
         });
       }
     });
+
+    if (legacyObjectKeys.length > 0) {
+      await purgeLegacyObjects(legacyObjectKeys);
+    }
 
     // After commit: a storage failure can neither undo the deletion nor orphan a row.
     if (scansToPurge.length > 0) {

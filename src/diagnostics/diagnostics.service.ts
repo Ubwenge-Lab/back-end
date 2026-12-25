@@ -237,7 +237,8 @@ export class DiagnosticsService {
         status: dto.status ?? order.status,
         findings: dto.findings ?? order.findings,
         resultValue: dto.resultValue ?? order.resultValue,
-        fileUrl: dto.fileUrl ?? order.fileUrl,
+        // undefined leaves the stored file (column or object) untouched
+        fileUrl: dto.fileUrl,
         fileName: dto.fileName ?? order.fileName,
         fileType: dto.fileType ?? order.fileType,
         technicianId: technicianSubId,

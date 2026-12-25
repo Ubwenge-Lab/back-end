@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { PatientsService } from './patients.service';
+import { InMemoryDocumentStorage } from '../verification/storage/in-memory-document-storage';
+import { setLegacyDocumentStorage } from '../common/legacy-documents/legacy-document-store';
 
 function build(
   opts: {
@@ -8,6 +10,7 @@ function build(
     patient?: any;
     scans?: { id: string; patientId: string; objectKey: string; deletedAt: Date | null }[];
     removeImpl?: (key: string) => Promise<void>;
+    legacyKeys?: { k: string }[];
   } = {},
 ) {
   const scans = opts.scans ?? [];
@@ -54,6 +57,7 @@ function build(
     scanIdempotencyKey: {
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
+    $queryRaw: jest.fn().mockResolvedValue(opts.legacyKeys ?? []),
     prescription: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     order: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     cartItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -276,5 +280,22 @@ describe('patient account deletion: prescription scans', () => {
     const { svc, storage } = build({ user, scans: [] });
     await svc.deleteMyAccount('u1');
     expect(storage.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe('patient account deletion: documents in object storage', () => {
+  afterEach(() => setLegacyDocumentStorage(null));
+  it('deletes the stored prescription and order objects after the commit', async () => {
+    const mem = new InMemoryDocumentStorage();
+    await mem.put('legacy/prescriptions/a', Buffer.from('%PDF-1.4'), { contentType: 'application/pdf' });
+    await mem.put('legacy/orders/b', Buffer.from('%PDF-1.4'), { contentType: 'application/pdf' });
+    await mem.put('legacy/other/c', Buffer.from('%PDF-1.4'), { contentType: 'application/pdf' });
+    setLegacyDocumentStorage(mem);
+    const { svc } = build({
+      user: { id: 'u1', role: 'PATIENT', patient: { id: 'p1' } },
+      legacyKeys: [{ k: 'legacy/prescriptions/a' }, { k: 'legacy/orders/b' }],
+    });
+    await svc.deleteMyAccount('u1');
+    expect([...mem.objects.keys()]).toEqual(['legacy/other/c']);
   });
 });
