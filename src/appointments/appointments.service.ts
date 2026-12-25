@@ -36,7 +36,16 @@ import {
   ConsultationSessionDto,
 } from './dto';
 import { AppointmentStatus, AppointmentType } from '@prisma/client';
-import { format, startOfDay, endOfDay } from 'date-fns';
+import {
+  appointmentInstant,
+  appointmentWall,
+  formatKigaliDateTime,
+  kigaliDayBounds,
+  parseBookingDate,
+  storedFromWall,
+  storedFromInstant,
+  withAppointmentTime,
+} from '../common/time/kigali';
 import { TriageVitalsDto } from './dto/triage-vitals.dto';
 
 @Injectable()
@@ -89,7 +98,9 @@ export class AppointmentsService {
   private bookedResponse(appointment: any, staffView: boolean) {
     return {
       message: 'Appointment booked successfully.',
-      appointment: staffView ? appointment : withoutDoctorPrivate(appointment),
+      appointment: withAppointmentTime(
+        staffView ? appointment : withoutDoctorPrivate(appointment),
+      ),
     };
   }
 
@@ -136,7 +147,7 @@ export class AppointmentsService {
     const staffView = !!opts?.hospitalId;
     const requestHash = fingerprintBody({
       ...dto,
-      date: new Date(dto.date).toISOString(),
+      date: parseBookingDate(dto.date).toISOString(),
     });
     const original = await this.replayBooking(
       claimUserId,
@@ -176,9 +187,14 @@ export class AppointmentsService {
     opts?: { hospitalId?: string },
     claim?: { claimUserId: string; key: string; requestHash: string },
   ) {
-    const date = new Date(dto.date);
+    // `date` is the value to store (see common/time/kigali.ts); `instant` is the real start.
+    const date = parseBookingDate(dto.date);
+    if (Number.isNaN(date.getTime())) {
+      throw new BadRequestException('date must be a valid ISO 8601 date');
+    }
+    const instant = appointmentInstant(date);
 
-    if (date <= new Date()) {
+    if (instant <= new Date()) {
       throw new BadRequestException(
         'Appointment must be scheduled in the future',
       );
@@ -207,7 +223,9 @@ export class AppointmentsService {
     // duplicate, so 03:00 on a Sunday was bookable and times could be offset by
     // minutes to dodge the conflict check. A slot must now fall inside one of
     // the doctor's shifts, on the 30-minute grid the slots endpoint publishes.
-    const dayOfWeek = date.getDay();
+    // Doctor schedules are Kigali wall clock (Africa/Kigali).
+    const wall = appointmentWall(date);
+    const dayOfWeek = wall.dayOfWeek;
     const shifts = await this.prisma.doctorSchedule.findMany({
       where: { doctorId: dto.doctorId, dayOfWeek },
       select: { startTime: true, endTime: true },
@@ -219,12 +237,12 @@ export class AppointmentsService {
       );
     }
 
-    const requestedTime = format(date, 'HH:mm');
+    const requestedTime = wall.time;
     const inShift = shifts.some(
       (shift) =>
         requestedTime >= shift.startTime && requestedTime < shift.endTime,
     );
-    const onGrid = date.getMinutes() % 30 === 0 && date.getSeconds() === 0;
+    const onGrid = wall.minute % 30 === 0 && wall.second === 0;
 
     if (!inShift || !onGrid) {
       const windows = shifts
@@ -240,14 +258,18 @@ export class AppointmentsService {
     const sameDay = await this.prisma.appointment.findMany({
       where: {
         doctorId: dto.doctorId,
-        date: { gte: startOfDay(date), lte: endOfDay(date) },
+        date: {
+          gte: storedFromWall(wall.date, '00:00:00.000'),
+          lte: storedFromWall(wall.date, '23:59:59.999'),
+        },
         status: { not: AppointmentStatus.CANCELLED },
       },
       select: { date: true },
     });
     if (
       sameDay.some(
-        (appointment) => format(appointment.date, 'HH:mm') === requestedTime,
+        (appointment) =>
+          appointmentWall(appointment.date).time === requestedTime,
       )
     ) {
       throw new ConflictException(
@@ -347,7 +369,7 @@ export class AppointmentsService {
           doctorName,
           patientName: `${appointment.patient.firstName} ${appointment.patient.lastName}`,
           hospitalName: appointment.hospital.name,
-          date,
+          date: instant,
           reason: dto.reason,
           appointmentId: appointment.id,
           role: 'PATIENT',
@@ -364,7 +386,7 @@ export class AppointmentsService {
           doctorName,
           patientName: `${appointment.patient.firstName} ${appointment.patient.lastName}`,
           hospitalName: appointment.hospital.name,
-          date,
+          date: instant,
           reason: dto.reason,
           appointmentId: appointment.id,
           role: 'DOCTOR',
@@ -379,7 +401,7 @@ export class AppointmentsService {
         type: 'APPOINTMENT_BOOKED',
         appointmentId: appointment.id,
         title: 'Appointment Confirmed',
-        message: `Your appointment with ${doctorName} is confirmed for ${date.toDateString()}.`,
+        message: `Your appointment with ${doctorName} is confirmed for ${formatKigaliDateTime(instant)}.`,
       });
     } catch (error) {
       console.error('Failed to send appointment confirmation:', error);
@@ -393,7 +415,7 @@ export class AppointmentsService {
   // ========================================
   async findAll(userId: string, role: string, from?: string, to?: string) {
     return (await this.findAllRaw(userId, role, from, to)).map((a: any) =>
-      withTelemedicineWindow(a),
+      withAppointmentTime(withTelemedicineWindow(a)),
     );
   }
 
@@ -472,10 +494,10 @@ export class AppointmentsService {
       if (!staff)
         throw new ForbiddenException('Receptionist profile not found');
 
-      const startOfDay = new Date();
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date();
-      endOfDay.setHours(23, 59, 59, 999);
+      // "Today" is the Kigali calendar day, in the stored representation.
+      const today = kigaliDayBounds(new Date());
+      const startOfDay = storedFromInstant(today.start);
+      const endOfDay = storedFromInstant(today.end);
 
       return this.prisma.appointment.findMany({
         where: {
@@ -494,7 +516,9 @@ export class AppointmentsService {
   // GET SINGLE APPOINTMENT
   // ========================================
   async findOne(id: string, userId: string, role: string) {
-    return withTelemedicineWindow(await this.findOneRaw(id, userId, role));
+    return withAppointmentTime(
+      withTelemedicineWindow(await this.findOneRaw(id, userId, role)),
+    );
   }
 
   private async findOneRaw(id: string, userId: string, role: string) {
@@ -1018,7 +1042,7 @@ export class AppointmentsService {
     const patientName = `${appointment.patient.firstName} ${appointment.patient.lastName}`;
     const memberRole: VideoRole =
       role === 'DOCTOR' ? 'moderator' : 'participant';
-    const window = telemedicineWindow(appointment.date);
+    const window = telemedicineWindow(appointmentInstant(appointment.date));
 
     // Tokens are only minted inside the join window and for live appointments;
     // the tokenless public provider keeps returning the room as before.

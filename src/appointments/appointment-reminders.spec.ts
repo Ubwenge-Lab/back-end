@@ -1,6 +1,5 @@
 import {
   AppointmentRemindersService,
-  formatUtcTime,
   REMINDER_WINDOWS,
 } from './appointment-reminders.service';
 import { remindersEnabled } from './appointment-reminders.cron';
@@ -73,7 +72,8 @@ function build(
 const appt = (id: string, inMs: number, extra: any = {}) => ({
   id,
   status: 'SCHEDULED',
-  date: new Date(NOW.getTime() + inMs),
+  // stored as the Kigali wall clock labelled Z (default mode): real start + 2 h
+  date: new Date(NOW.getTime() + inMs + 2 * H),
   createdAt: new Date(NOW.getTime() - 48 * H),
   type: 'IN_PERSON',
   patient: { userId: `pat-${id}` },
@@ -87,7 +87,7 @@ describe('AppointmentRemindersService (fake clock)', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('sends the 24 h reminder to patient and doctor, once, with UTC time and day word', async () => {
+  it('sends the 24 h reminder to patient and doctor, once, with Kigali time and day word', async () => {
     const { svc, created } = build([appt('a1', 24 * H)]);
     const r1 = await svc.run(new Date());
     expect(r1.sent).toBe(2);
@@ -95,7 +95,7 @@ describe('AppointmentRemindersService (fake clock)', () => {
     expect(created[0]).toMatchObject({
       type: 'APPOINTMENT_REMINDER',
       appointmentId: 'a1',
-      message: 'Appointment tomorrow at 08:00 (UTC)',
+      message: 'Appointment tomorrow at 10:00 (Kigali time)',
     });
     // Next job tick (5 min later) and again: nothing more.
     jest.setSystemTime(new Date(NOW.getTime() + 5 * 60_000));
@@ -110,7 +110,9 @@ describe('AppointmentRemindersService (fake clock)', () => {
     ]);
     await svc.run(NOW);
     const byAppt = (id: string) => created.find((c) => c.appointmentId === id);
-    expect(byAppt('p').message).toMatch(/in about 1 hour, at 09:00 \(UTC\)/);
+    expect(byAppt('p').message).toMatch(
+      /in about 1 hour, at 11:00 \(Kigali time\)/,
+    );
     expect(byAppt('o').message).toMatch(/room opens soon/);
     expect(byAppt('o').pushParams.variant).toBe('h1_online');
   });
@@ -146,6 +148,7 @@ describe('AppointmentRemindersService (fake clock)', () => {
     await svc.run(NOW);
     expect(created.map((c) => c.userId)).toEqual(['fr-pat']);
     expect(created[0].title).toBe('Rappel de rendez-vous');
+    expect(created[0].message).toContain('11:00 (heure de Kigali)');
   });
 
   it('releases the claim when creation fails so the next run retries', async () => {
@@ -154,8 +157,7 @@ describe('AppointmentRemindersService (fake clock)', () => {
     expect(f.logs.size).toBe(0);
   });
 
-  it('formats UTC time and reads the enable switch', () => {
-    expect(formatUtcTime(new Date('2026-01-01T09:05:00Z'))).toBe('09:05 (UTC)');
+  it('reads the enable switch', () => {
     expect(remindersEnabled({} as any)).toBe(true);
     expect(
       remindersEnabled({ APPOINTMENT_REMINDERS_ENABLED: 'false' } as any),

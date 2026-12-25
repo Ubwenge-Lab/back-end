@@ -67,8 +67,10 @@ describe('NotificationPrefsService', () => {
   });
   it('quiet hours math', () => {
     const p: any = { quietStartMin: 600, quietEndMin: 660 };
-    expect(inQuietHours(p, new Date('2026-01-01T10:30:00Z'))).toBe(true);
-    expect(inQuietHours(p, new Date('2026-01-01T11:00:00Z'))).toBe(false);
+    // 10:00-11:00 is Kigali time (UTC+2): 08:30Z is 10:30 in Kigali
+    expect(inQuietHours(p, new Date('2026-01-01T08:30:00Z'))).toBe(true);
+    expect(inQuietHours(p, new Date('2026-01-01T09:00:00Z'))).toBe(false);
+    expect(inQuietHours(p, new Date('2026-01-01T10:30:00Z'))).toBe(false);
   });
   it('dto validation', async () => {
     const v = (o: any) =>

@@ -1,3 +1,4 @@
+import { toKigaliParts } from '../common/time/kigali';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateNotificationPrefsDto } from './dto/notification-prefs.dto';
@@ -6,7 +7,7 @@ export interface PrefsView {
   pushEnabled: boolean;
   appointmentReminders: boolean;
   medicationReminders: boolean;
-  /** UTC "HH:MM" window during which push is silent; null = off. */
+  /** Kigali-time "HH:MM" window during which push is silent; null = off. */
   quietHours: { start: string; end: string } | null;
 }
 
@@ -38,10 +39,11 @@ export function fmtHm(min: number): string {
   return `${String(h).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 }
 
-/** True when `now` (UTC) falls in [start, end); the window may wrap midnight. */
+/** True when `now`, read as Kigali time (Africa/Kigali), falls in [start, end); the window may wrap midnight. */
 export function inQuietHours(p: PrefsRow, now: Date): boolean {
   if (p.quietStartMin == null || p.quietEndMin == null) return false;
-  const m = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const k = toKigaliParts(now);
+  const m = k.hour * 60 + k.minute;
   const { quietStartMin: s, quietEndMin: e } = p;
   return s < e ? m >= s && m < e : m >= s || m < e;
 }

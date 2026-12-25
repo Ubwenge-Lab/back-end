@@ -17,7 +17,7 @@ Video goes through a small provider adapter (`src/appointments/video/video-provi
 - `JAAS_APP_ID`: the JaaS AppID (looks like `vpaas-magic-cookie-...`).
 - `JAAS_KEY_ID`: the API key id (`<AppID>/<short id>`).
 - `JAAS_PRIVATE_KEY`: the PEM private key. Environment only, never committed. A single line with literal `\n` for newlines is accepted.
-- `TELEMEDICINE_OPEN_BEFORE_MIN` (default 15), `TELEMEDICINE_CLOSE_AFTER_MIN` (default 90): join window around the appointment time.
+- `TELEMEDICINE_OPEN_BEFORE_MIN` (default 15), `TELEMEDICINE_CLOSE_AFTER_MIN` (default 90): join window around the appointment time. The window is computed from the real start (the Kigali-time schedule), see `docs/TIMEZONE.md`; `opensAt`/`closesAt` are true UTC instants (`Z`).
 
 ## Owner-only steps (JaaS)
 
@@ -61,7 +61,7 @@ With `jaas`, outside the window or for cancelled/completed/no-show appointments 
 - Load `https://<domain>/external_api.js`, create `new JitsiMeetExternalAPI(domain, { roomName, jwt, ... })`; omit `jwt` when null.
 - Enforce the lobby in the client: when the moderator joins, call `toggleLobby(true)`; the doctor admits the patient. `lobbyRequired` is always true.
 - Recording is disabled by the token features (recording, livestreaming, transcription, outbound call all false). Do not offer a record button.
-- On `TELEMEDICINE_NOT_OPEN`, show a countdown to `opensAt` (shown in local time; the API is UTC) and re-request when it opens.
+- On `TELEMEDICINE_NOT_OPEN`, show a countdown to `opensAt` (`opensAt` is a true UTC instant: show it in Kigali time, or the device's time, which is the same moment) and re-request when it opens.
 - Re-request the room (a new token) on every join; tokens last 15 minutes and are never stored.
 
 ## Security notes
