@@ -1,11 +1,12 @@
 /**
  * Moves legacy base64 documents out of the database into document storage (R2).
  *
+ *   REPORT (reads only, per-column counts): npx ts-node scripts/migrate-legacy-documents.ts --report
  *   DRY RUN (default, reads only):      npx ts-node scripts/migrate-legacy-documents.ts
  *   COPY (fills <column>StorageKey):    npx ts-node scripts/migrate-legacy-documents.ts --apply --confirm-host=<db host>
  *   VERIFY + CLEAR legacy column:       npx ts-node scripts/migrate-legacy-documents.ts --finalize --apply --confirm-host=<db host>
  *
- * Options: --batch-size=N (default 10) --limit=N --only=Model.column[,..]
+ * Options: --report --batch-size=N (default 10) --limit=N --only=Model.column[,..]
  *          --storage=r2 (default) | --storage=fs --fs-dir=<dir> (rehearsal on a scratch DB only)
  *
  * Rules: nothing is written without --apply. The copy never touches the legacy value. Clearing it
@@ -18,7 +19,12 @@
  */
 import 'reflect-metadata';
 import { PrismaClient } from '@prisma/client';
-import { runMigration } from '../src/common/legacy-documents/legacy-document-migration';
+import {
+  missingKeyColumns,
+  reportState,
+  runMigration,
+  storageProbe,
+} from '../src/common/legacy-documents/legacy-document-migration';
 import { R2DocumentStorage } from '../src/verification/storage/r2-document-storage';
 import { FsDocumentStorage } from '../src/verification/storage/fs-document-storage';
 
@@ -62,10 +68,37 @@ async function main() {
   }
 
   const prisma = new PrismaClient();
+  const report = arg('report') === 'true';
+  if (report && (apply || finalize)) {
+    console.error('--report is read-only and cannot be combined with --apply or --finalize.');
+    process.exit(2);
+  }
   console.log(
     `[legacy-documents] database host: ${host}; mode: ${apply ? (finalize ? 'FINALIZE (apply)' : 'COPY (apply)') : finalize ? 'finalize dry run' : 'dry run'}; storage: ${kind}`,
   );
   try {
+    const missing = await missingKeyColumns(prisma);
+    if (missing.length > 0) {
+      console.error(
+        `[legacy-documents] ${missing.length} storage-key column(s) are missing (${missing.slice(0, 3).join(', ')}...). Deploy the migrations first: npx prisma migrate deploy`,
+      );
+      process.exitCode = 2;
+      return;
+    }
+    if (report) {
+      const rows = await reportState(prisma, only);
+      console.log('[legacy-documents] target | legacy only | storage only | both | none');
+      for (const r of rows) {
+        console.log(`[legacy-documents] ${r.target} | ${r.legacyOnly} | ${r.storageOnly} | ${r.both} | ${r.neither}`);
+      }
+      const t = rows.reduce((a, r) => ({ l: a.l + r.legacyOnly, s: a.s + r.storageOnly, b: a.b + r.both }), { l: 0, s: 0, b: 0 });
+      console.log(`[legacy-documents] total: legacy only ${t.l}, storage only ${t.s}, both ${t.b}`);
+      return;
+    }
+    if (apply) {
+      await storageProbe(storage);
+      console.log('[legacy-documents] storage probe ok (write, read back, delete)');
+    }
     const reports = await runMigration({
       prisma,
       storage,
