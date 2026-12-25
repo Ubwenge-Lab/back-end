@@ -11,6 +11,8 @@ export interface DocumentStorage {
   put(key: string, body: Buffer, opts: { contentType: string }): Promise<void>;
   /** Short-lived read URL. Never log it. */
   getSignedUrl(key: string, opts: { ttlSeconds: number; contentType?: string }): Promise<{ url: string; expiresAt: Date }>;
+  /** Server-side read (migration, legacy read fallback). Never log the body. */
+  get(key: string): Promise<{ body: Buffer; contentType: string }>;
   delete(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;
 }

@@ -5,6 +5,8 @@ import {
   encryptNonDeterministic, decryptNonDeterministic 
 } from '../common/utils/encryption.util';
 
+import { addKeySelects, clearStaleKeys, hydrateLegacyDocuments } from '../common/legacy-documents/legacy-document-hooks';
+
 const SENSITIVE_DETERMINISTIC_FIELDS = ['phone', 'nationalId', 'mrn'];
 const SENSITIVE_NON_DETERMINISTIC_FIELDS = ['diagnosisSummary', 'notes', 'nurseNotes', 'reason', 'dischargeNotes'];
 const CLINICAL_MODELS = [
@@ -79,8 +81,18 @@ export function createAuditEncryptionExtension(auditWriteClient?: unknown) {
               encryptArgs(args);
             }
 
+            // 1b. Legacy documents: select the storage key next to the column, and drop a stale
+            // key when a new value is written.
+            addKeySelects(args);
+            clearStaleKeys(operation, args);
+
             // 2. Execute DB Query
             const result = await query(args);
+
+            // 2b. Prefer the stored object, fall back to the legacy column.
+            if (result && typeof result === 'object') {
+              await hydrateLegacyDocuments(result);
+            }
 
             // 3. Decrypt on Retrieval
             if (isClinicalModel && result) {

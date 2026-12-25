@@ -18,6 +18,11 @@ export class InMemoryDocumentStorage implements DocumentStorage {
     const expiresAt = new Date(this.now().getTime() + opts.ttlSeconds * 1000);
     return { url: `memory://signed/${encodeURIComponent(key)}?exp=${expiresAt.getTime()}`, expiresAt };
   }
+  async get(key: string) {
+    const o = this.objects.get(key);
+    if (!o) throw new Error('not found');
+    return { body: Buffer.from(o.body), contentType: o.contentType };
+  }
   async delete(key: string) {
     this.objects.delete(key);
   }

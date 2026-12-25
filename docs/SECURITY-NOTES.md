@@ -158,3 +158,7 @@ Not covered: other routes that return tokens (registration, email verification, 
 - Patients with an existing link (appointment, admission, prescription, invoice) skip consent: they already have a relationship with that hospital.
 - Revoking a hospital link from the patient side is not built; the read-only list is `GET /patient-portal/linked-hospitals`. Revocation needs a retention policy for existing medical records.
 - Details and API contract: `docs/CONSENT.md`.
+
+## Legacy documents moved out of the database (F-12 rest)
+
+Base64 documents (registration certificates, licences, prescription images, diagnostic files, leave attachments) can now live in document storage instead of Postgres. Reads prefer the stored object and fall back to the old column; `/upload/*` verifies magic numbers; a script copies, verifies and only then (separate `--finalize` run) clears the old values. Procedure, column list and residual risks: `docs/LEGACY-DOCUMENTS.md`.

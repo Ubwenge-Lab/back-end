@@ -1,6 +1,7 @@
 // backend/src/upload/upload.service.ts
 
 import { Injectable, BadRequestException } from '@nestjs/common';
+import { declaredMatches, sniffFileType } from '../common/file-sniff';
 
 type MulterFile = {
   fieldname: string;
@@ -24,9 +25,10 @@ export class UploadService {
   // CORE: FILE → BASE64 DATA URI
   // ========================================
 
-  private toDataUri(file: MulterFile): string {
+  /** The type in the URI is the one the bytes prove (see validate), never the client's claim. */
+  private toDataUri(file: MulterFile, type: string = file.mimetype): string {
     const base64 = file.buffer.toString('base64');
-    return `data:${file.mimetype};base64,${base64}`;
+    return `data:${type};base64,${base64}`;
   }
 
   // ========================================
@@ -37,7 +39,8 @@ export class UploadService {
     file: MulterFile,
     allowedTypes: string[],
     maxSizeMb: number,
-  ): void {
+    opts: { allowDicom?: boolean } = {},
+  ): string {
     if (!file) {
       throw new BadRequestException('No file provided');
     }
@@ -52,6 +55,14 @@ export class UploadService {
         `File size (${(file.size / 1024 / 1024).toFixed(1)}MB) exceeds ${maxSizeMb}MB limit`,
       );
     }
+    // Magic numbers decide: a renamed executable or HTML page is refused whatever it claims.
+    const sniffed = sniffFileType(file.buffer, opts);
+    if (!sniffed || !declaredMatches(file.mimetype, sniffed)) {
+      throw new BadRequestException(
+        'The file content does not match an allowed type (PDF, JPEG, PNG or WebP)',
+      );
+    }
+    return sniffed;
   }
 
   // ========================================
@@ -60,13 +71,13 @@ export class UploadService {
   // ========================================
 
   async uploadLicense(file: MulterFile): Promise<UploadResult> {
-    this.validate(
+    const type = this.validate(
       file,
       ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'],
       10,
     );
     return {
-      url: this.toDataUri(file),
+      url: this.toDataUri(file, type),
       fileName: file.originalname,
       fileType: file.mimetype,
       sizeKb: Math.round(file.size / 1024),
@@ -79,13 +90,13 @@ export class UploadService {
   // ========================================
 
   async uploadPrescription(file: MulterFile): Promise<UploadResult> {
-    this.validate(
+    const type = this.validate(
       file,
       ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'],
       10,
     );
     return {
-      url: this.toDataUri(file),
+      url: this.toDataUri(file, type),
       fileName: file.originalname,
       fileType: file.mimetype,
       sizeKb: Math.round(file.size / 1024),
@@ -98,13 +109,13 @@ export class UploadService {
   // ========================================
 
   async uploadMedicationImage(file: MulterFile): Promise<UploadResult> {
-    this.validate(
+    const type = this.validate(
       file,
       ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'],
       5,
     );
     return {
-      url: this.toDataUri(file),
+      url: this.toDataUri(file, type),
       fileName: file.originalname,
       fileType: file.mimetype,
       sizeKb: Math.round(file.size / 1024),
@@ -117,7 +128,7 @@ export class UploadService {
   // ========================================
 
   async uploadDiagnosticResult(file: MulterFile): Promise<UploadResult> {
-    this.validate(
+    const type = this.validate(
       file,
       [
         'image/jpeg',
@@ -129,9 +140,10 @@ export class UploadService {
         'image/x-dicom',
       ],
       20,
+      { allowDicom: true },
     );
     return {
-      url: this.toDataUri(file),
+      url: this.toDataUri(file, type),
       fileName: file.originalname,
       fileType: file.mimetype,
       sizeKb: Math.round(file.size / 1024),
