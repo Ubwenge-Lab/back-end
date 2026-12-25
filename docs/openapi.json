@@ -13860,6 +13860,45 @@
         ]
       }
     },
+    "/api/super-admin/hospitals/pending": {
+      "get": {
+        "operationId": "SuperAdminController_getPendingHospitals",
+        "parameters": [
+          {
+            "description": "Max rows (default 100, max 200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Pending hospital applications (newest first), each with documentCompleteness. Body is a plain array; X-Total-Count and X-Next-Cursor headers describe paging. Cache-Control: private, no-store",
+        "tags": [
+          "Super Admin"
+        ]
+      }
+    },
     "/api/super-admin/orders/recent": {
       "get": {
         "operationId": "SuperAdminController_getRecentOrders",
