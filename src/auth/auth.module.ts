@@ -14,6 +14,7 @@ import { PatientsModule } from '../patients/patients.module';
 import { PharmaciesModule } from '../pharmacies/pharmacies.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
+import { VerificationModule } from '../verification/verification.module';
 import { Reflector } from '@nestjs/core';
 
 @Module({
@@ -31,6 +32,7 @@ import { Reflector } from '@nestjs/core';
     PharmaciesModule,
     NotificationsModule,
     AuditModule,
+    VerificationModule,
   ],
   controllers: [AuthController],
   providers: [

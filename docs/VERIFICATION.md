@@ -22,7 +22,7 @@ To add a document type: add it to the enum in `schema.prisma`, add an additive m
 
 * `verification_documents` (one row per file): `subjectType` (PHARMACY|HOSPITAL|BRANCH) + `subjectId` (polymorphic, no foreign key), `docType`, `status` (PENDING_REVIEW|ACCEPTED|REJECTED|EXPIRED), `storageKey`, `contentType`, `sizeBytes`, `issuer`, `referenceNumber`, `expiresAt`, `rejectionReason`, `uploadedByUserId`, `reviewedByUserId`, `reviewedAt`, `createdAt`.
 * `pharmacies`, `hospitals`, `branches` gain `verificationStatus` (UNVERIFIED|PENDING_REVIEW|VERIFIED|REJECTED|EXPIRED), `verificationReason`, `verificationReviewedAt`, `verificationReviewedByUserId`.
-* The old string fields (`rdbCertificate`, `pharmacyLicense`, `businessRegistration`, `licenseUrl`) keep working and are deprecated. Nothing is deleted or migrated; the old base64 content is not moved by this change.
+* The old string fields (`rdbCertificate`, `pharmacyLicense`, `businessRegistration`, `licenseUrl`) keep working and are deprecated (sign-up now maps them onto the slots, see "Sign-up contract"). Nothing is deleted or migrated; the old base64 content is not moved by this change.
 
 No file content is ever stored in the database, and there are no public URLs.
 
@@ -129,3 +129,43 @@ A job runs daily at 02:30 server time (`VerificationExpiryCron`): ACCEPTED docum
 | `VERIFICATION_MAX_FILE_BYTES` | 5242880 | max file size |
 | `DOCUMENT_URL_TTL_SECONDS` | 300 | signed URL lifetime (30 to 900) |
 | `ENFORCE_VERIFICATION_DOCS` | false | `true` makes new approvals require VERIFIED |
+
+
+## Sign-up contract (for the web and mobile clients)
+
+Sign-up no longer needs any document. `POST /auth/register/pharmacy`, `POST /auth/register/hospital` and `PUT /auth/branch/upload-license` accept an account with no document at all; documents are uploaded afterwards through the verification endpoints above (reachable for PENDING, INVITED and REJECTED applicants). Sign-up itself is unchanged: still open to anyone, same validation, same rate limits, same email verification.
+
+**What to send now**
+
+* Pharmacy: the same fields as before, minus the three documents. Hospital: unchanged (documents were already optional). Branch manager: `PUT /auth/branch/upload-license` with `{}` or no value is accepted.
+* After sign-up, log in (once the email is verified) and upload each slot with `POST /verification/{subjectType}/{subjectId}/documents` (multipart, `file` + `docType`).
+
+**What the response now contains** (additive; existing fields are unchanged):
+
+```json
+{ "message": "...", "userId": "...", "pharmacyId": "...", "status": "PENDING",
+  "verification": {
+    "required": ["RDB_FULL_REGISTRATION", "SECTOR_LICENCE", "OWNER_ID_OR_PASSPORT"],
+    "optional": ["NCSA_DATA_PROTECTION_CERT", "RDB_CERTIFICATE"],
+    "uploadPath": "/verification/PHARMACY/<pharmacyId>/documents",
+    "checklistPath": "/verification/me" } }
+```
+
+The hospital response has `hospitalId` and `/verification/HOSPITAL/<id>/documents`; the branch licence response has `verification.required = ["SECTOR_LICENCE"]` and `/verification/BRANCH/<branchId>/documents`. The lists come from `verification.config.ts`, so clients should render them rather than hard-code slots. `owner ID/passport` has no sign-up field; it is only the `OWNER_ID_OR_PASSPORT` slot.
+
+**Deprecated base64 fields** (`rdbCertificate`, `pharmacyLicense`, `businessRegistration` on pharmacy; `rdbCertificate`, `hospitalLicense`, `businessRegistration` on hospital; `pharmacyLicense` on the branch licence route) are now OPTIONAL and marked `deprecated` in OpenAPI. If one is still sent:
+
+| Storage configured? | Value | Result |
+| --- | --- | --- |
+| yes | a `data:...;base64,` URL, or raw base64, that is a PDF/JPEG/PNG/WebP up to 5 MB | stored as a document in the mapped slot (status PENDING_REVIEW, type from the bytes, audit `VERIFICATION_DOCUMENT_UPLOADED`), legacy column left empty |
+| yes | a `data:` base64 URL that is not a supported type or not valid base64 | 400, nothing created |
+| yes | a file over the limit | 413, nothing created |
+| yes | plain text (e.g. a licence number) | kept in the legacy column as before |
+| yes | the store itself fails (R2 down) | sign-up still succeeds; the value is written to the legacy column as before |
+| no | anything | today's behaviour: written to the legacy column, no validation |
+
+Slot mapping: `rdbCertificate` -> `RDB_CERTIFICATE` (optional slot; it does not satisfy the required `RDB_FULL_REGISTRATION` on its own), `businessRegistration` -> `RDB_FULL_REGISTRATION`, `pharmacyLicense` / `hospitalLicense` / branch licence -> `SECTOR_LICENCE`. A sign-up with a file in a slot does not auto-accept it: the super admin still reviews by hand.
+
+**Removal plan:** once the web forms upload through the verification endpoints, remove the base64 fields from the three DTOs, the `/api/auth/register/...` and `/api/auth/branch/upload-license` entries in `src/common/body-limits.ts` (large 15 MB body limit), and `SignupDocumentsService`'s legacy parsing. Until then nothing is removed.
+
+**Super admin queue:** `GET /super-admin/pharmacies/pending` and `GET /super-admin/branches/pending` now carry `documentCompleteness` per row: `{ requiredTotal, requiredAccepted, missing[], pendingReview[], rejectedOrExpired[], complete }`. `GET /super-admin/verification/subjects/{type}/{id}` carries the same under `completeness`. Approval is unchanged unless `ENFORCE_VERIFICATION_DOCS=true` (default off, not switched on by this change).

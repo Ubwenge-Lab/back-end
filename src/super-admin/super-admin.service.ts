@@ -84,7 +84,7 @@ export class SuperAdminService {
   // ========================================
 
   async getPendingPharmacies() {
-    return this.prisma.pharmacy.findMany({
+    const rows = await this.prisma.pharmacy.findMany({
       where: { status: 'PENDING' },
       include: {
         user: {
@@ -93,6 +93,9 @@ export class SuperAdminService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    // Additive: required document slots accepted vs missing (derived from the verification module).
+    const completeness = await this.verificationReview.completenessFor('PHARMACY', rows.map((r) => r.id));
+    return rows.map((r) => ({ ...r, documentCompleteness: completeness.get(r.id) }));
   }
 
   // ========================================
@@ -482,7 +485,7 @@ export class SuperAdminService {
     });
   }
   async getPendingBranches() {
-    return this.prisma.branch.findMany({
+    const rows = await this.prisma.branch.findMany({
       where: { branchStatus: { in: ['INVITED', 'PENDING'] } },
       select: {
         id: true,
@@ -500,6 +503,8 @@ export class SuperAdminService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    const completeness = await this.verificationReview.completenessFor('BRANCH', rows.map((r) => r.id));
+    return rows.map((r) => ({ ...r, documentCompleteness: completeness.get(r.id) }));
   }
 
   async approveBranch(branchId: string) {

@@ -162,3 +162,7 @@ Not covered: other routes that return tokens (registration, email verification, 
 ## Legacy documents moved out of the database (F-12 rest)
 
 Base64 documents (registration certificates, licences, prescription images, diagnostic files, leave attachments) can now live in document storage instead of Postgres. Reads prefer the stored object and fall back to the old column; `/upload/*` verifies magic numbers; a script copies, verifies and only then (separate `--finalize` run) clears the old values. Procedure, column list and residual risks: `docs/LEGACY-DOCUMENTS.md`.
+
+## Sign-up documents (verification slots)
+
+Sign-up no longer requires base64 documents (F-12 follow-up). When document storage is configured, a legacy base64 field sent at sign-up is validated by magic number (PDF/JPEG/PNG/WebP, client mime ignored) and the 5 MB limit BEFORE the account is created, then stored as a private R2 object through the verification module instead of in the database. Document content is never logged or put in audit metadata (ids and slot names only). If storage is not configured, or storing fails, the old column behaviour is kept so no applicant is lost. The legacy fields and the 15 MB body limit on the three sign-up routes stay until the web forms stop sending base64 (removal plan in docs/VERIFICATION.md).
