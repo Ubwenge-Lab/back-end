@@ -278,7 +278,11 @@ export class AppointmentsController {
   // ========================================
 
   @Get(':id/telemedicine-room')
-  @ApiOperation({ summary: 'Get telemedicine consultation room config' })
+  @ApiOperation({
+    summary: 'Get telemedicine consultation room config',
+    description:
+      'Returns provider, domain, roomName, jwt (null for jitsi-public), role (moderator|participant), window {opensAt, closesAt}, lobbyRequired and recordingAllowed. With VIDEO_PROVIDER=jaas a short-lived signed token is minted per request and the join window is enforced: 403 TELEMEDICINE_NOT_OPEN (with opensAt/closesAt) before it opens, 409 TELEMEDICINE_CLOSED after it closes or for cancelled/completed appointments.',
+  })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   getTelemedicineRoom(@Req() req: any, @Param('id') id: string) {
     return this.appointmentsService.getTelemedicineRoom(
