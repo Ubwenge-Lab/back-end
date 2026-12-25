@@ -12395,6 +12395,7 @@
     },
     "/api/prescription-requests": {
       "get": {
+        "description": "Each item carries the stored dosage, frequency, duration and instructions, plus an optional `schedule: { timesPerDay, days }` hint for on-device reminders. The hint is parsed conservatively from the free text and is null when the text is unclear; `days` alone may be null.",
         "operationId": "PrescriptionRequestsController_list",
         "parameters": [
           {
@@ -12512,7 +12513,7 @@
             "bearer": []
           }
         ],
-        "summary": "One of my prescriptions (same shape as the list). 404 for anyone else’s or an unknown id",
+        "summary": "One of my prescriptions (same shape as the list, including the item `schedule` hint). 404 for anyone else’s or an unknown id",
         "tags": [
           "Prescription requests"
         ]

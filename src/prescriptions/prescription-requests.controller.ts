@@ -54,6 +54,8 @@ export class PrescriptionRequestsController {
   @ApiOperation({
     summary:
       'My prescriptions with status, rejection reason, branch, typed items and order link',
+    description:
+      'Each item carries the stored dosage, frequency, duration and instructions, plus an optional `schedule: { timesPerDay, days }` hint for on-device reminders. The hint is parsed conservatively from the free text and is null when the text is unclear; `days` alone may be null.',
   })
   @ApiQuery({
     name: 'status',
@@ -86,7 +88,7 @@ export class PrescriptionRequestsController {
   @Get(':id')
   @ApiOperation({
     summary:
-      'One of my prescriptions (same shape as the list). 404 for anyone else’s or an unknown id',
+      'One of my prescriptions (same shape as the list, including the item `schedule` hint). 404 for anyone else’s or an unknown id',
   })
   @ApiQuery({ name: 'lat', required: false, type: Number })
   @ApiQuery({ name: 'lng', required: false, type: Number })
