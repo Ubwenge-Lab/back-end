@@ -104,7 +104,11 @@ export class AppointmentsController {
     Role.SUPER_ADMIN,
     Role.RECEPTIONIST,
   )
-  @ApiOperation({ summary: "List appointments (scoped to the caller's role)" })
+  @ApiOperation({
+    summary: "List appointments (scoped to the caller's role)",
+    description:
+      'ONLINE appointments carry an additive `telemedicine: { opensAt, closesAt }` (ISO UTC), the same join window as GET /appointments/{id}/telemedicine-room.',
+  })
   @ApiQuery({
     name: 'from',
     required: false,
@@ -136,7 +140,11 @@ export class AppointmentsController {
 
   @Get(':id')
   @Roles(Role.PATIENT, Role.DOCTOR, Role.HOSPITAL_ADMIN, Role.SUPER_ADMIN)
-  @ApiOperation({ summary: 'Get a single appointment' })
+  @ApiOperation({
+    summary: 'Get a single appointment',
+    description:
+      'ONLINE appointments carry an additive `telemedicine: { opensAt, closesAt }` (ISO UTC), the same join window as GET /appointments/{id}/telemedicine-room.',
+  })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   findOne(@Req() req: any, @Param('id') id: string) {
     return this.appointmentsService.findOne(id, req.user.sub, req.user.role);

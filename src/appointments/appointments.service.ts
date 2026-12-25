@@ -2,6 +2,7 @@ import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import {
   resolveVideoProvider,
   telemedicineWindow,
+  withTelemedicineWindow,
   VideoRole,
 } from './video/video-provider';
 import { AuditService } from '../audit/audit.service';
@@ -390,6 +391,17 @@ export class AppointmentsService {
   // LIST APPOINTMENTS (role-scoped)
   // ========================================
   async findAll(userId: string, role: string, from?: string, to?: string) {
+    return (await this.findAllRaw(userId, role, from, to)).map((a: any) =>
+      withTelemedicineWindow(a),
+    );
+  }
+
+  private async findAllRaw(
+    userId: string,
+    role: string,
+    from?: string,
+    to?: string,
+  ) {
     if (role === 'PATIENT') {
       const patient = await this.prisma.patient.findUnique({
         where: { userId },
@@ -481,6 +493,10 @@ export class AppointmentsService {
   // GET SINGLE APPOINTMENT
   // ========================================
   async findOne(id: string, userId: string, role: string) {
+    return withTelemedicineWindow(await this.findOneRaw(id, userId, role));
+  }
+
+  private async findOneRaw(id: string, userId: string, role: string) {
     const appointment = await this.prisma.appointment.findUnique({
       where: { id },
       include: appointmentInclude,

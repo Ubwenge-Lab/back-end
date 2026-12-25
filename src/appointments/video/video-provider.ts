@@ -173,3 +173,22 @@ export function telemedicineWindow(
     closesAt: new Date(scheduledAt.getTime() + after * 60_000),
   };
 }
+
+/**
+ * Additive: ONLINE appointments carry `telemedicine: { opensAt, closesAt }` (ISO strings), computed
+ * with the same window (TELEMEDICINE_OPEN_BEFORE_MIN / TELEMEDICINE_CLOSE_AFTER_MIN) as the room
+ * endpoint. Other appointment types are returned unchanged.
+ */
+export function withTelemedicineWindow<T extends { type?: unknown; date?: Date | string | null }>(
+  appointment: T,
+  env: NodeJS.ProcessEnv = process.env,
+): T | (T & { telemedicine: { opensAt: string; closesAt: string } }) {
+  if (!appointment || appointment.type !== 'ONLINE' || !appointment.date) return appointment;
+  const when = new Date(appointment.date);
+  if (Number.isNaN(when.getTime())) return appointment;
+  const w = telemedicineWindow(when, env);
+  return {
+    ...appointment,
+    telemedicine: { opensAt: w.opensAt.toISOString(), closesAt: w.closesAt.toISOString() },
+  };
+}
