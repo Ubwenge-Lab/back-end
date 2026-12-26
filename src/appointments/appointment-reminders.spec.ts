@@ -1,9 +1,8 @@
 import {
   AppointmentRemindersService,
-  REMINDER_WINDOWS,
+  reminderGraceMs,
   parseReminderLeads,
   kindForLead,
-  windowForKind,
 } from './appointment-reminders.service';
 import { remindersEnabled } from './appointment-reminders.cron';
 
@@ -22,9 +21,8 @@ function build(
         appts.filter(
           (a) =>
             a.status === where.status &&
-            a.date >= where.date.gte &&
-            a.date <= where.date.lte &&
-            (!where.createdAt || a.createdAt <= where.createdAt.lte),
+            a.date > where.date.gt &&
+            a.date <= where.date.lte,
         ),
       ),
     },
@@ -126,21 +124,12 @@ describe('AppointmentRemindersService (fake clock)', () => {
       appt('mid', 6 * H),
       appt('past', -1 * H),
       appt('cancelled', 1 * H, { status: 'CANCELLED' }),
-      appt('fresh', 24 * H, {
+      appt('fresh', 23 * H, {
         createdAt: new Date(NOW.getTime() - 10 * 60_000),
       }),
     ]);
     expect((await svc.run(NOW)).sent).toBe(0);
     expect(created).toHaveLength(0);
-  });
-
-  it('window edges use the configured tolerance', () => {
-    expect(
-      REMINDER_WINDOWS.H24.maxMs - REMINDER_WINDOWS.H24.minMs,
-    ).toBeGreaterThanOrEqual(5 * 60_000);
-    expect(
-      REMINDER_WINDOWS.H1.maxMs - REMINDER_WINDOWS.H1.minMs,
-    ).toBeGreaterThanOrEqual(5 * 60_000);
   });
 
   it('respects opt-out (claimed but silent) and uses the user locale', async () => {
@@ -190,23 +179,6 @@ describe('AppointmentRemindersService (fake clock)', () => {
     }
   });
 
-  it('10 minute reminder reaches the appointment on exactly one 5-minute tick, wherever it falls', async () => {
-    for (let startOffset = 3; startOffset <= 16; startOffset++) {
-      const f = build([appt('x', startOffset * M)]);
-      let total = 0;
-      for (let tick = 0; tick < 4; tick++) {
-        const now = new Date(NOW.getTime() + tick * 5 * M);
-        jest.setSystemTime(now);
-        // only the M10 lead: 24 h / 1 h do not apply near the start
-        total += (await f.svc.run(now)).sent;
-      }
-      // starts 3..16 min after the first tick; every such appointment gets 2 notifications (patient+doctor) once,
-      // except those that start before the window is ever reached (offset 3 min is already inside 4..11? no)
-      expect([0, 2]).toContain(total);
-      if (startOffset >= 5 && startOffset <= 15) expect(total).toBe(2);
-    }
-  });
-
   it('fr and rw copy for the 10 minute reminder', async () => {
     const { svc, created } = build(
       [appt('a', 10 * M, { type: 'ONLINE', patient: { userId: 'fr-pat' } })],
@@ -235,7 +207,9 @@ describe('AppointmentRemindersService (fake clock)', () => {
     expect(kindForLead(1440)).toBe('H24');
     expect(kindForLead(60)).toBe('H1');
     expect(kindForLead(15)).toBe('M15');
-    expect(windowForKind('M15')).toEqual({ minMs: 9 * M, maxMs: 16 * M });
+    expect(reminderGraceMs(undefined)).toBe(90 * M);
+    expect(reminderGraceMs('120')).toBe(120 * M);
+    expect(reminderGraceMs('1')).toBe(90 * M);
   });
 
   it('a configured lead list drives the run (only the 10 minute lead here)', async () => {
@@ -249,5 +223,132 @@ describe('AppointmentRemindersService (fake clock)', () => {
       if (prev === undefined) delete process.env.APPOINTMENT_REMINDER_LEADS_MIN;
       else process.env.APPOINTMENT_REMINDER_LEADS_MIN = prev;
     }
+  });
+
+  describe('tick-interval independence', () => {
+    /** Run ticks every `step` minutes from `from` to `to` (minutes after NOW); returns kinds sent per recipient. */
+    async function simulate(
+      a: any,
+      step: number,
+      from: number,
+      to: number,
+    ): Promise<string[]> {
+      const f = build([a]);
+      const kinds: string[] = [];
+      for (let t = from; t <= to; t += step) {
+        const now = new Date(NOW.getTime() + t * M);
+        jest.setSystemTime(now);
+        const before = f.created.length;
+        await f.svc.run(now);
+        // one patient notification per sent reminder
+        for (const c of f.created.slice(before))
+          if (c.userId.startsWith('pat-'))
+            kinds.push(`${t}:${c.pushParams.variant}`);
+      }
+      return kinds;
+    }
+    // appointment starts 24 h 30 min after NOW (booked long ago), real start = NOW + 1470 min
+    const start = (min: number, extra: any = {}) => appt('t', min * M, extra);
+
+    it('5-minute ticks: 24 h, 1 h and 10 min each go out once, close to their lead', async () => {
+      const k = await simulate(start(1470), 5, 0, 1500);
+      expect(k.map((x) => x.split(':')[1])).toEqual(['h24', 'h1', 'min']);
+      const at = k.map((x) => Number(x.split(':')[0]));
+      expect(1470 - at[0]).toBe(1440); // exactly at the 24 h boundary
+      expect(1470 - at[1]).toBe(60);
+      expect(1470 - at[2]).toBe(10);
+    });
+
+    it('hourly ticks (:00 only) send each crossed lead once and never after the start', async () => {
+      // starts at 10:30 relative: ticks on the hour. 24 h boundary at tick 1 hour earlier etc.
+      const k = await simulate(start(1470), 60, 0, 1500);
+      const variants = k.map((x) => x.split(':')[1]);
+      // tick at 30 min before start catches the 1 h lead (worded in minutes, not "about 1 hour")
+      expect(variants).toEqual(['h24', 'min']);
+      const last = Number(k[k.length - 1].split(':')[0]);
+      expect(last).toBeLessThan(1470); // before the start
+      expect(1470 - last).toBe(30);
+    });
+
+    it('hourly tick on the hour before an hour-aligned start sends the 1 h reminder once, and 10 min one is not late-sent', async () => {
+      const k = await simulate(start(1500), 60, 0, 1560);
+      expect(k.map((x) => x.split(':')[1])).toEqual(['h24', 'h1']);
+    });
+
+    it('hourly tick with 7 minutes left sends the 10 minute reminder, worded with the real minutes', async () => {
+      const f = build([appt('x', 7 * M)]);
+      await f.svc.run(NOW);
+      expect(f.created.map((c) => c.pushParams.variant)).toEqual([
+        'min',
+        'min',
+      ]);
+      expect(f.created[0].pushParams.minutes).toBe(7);
+      expect(f.created[0].message).toContain('starts in 7 minutes');
+    });
+
+    it('sends only the most imminent crossed lead per run (no stacked reminders)', async () => {
+      const f = build([appt('x', 8 * M)]);
+      const r = await f.svc.run(NOW);
+      expect(r.sent).toBe(2);
+      expect([...f.logs].every((k) => k.endsWith('|M10'))).toBe(true);
+    });
+
+    it('never reminds once the appointment has started', async () => {
+      for (const off of [0, -1, -5, -30]) {
+        const f = build([appt('x', off * M)]);
+        expect((await f.svc.run(NOW)).sent).toBe(0);
+      }
+    });
+
+    it('booked late: leads already past at booking are never sent', async () => {
+      // booked 30 min before a start that is 20 min away: 24 h and 1 h boundaries were past at booking
+      const booked = (startMin: number, bookedMinBefore: number) =>
+        appt('b', startMin * M, {
+          createdAt: new Date(NOW.getTime() + (startMin - bookedMinBefore) * M),
+        });
+      // 20 min away, booked 30 min before the start: only the 10 minute lead is still ahead
+      let f = build([booked(20, 30)]);
+      expect((await f.svc.run(NOW)).sent).toBe(0); // 10 min boundary not yet crossed
+      jest.setSystemTime(new Date(NOW.getTime() + 12 * M));
+      expect((await f.svc.run(new Date())).sent).toBe(2);
+      expect([...f.logs].every((k) => k.endsWith('|M10'))).toBe(true);
+      // booked 5 min before the start: no lead at all
+      f = build([booked(4, 5)]);
+      expect((await f.svc.run(NOW)).sent).toBe(0);
+      // booked 3 h ahead (24 h lead past at booking), 50 min away: 1 h lead only
+      f = build([booked(50, 180)]);
+      expect((await f.svc.run(NOW)).sent).toBe(2);
+      expect([...f.logs].every((k) => k.endsWith('|H1'))).toBe(true);
+      // booked 2 h before, 5 h... a 24 h reminder is not sent for it
+      f = build([booked(110, 120)]);
+      expect((await f.svc.run(NOW)).sent).toBe(0);
+    });
+
+    it('stale leads are dropped: after a long outage no "tomorrow" reminder 6 h before the start', async () => {
+      const f = build([appt('x', 6 * H)]);
+      expect((await f.svc.run(NOW)).sent).toBe(0);
+    });
+
+    it('the grace is configurable (sparse schedules)', async () => {
+      const prev = process.env.APPOINTMENT_REMINDER_GRACE_MIN;
+      process.env.APPOINTMENT_REMINDER_GRACE_MIN = '1440';
+      try {
+        const f = build([appt('x', 6 * H)]);
+        expect((await f.svc.run(NOW)).sent).toBe(2);
+      } finally {
+        if (prev === undefined)
+          delete process.env.APPOINTMENT_REMINDER_GRACE_MIN;
+        else process.env.APPOINTMENT_REMINDER_GRACE_MIN = prev;
+      }
+    });
+
+    it('once-only: repeated and overlapping runs send nothing new', async () => {
+      const f = build([appt('x', 30 * M)]);
+      const [a, b] = await Promise.all([f.svc.run(NOW), f.svc.run(NOW)]);
+      expect(a.sent + b.sent).toBe(2);
+      expect((await f.svc.run(NOW)).sent).toBe(0);
+      jest.setSystemTime(new Date(NOW.getTime() + 5 * M));
+      expect((await f.svc.run(new Date())).sent).toBe(0);
+    });
   });
 });
