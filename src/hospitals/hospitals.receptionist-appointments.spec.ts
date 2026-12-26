@@ -16,7 +16,7 @@ function build(appointments: any[] = []) {
 }
 
 describe('receptionist appointments by day', () => {
-  it('defaults to today (UTC) when no date is given', async () => {
+  it('defaults to today (Kigali) when no date is given', async () => {
     const { svc, prisma } = build();
     const out = await svc.getReceptionistAppointments('h1', 'owner');
     expect(out).toEqual([]);
@@ -24,13 +24,13 @@ describe('receptionist appointments by day', () => {
     expect(where.hospitalId).toBe('h1');
     const span = where.date.lt.getTime() - where.date.gte.getTime();
     expect(span).toBe(24 * 60 * 60 * 1000);
-    const now = new Date();
-    expect(where.date.gte.toISOString().slice(0, 10)).toBe(
-      now.toISOString().slice(0, 10),
-    );
+    const kigaliToday = new Date(Date.now() + 2 * 3_600_000)
+      .toISOString()
+      .slice(0, 10);
+    expect(where.date.gte.toISOString().slice(0, 10)).toBe(kigaliToday);
   });
 
-  it('returns the whole UTC day that was asked for', async () => {
+  it('returns the whole Kigali day that was asked for', async () => {
     const { svc, prisma } = build();
     await svc.getReceptionistAppointments('h1', 'owner', '2026-12-21');
     const where = prisma.appointment.findMany.mock.calls[0][0].where;
@@ -62,5 +62,13 @@ describe('receptionist appointments by day', () => {
     const { start, end } = receptionistDayWindow('2026-12-31');
     expect(start.toISOString()).toBe('2026-12-31T00:00:00.000Z');
     expect(end.toISOString()).toBe('2027-01-01T00:00:00.000Z');
+  });
+
+  it('TRUE_UTC: the same Kigali day is the real-instant window (22:00Z the day before)', () => {
+    const { start, end } = receptionistDayWindow('2026-12-31', {
+      APPOINTMENT_TIME_MODE: 'TRUE_UTC',
+    } as NodeJS.ProcessEnv);
+    expect(start.toISOString()).toBe('2026-12-30T22:00:00.000Z');
+    expect(end.toISOString()).toBe('2026-12-31T22:00:00.000Z');
   });
 });

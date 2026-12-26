@@ -1,5 +1,6 @@
 // backend/src/patients/patients.service.ts
 
+import { withAppointmentTime } from '../common/time/kigali';
 import { purgeLegacyObjects } from '../common/legacy-documents/legacy-document-store';
 import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import {
@@ -299,7 +300,14 @@ You must return a JSON object with this exact structure:
       exportedAt: new Date().toISOString(),
       formatVersion: 1,
       account,
-      profile: patient ?? null,
+      profile: patient
+        ? {
+            ...patient,
+            appointments: patient.appointments?.map((a) =>
+              withAppointmentTime(a),
+            ),
+          }
+        : null,
     };
   }
 
@@ -700,7 +708,7 @@ You must return a JSON object with this exact structure:
         bloodGroup: (patient as any).bloodGroup || null,
         insuranceProvider: patient.insuranceProvider,
       },
-      appointments,
+      appointments: appointments.map((a) => withAppointmentTime(a)),
       prescriptions,
       invoices,
       meta: {

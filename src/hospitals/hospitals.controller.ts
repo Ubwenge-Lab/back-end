@@ -573,12 +573,14 @@ export class HospitalsController {
   @ApiOperation({
     summary:
       'Appointments for one day for the receptionist portal (defaults to today)',
+    description:
+      'The day is the Kigali calendar day. Each item keeps `scheduledAt` and adds `timeZone`, `startsAt` (true UTC instant), `localDate`, `localTime` (Kigali); see docs/TIMEZONE.md.',
   })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   @ApiQuery({
     name: 'date',
     required: false,
-    description: 'ISO date YYYY-MM-DD in UTC (defaults to today)',
+    description: 'Kigali calendar day, YYYY-MM-DD (defaults to today in Kigali)',
   })
   getReceptionistAppointments(
     @Param('id') id: string,
@@ -596,6 +598,8 @@ export class HospitalsController {
   @Roles(Role.RECEPTIONIST, Role.HOSPITAL_ADMIN)
   @ApiOperation({
     summary: 'Check-in, cancel, or reschedule a patient appointment',
+    description:
+      'The returned appointment keeps every field and adds `timeZone`, `startsAt`, `localDate`, `localTime` (see docs/TIMEZONE.md). `scheduledAt` accepts `+02:00` / no offset (Kigali slot) or the legacy `Z`, like booking.',
   })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
   @ApiParam({ name: 'appointmentId', description: 'Appointment UUID' })

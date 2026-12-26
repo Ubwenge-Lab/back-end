@@ -176,7 +176,11 @@ export class AppointmentsController {
   @Patch(':id/cancel')
   @Roles(Role.PATIENT)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Cancel an appointment (Patient only)' })
+  @ApiOperation({
+    summary: 'Cancel an appointment (Patient only)',
+    description:
+      'The returned appointment carries the additive time fields `timeZone`, `startsAt`, `localDate`, `localTime` (see docs/TIMEZONE.md).',
+  })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   cancel(@Req() req: any, @Param('id') id: string) {
     return this.appointmentsService.cancel(id, req.user.sub);
@@ -192,6 +196,8 @@ export class AppointmentsController {
   @ApiOperation({
     summary:
       'Update appointment status — COMPLETED, NO_SHOW, etc. (Doctor / Admin)',
+    description:
+      'The returned appointment carries the additive time fields `timeZone`, `startsAt`, `localDate`, `localTime` (see docs/TIMEZONE.md).',
   })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   updateStatus(
@@ -215,6 +221,8 @@ export class AppointmentsController {
   @Roles(Role.DOCTOR)
   @ApiOperation({
     summary: 'Get summarized pre-consultation patient chart (Doctors only)',
+    description:
+      'Also returns `appointment: { id, date, status, type, timeZone, startsAt, localDate, localTime }` for the visit (additive; see docs/TIMEZONE.md).',
   })
   @ApiParam({ name: 'id', description: 'Target Appointment UUID' })
   getPatientChart(@Req() req: any, @Param('id') id: string) {
@@ -227,7 +235,7 @@ export class AppointmentsController {
   @ApiOperation({
     summary: 'Check in an arrived patient',
     description:
-      'Receptionist marks the patient as physically present. Status changes from SCHEDULED → ARRIVED.',
+      'Receptionist marks the patient as physically present. Status changes from SCHEDULED → ARRIVED. The returned appointment carries the additive time fields `timeZone`, `startsAt`, `localDate`, `localTime` (see docs/TIMEZONE.md).',
   })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   @ApiResponse({ status: 200, description: 'Status updated to ARRIVED.' })
@@ -289,7 +297,7 @@ export class AppointmentsController {
   @ApiOperation({
     summary: 'Get telemedicine consultation room config',
     description:
-      'Returns provider, domain, roomName, jwt (null for jitsi-public), role (moderator|participant), window {opensAt, closesAt}, lobbyRequired and recordingAllowed. With VIDEO_PROVIDER=jaas a short-lived signed token is minted per request and the join window is enforced: 403 TELEMEDICINE_NOT_OPEN (with opensAt/closesAt) before it opens, 409 TELEMEDICINE_CLOSED after it closes or for cancelled/completed appointments.',
+      'Returns the additive time fields `timeZone`, `startsAt`, `localDate`, `localTime` of the visit, provider, domain, roomName, jwt (null for jitsi-public), role (moderator|participant), window {opensAt, closesAt}, lobbyRequired and recordingAllowed. With VIDEO_PROVIDER=jaas a short-lived signed token is minted per request and the join window is enforced: 403 TELEMEDICINE_NOT_OPEN (with opensAt/closesAt) before it opens, 409 TELEMEDICINE_CLOSED after it closes or for cancelled/completed appointments.',
   })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   getTelemedicineRoom(@Req() req: any, @Param('id') id: string) {

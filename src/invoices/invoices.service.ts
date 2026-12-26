@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { withNestedAppointmentTime } from '../common/time/kigali';
 import { findCallerHospitalId } from '../common/utils/caller-hospital.util';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
@@ -76,7 +77,7 @@ export class InvoicesService {
     ]);
 
     return {
-      data,
+      data: data.map((i) => withNestedAppointmentTime(i)),
       meta: { total, page, limit, pages: Math.ceil(total / limit) },
     };
   }
@@ -86,6 +87,10 @@ export class InvoicesService {
   // ========================================
 
   async findOne(id: string, userId: string, role: string) {
+    return withNestedAppointmentTime(await this.findOneRaw(id, userId, role));
+  }
+
+  private async findOneRaw(id: string, userId: string, role: string) {
     const invoice = await this.prisma.hospitalInvoice.findUnique({
       where: { id },
       include: hospitalInvoiceInclude,
@@ -229,7 +234,7 @@ export class InvoicesService {
         updated.paymentStatus === HospitalBillingStatus.PAID
           ? 'Invoice marked as PAID.'
           : 'Patient share recorded. The invoice is waiting for the insurer.',
-      invoice: updated,
+      invoice: withNestedAppointmentTime(updated),
     };
   }
 }

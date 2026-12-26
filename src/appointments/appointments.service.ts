@@ -45,6 +45,7 @@ import {
   storedFromWall,
   storedFromInstant,
   withAppointmentTime,
+  appointmentTimeFields,
 } from '../common/time/kigali';
 import { TriageVitalsDto } from './dto/triage-vitals.dto';
 
@@ -714,6 +715,10 @@ export class AppointmentsService {
   // CANCEL APPOINTMENT
   // ========================================
   async cancel(id: string, patientUserId: string) {
+    return withAppointmentTime(await this.cancelRaw(id, patientUserId));
+  }
+
+  private async cancelRaw(id: string, patientUserId: string) {
     const patient = await this.prisma.patient.findUnique({
       where: { userId: patientUserId },
     });
@@ -777,11 +782,13 @@ export class AppointmentsService {
       }
     }
 
-    return this.prisma.appointment.update({
-      where: { id },
-      data: { status: dto.status },
-      include: appointmentInclude,
-    });
+    return withAppointmentTime(
+      await this.prisma.appointment.update({
+        where: { id },
+        data: { status: dto.status },
+        include: appointmentInclude,
+      }),
+    );
   }
 
   // ========================================
@@ -823,7 +830,7 @@ export class AppointmentsService {
       console.error('Failed to send PATIENT_ARRIVED notification:', error);
     }
 
-    return updatedAppointment;
+    return withAppointmentTime(updatedAppointment);
   }
 
   // ========================================
@@ -901,7 +908,7 @@ export class AppointmentsService {
       console.error('Failed to send READY_FOR_DOCTOR notification:', error);
     }
 
-    return updatedAppointment;
+    return withAppointmentTime(updatedAppointment);
   }
 
   async getDoctorPatientChart(appointmentId: string, doctorUserId: string) {
@@ -958,6 +965,13 @@ export class AppointmentsService {
     });
 
     return {
+      // additive: when this visit starts (true instant + Kigali wall clock)
+      appointment: withAppointmentTime({
+        id: appointment.id,
+        date: appointment.date,
+        status: appointment.status,
+        type: appointment.type,
+      }),
       last5Vitals: pastAppointmentsWithVitals.map((app) => app.triageVitals),
       recentDiagnoses: pastPrescriptionsWithDiagnoses.map((pres) => ({
         date: pres.createdAt,
@@ -1126,6 +1140,8 @@ export class AppointmentsService {
       lobbyRequired: true,
       recordingAllowed: false,
       appointmentId: appointment.id,
+      // additive: when the visit starts (true instant + Kigali wall clock)
+      ...appointmentTimeFields(appointment.date),
       doctorName,
       patientName,
       appointmentType: appointment.type,

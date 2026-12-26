@@ -42,6 +42,11 @@ import { SurgeryStatus } from '@prisma/client';
 import {
   appointmentInstant,
   appointmentWall,
+  appointmentTimeFields,
+  parseBookingDate,
+  storedKigaliDay,
+  storedFromWall,
+  withAppointmentTime,
   formatKigaliDateTime,
 } from '../common/time/kigali';
 
@@ -95,39 +100,33 @@ const STAFF_HOSPITAL_SELECT = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The UTC day `[start, end)` an appointment date falls in, for the receptionist
- * list. `date` is `YYYY-MM-DD`; without it the day is today (UTC). Appointment
- * dates are stored as UTC instants (the wall-clock slot labelled UTC), so the
- * window is built in UTC too and does not depend on the server's timezone.
+ * The Kigali calendar day `[start, end)` an appointment date falls in, for the receptionist
+ * list, as STORED values (depends on APPOINTMENT_TIME_MODE: in WALL_AS_UTC Kigali midnight is
+ * labelled Z, in TRUE_UTC it is the real instant). `date` is `YYYY-MM-DD`; without it the day
+ * is today in Kigali. Plain arithmetic: does not depend on the server's timezone.
  */
-export function receptionistDayWindow(date?: string): {
+export function receptionistDayWindow(
+  date?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): {
   start: Date;
   end: Date;
 } {
-  let y: number;
-  let m: number;
-  let d: number;
-  if (date !== undefined) {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-    if (!match) throw new BadRequestException('date must be YYYY-MM-DD');
-    y = Number(match[1]);
-    m = Number(match[2]);
-    d = Number(match[3]);
-    const probe = new Date(Date.UTC(y, m - 1, d));
-    if (
-      probe.getUTCFullYear() !== y ||
-      probe.getUTCMonth() !== m - 1 ||
-      probe.getUTCDate() !== d
-    ) {
-      throw new BadRequestException('date is not a real calendar day');
-    }
-  } else {
-    const now = new Date();
-    y = now.getUTCFullYear();
-    m = now.getUTCMonth() + 1;
-    d = now.getUTCDate();
+  if (date === undefined) return storedKigaliDay(new Date(), env);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) throw new BadRequestException('date must be YYYY-MM-DD');
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const probe = new Date(Date.UTC(y, m - 1, d));
+  if (
+    probe.getUTCFullYear() !== y ||
+    probe.getUTCMonth() !== m - 1 ||
+    probe.getUTCDate() !== d
+  ) {
+    throw new BadRequestException('date is not a real calendar day');
   }
-  const start = new Date(Date.UTC(y, m - 1, d));
+  const start = storedFromWall(date, '00:00', env);
   return { start, end: new Date(start.getTime() + DAY_MS) };
 }
 
@@ -1089,10 +1088,7 @@ export class HospitalsService {
   async getReceptionistQueue(hospitalId: string, userId: string) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(today.getDate() + 1);
+    const { start: today, end: tomorrow } = storedKigaliDay();
 
     const appointments = await this.prisma.appointment.findMany({
       where: {
@@ -1117,7 +1113,8 @@ export class HospitalsService {
       else if (appt.status === 'IN_TRIAGE') status = 'IN CONSULTATION';
 
       const now = new Date();
-      const waitMs = now.getTime() - appt.date.getTime();
+      const startsAt = appointmentInstant(appt.date);
+      const waitMs = now.getTime() - startsAt.getTime();
       const waitMinutes = Math.max(0, Math.round(waitMs / 60000));
 
       return {
@@ -1130,8 +1127,9 @@ export class HospitalsService {
           : 'TBD',
         department: appt.doctor?.specialization ?? 'General',
         waitTime:
-          appt.date < now ? `${Math.min(waitMinutes, 180)} min` : 'Upcoming',
+          startsAt < now ? `${Math.min(waitMinutes, 180)} min` : 'Upcoming',
         status,
+        ...appointmentTimeFields(appt.date),
       };
     });
   }
@@ -1139,10 +1137,7 @@ export class HospitalsService {
   async getReceptionistDashboardStats(hospitalId: string, userId: string) {
     await this.validateHospitalStaffAccess(hospitalId, userId);
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(today.getDate() + 1);
+    const { start: today, end: tomorrow } = storedKigaliDay();
 
     const statusRows = await this.prisma.$queryRaw<
       { status: string; count: number }[]
@@ -1246,10 +1241,11 @@ export class HospitalsService {
     }));
 
     // Active queue (arrived/in-triage/ready)
+    const apptDay = storedKigaliDay();
     const queueAppts = await this.prisma.appointment.findMany({
       where: {
         hospitalId,
-        date: { gte: today, lt: tomorrow },
+        date: { gte: apptDay.start, lt: apptDay.end },
         status: { in: ['ARRIVED', 'IN_TRIAGE', 'READY_FOR_DOCTOR'] as any },
       },
       include: {
@@ -1268,11 +1264,12 @@ export class HospitalsService {
       token: `T-${String(idx + 1).padStart(3, '0')}`,
       department: a.doctor?.specialization ?? 'General',
       status: a.status === 'READY_FOR_DOCTOR' ? 'IN_CONSULTATION' : 'WAITING',
+      ...appointmentTimeFields(a.date),
     }));
 
     // Today's full appointment list
     const todayAppts = await this.prisma.appointment.findMany({
-      where: { hospitalId, date: { gte: today, lt: tomorrow } },
+      where: { hospitalId, date: { gte: apptDay.start, lt: apptDay.end } },
       include: {
         patient: { select: { firstName: true, lastName: true } },
         doctor: { select: { firstName: true, lastName: true } },
@@ -1295,6 +1292,7 @@ export class HospitalsService {
           ? `Dr. ${a.doctor.firstName ?? ''} ${a.doctor.lastName ?? ''}`.trim()
           : 'TBD',
         status,
+        ...appointmentTimeFields(a.date),
       };
     });
 
@@ -1987,6 +1985,7 @@ export class HospitalsService {
         : 'TBD',
       specialty: a.doctor?.specialization ?? 'General',
       scheduledAt: a.date,
+      ...appointmentTimeFields(a.date),
       status: a.status,
       reason: a.reason,
       type: a.type,
@@ -2016,7 +2015,8 @@ export class HospitalsService {
     const data: Record<string, unknown> = {};
     if (dto.status) data.status = dto.status;
     if (dto.scheduledAt) {
-      const when = new Date(dto.scheduledAt);
+      // Same rules as booking: +02:00 / no offset = Kigali slot, Z = legacy, per storage mode.
+      const when = parseBookingDate(dto.scheduledAt);
       if (Number.isNaN(when.getTime())) {
         throw new BadRequestException('Invalid scheduledAt');
       }
@@ -2049,9 +2049,11 @@ export class HospitalsService {
       );
     }
 
-    return this.prisma.appointment.findFirst({
-      where: { id: appointmentId, hospitalId },
-    });
+    return withAppointmentTime(
+      await this.prisma.appointment.findFirst({
+        where: { id: appointmentId, hospitalId },
+      }),
+    );
   }
 
   // ========================================

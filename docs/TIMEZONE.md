@@ -26,15 +26,68 @@ Existing data and the current clients use **`WALL_AS_UTC`** (default): the colum
 
 **`TRUE_UTC`**: the column holds the real instant (09:00 Kigali = `07:00Z`), `date` in responses is a true ISO instant and any client can format it for Kigali.
 
-Nothing changes for clients until the owner flips the mode. Migration plan (owner decides, nothing was run against a shared database):
+Nothing changes for clients until the owner flips the mode. Nothing was run against a shared database.
 
-1. Web and mobile switch to the new fields: send `date` with `+02:00`, read `localDate`/`localTime` (or `startsAt` with a Kigali formatter) instead of printing the UTC digits of `date`.
-2. Maintenance window: deploy with `APPOINTMENT_TIME_MODE=TRUE_UTC` and run `scripts/redate-appointments.ts` (dry run by default; `--apply --confirm-host=<db host>`; subtracts 2 h from every `appointments.date`, once). Rollback is the same script with `--direction to-wall-as-utc` and the mode unset.
-3. After that, clients may send/read true instants and the legacy `Z` form means a real instant.
+### Routes that carry the time fields
+
+Every one keeps all its existing fields; `timeZone`, `startsAt`, `localDate`, `localTime` are added (same helper everywhere, `withAppointmentTime` / `appointmentTimeFields` in `src/common/time/kigali.ts`). Clients must read these, not the digits of `date`.
+
+| Route | Where the fields are |
+|---|---|
+| `POST /appointments/book`, receptionist booking | `appointment` |
+| `GET /appointments`, `GET /appointments/:id` | each appointment (plus `telemedicine` for ONLINE) |
+| `PATCH /appointments/:id/status`, `PATCH /appointments/:id/cancel`, `PUT /appointments/:id/check-in`, triage (`POST /appointments/:id/triage`) | the returned appointment |
+| `GET /appointments/:id/patient-chart` | new `appointment: { id, date, status, type, ...fields }` block |
+| `GET /appointments/:id/telemedicine-room` | top level (next to `window`) |
+| `GET /hospitals/:id/receptionist/appointments` | each item (`scheduledAt` stays) |
+| `PATCH /hospitals/:id/receptionist/appointments/:appointmentId` | the returned appointment |
+| `GET /hospitals/:id/receptionist/queue`, `GET /hospitals/:id/receptionist/dashboard` (queue and `todayAppointments`) | each item |
+| `GET /patients/:mrn/medical-history` and `GET /patients/me/export` | each appointment |
+| Diagnostic orders list, lab-order list | nested `appointment` |
+| Hospital invoices (list, detail, pay) | nested `appointment` |
+| Referral export payload | each `clinicalHistory.appointments[]` |
+| CSV exports (appointments, revenue) | three appended columns: starts-at UTC, local date, local time (Kigali) |
+
+Not routes with a time of their own (counts only): doctor, nurse and receptionist dashboard statistics. They now count "today" as the Kigali day in either mode (they used the server's UTC day, which is wrong in `TRUE_UTC` around midnight). The receptionist day list and queue use the same Kigali-day window in either mode, and a receptionist reschedule (`scheduledAt`) follows the booking rules (`+02:00` / no offset = Kigali slot, `Z` = legacy).
+
+### Checklist before the flip
+
+1. Web #281 merged (done): sends `+02:00`, reads the new fields.
+2. Mobile beta.8 (done): sends `+02:00` when the slots reply has `utcOffset`, reads `startsAt`/`localDate`/`localTime`.
+3. This back-end change deployed (every route above carries the fields).
+4. Maintenance window with the re-date script (runbook below).
+
+Anything still printing the UTC digits of `date`, or still sending a bare `...Z` slot, breaks after the flip: in `TRUE_UTC` a `Z` booking is a real instant (`09:00Z` is 11:00 Kigali). Old app versions that only send `Z` therefore need to be updated or the window announced.
+
+### Rehearsal (scratch database, 26 Dec)
+
+Real Postgres 5433 in the `evuze-pg` container, a throw-away database (created, migrated with `migrate deploy`, dropped afterwards). The repeatable test is `src/appointments/appointment-time-flip.pg.spec.ts` (skipped unless `TIME_FLIP_PG_SPEC_URL` points at a scratch DB on localhost). It seeds three appointments for one Tuesday (09:00, 10:30 ONLINE, 00:30 Kigali; the last one is on the previous UTC day once re-dated), then:
+
+1. Observes, in `WALL_AS_UTC`: receptionist day list, slots, reminder window (H1), telemedicine window.
+2. `redate-appointments.ts` dry run: nothing changes. `--apply` with a wrong `--confirm-host`: refused, nothing changes. `--apply --confirm-host=localhost`: every stored date moved by exactly -2 h.
+3. Switches the mode to `TRUE_UTC` and observes again: the lists, slot list, reminders and telemedicine window are identical to step 1 (same ids, same `startsAt`, `localDate`, `localTime`).
+4. Books `...T11:00:00+02:00` in `TRUE_UTC`: stored `09:00Z`, response `localTime 11:00`, the slot disappears from the slots list. A legacy `...T11:30:00.000Z` booking is now rejected (it is 13:30 Kigali, outside the shift): this is the intended consequence for clients that still send `Z`.
+5. Rollback: script with `--direction to-wall-as-utc --apply`, mode unset: stored values are back to the original values (the new booking is 11:00Z) and the observations equal those of step 3.
+
+Result: passed. Not rehearsed: a real shared database, Render, the real clients.
+
+### Owner runbook (maintenance window)
+
+Do this when web #281 and mobile beta.8 (or newer) are what people use. Run the commands in your own shell; export the variables there, never paste them in chat or files.
+
+1. Announce a short window (5-10 min). Back up first: create a Neon branch (backup) of the production branch.
+2. In Render, set `APPOINTMENT_TIME_MODE=TRUE_UTC` but do not deploy yet (or deploy right after step 4, see below).
+3. In your shell export `DATABASE_URL` and `DIRECT_URL` (the primary branch, not the backup), then dry run:
+   `npx ts-node scripts/redate-appointments.ts`
+   Check the host, the count and the earliest/latest date it prints.
+4. Apply ONCE: `npx ts-node scripts/redate-appointments.ts --apply --confirm-host=<the host printed above>`. It prints `ok: N appointments moved -2 h`. Never run it twice in the same direction.
+5. Deploy (or restart) the back-end with `APPOINTMENT_TIME_MODE=TRUE_UTC` immediately. The data and the mode must change together (a few minutes in between show times 2 h off).
+6. Check: `GET /doctors/:id/slots` and the web receptionist list show the same clock times as before; a new booking from web and mobile appears at the chosen time; a reminder (`POST /system-admin/jobs/appointment-reminders/run`) is sent for an appointment 1 h away.
+7. Rollback if anything is wrong: unset `APPOINTMENT_TIME_MODE` (or set `WALL_AS_UTC`) and run `npx ts-node scripts/redate-appointments.ts --direction to-wall-as-utc --apply --confirm-host=<host>` once, then redeploy. If a Neon backup branch exists and many bookings were made in between, prefer the script (it keeps them).
 
 Staging/demo data is "Kigali wall clock labelled Z", so nothing needs re-dating while the mode stays `WALL_AS_UTC`.
 
 ## Known remaining items
 
 - Other modules that format dates with the server's locale (invoices, leave notices, analytics day buckets) are unchanged; the server runs in UTC, so their day boundaries are UTC days.
-- Receptionist "today" list, slots, booking and reminders use the Kigali day. The doctor list filters `from`/`to` still use the date as sent.
+- Receptionist "today" list and queue, dashboards, slots, booking and reminders use the Kigali day. The doctor list filters `from`/`to` still use the date as sent.

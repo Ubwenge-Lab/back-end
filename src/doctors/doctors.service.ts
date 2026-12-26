@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { storedKigaliDay } from '../common/time/kigali';
 import { UpdateDoctorMeDto } from './dto/update-doctor-me.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateDoctorDto, DoctorFilterDto } from './dto';
@@ -106,9 +107,8 @@ export class DoctorsService {
     if (!doctor) throw new ForbiddenException('Doctor profile not found');
 
     const now   = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const tomorrow = new Date(today);
-    tomorrow.setDate(today.getDate() + 1);
+    // Kigali calendar day, as stored appointment values (works in both storage modes)
+    const { start: today, end: tomorrow } = storedKigaliDay(now);
 
     // All appointments for this doctor
     const allAppointments = await this.prisma.appointment.findMany({
