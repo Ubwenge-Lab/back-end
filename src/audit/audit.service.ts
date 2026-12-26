@@ -43,12 +43,8 @@ export class AuditService {
                     metadata: params.metadata as any ?? {},
                 },
             })
-            if (params.outcome === 'FAILURE') {
-                void this.discord.sendAlert(`🚨 Security Alert: ${params.action}`, `A critical action failed.`, 0xff0000, [
-                    { name: 'Actor Email', value: params.actorEmail || 'Unknown', inline: true },
-                    { name: 'Reason', value: JSON.stringify(params.metadata) || 'No reason provided' }
-                ])
-            }
+            // Low-urgency feed: the Discord service applies an allow-list and throttles (no personal data).
+            this.discord.notifyAudit({ action: params.action, outcome: params.outcome, metadata: params.metadata })
         } catch (error) {
             this.logger.error(`AuditService: failed to write log [action=${params.action}]`, error instanceof Error ? error.stack : String(error),)
         }

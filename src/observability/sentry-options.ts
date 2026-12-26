@@ -6,6 +6,7 @@ import { resolveAppEnvName, sentryRelease, sentryTracesRate } from './config';
 import { scrubEvent } from './sentry-scrub';
 import { scrubLocationUrl } from './location-scrub';
 import { HEALTH_PATH } from './config';
+import { MessageRateLimiter, SENTRY_IGNORE_ERRORS, filterBreadcrumb, isNoiseEvent } from './sentry-noise';
 
 type Env = Record<string, string | undefined>;
 
@@ -13,6 +14,7 @@ type Env = Record<string, string | undefined>;
 export function buildSentryOptions(env: Env = process.env, withOtel = false): NodeOptions | undefined {
   const dsn = env.SENTRY_DSN?.trim();
   if (!dsn) return undefined;
+  const limiter = new MessageRateLimiter();
   return {
     dsn,
     environment: resolveAppEnvName(env),
@@ -20,7 +22,12 @@ export function buildSentryOptions(env: Env = process.env, withOtel = false): No
     // With OpenTelemetry on, it owns traces; Sentry then only reports errors.
     tracesSampleRate: withOtel ? 0 : sentryTracesRate(env),
     sendDefaultPii: false,
-    beforeSend: (event, hint) => scrubEvent(event, hint),
+    ignoreErrors: SENTRY_IGNORE_ERRORS,
+    beforeBreadcrumb: filterBreadcrumb,
+    beforeSend: (event, hint) => {
+      if (isNoiseEvent(event) || !limiter.allow(event)) return null;
+      return scrubEvent(event, hint);
+    },
     beforeSendTransaction: (event) => {
       const url = event.request?.url;
       if (url && HEALTH_PATH.test(safePath(url))) return null;
