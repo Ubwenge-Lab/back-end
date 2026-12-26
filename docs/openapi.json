@@ -15036,6 +15036,186 @@
         ]
       }
     },
+    "/api/system-admin/game-day/burst-5xx": {
+      "post": {
+        "operationId": "GameDayController_burst",
+        "parameters": [
+          {
+            "description": "1 to 30 (default 10)",
+            "in": "query",
+            "name": "count",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GAMEDAY: make up to 30 handled 500 responses (the API calls itself on 127.0.0.1) to push the 5xx ratio",
+        "tags": [
+          "System Admin (game day)"
+        ]
+      }
+    },
+    "/api/system-admin/game-day/error-500": {
+      "post": {
+        "operationId": "GameDayController_error500",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GAMEDAY: throw one deliberate unexpected server error (500). Appears in Sentry, the 5xx metric, the audit log (HTTP_500) and the Discord 5xx summary. Also emails the admin alert, like any 500.",
+        "tags": [
+          "System Admin (game day)"
+        ]
+      }
+    },
+    "/api/system-admin/game-day/handled-500": {
+      "post": {
+        "operationId": "GameDayController_handled500",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GAMEDAY: one handled 500 response (used by burst-5xx). Counts as a 5xx in metrics only.",
+        "tags": [
+          "System Admin (game day)"
+        ]
+      }
+    },
+    "/api/system-admin/game-day/job-failure": {
+      "post": {
+        "operationId": "GameDayController_jobFailure",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GAMEDAY: record one failed run of the harmless job \"gameday-test-job\" in job_runs (visible on Platform health)",
+        "tags": [
+          "System Admin (game day)"
+        ]
+      }
+    },
+    "/api/system-admin/game-day/job-recover": {
+      "post": {
+        "operationId": "GameDayController_jobRecover",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GAMEDAY: record one successful run of \"gameday-test-job\" so Platform health goes back to green",
+        "tags": [
+          "System Admin (game day)"
+        ]
+      }
+    },
+    "/api/system-admin/game-day/log-line": {
+      "post": {
+        "operationId": "GameDayController_logLine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GAMEDAY: write one tagged error and one tagged warning log line (Loki; the error line may also show in Sentry)",
+        "tags": [
+          "System Admin (game day)"
+        ]
+      }
+    },
+    "/api/system-admin/game-day/slow": {
+      "post": {
+        "operationId": "GameDayController_slow",
+        "parameters": [
+          {
+            "description": "Delay in milliseconds, 0 to 5000 (default 2000)",
+            "in": "query",
+            "name": "ms",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GAMEDAY: answer after a delay (ms, 0 to 5000) to feed the latency histogram",
+        "tags": [
+          "System Admin (game day)"
+        ]
+      }
+    },
+    "/api/system-admin/game-day/whoami-trace": {
+      "get": {
+        "operationId": "GameDayController_whoami",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "GAMEDAY: return the request id and trace id of this very call (practise the lookup)",
+        "tags": [
+          "System Admin (game day)"
+        ]
+      }
+    },
     "/api/system-admin/health": {
       "get": {
         "operationId": "SystemAdminController_getHealth",

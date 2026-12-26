@@ -79,6 +79,13 @@ describe('collectEnvProblems', () => {
     expect(collectEnvProblems({ ...hardened, NODE_ENV: 'production', APP_ENV: 'staging' })).toEqual([]);
   });
 
+  it('GAME_DAY_ENABLED is forbidden in production only', () => {
+    const p = collectEnvProblems({ ...hardened, ...prodPay, APP_ENV: 'production', GAME_DAY_ENABLED: 'true' });
+    expect(p.join()).toMatch(/GAME_DAY_ENABLED must not be enabled in production/);
+    expect(collectEnvProblems({ ...hardened, ...prodPay, NODE_ENV: 'production', GAME_DAY_ENABLED: 'true' }).join()).toMatch(/GAME_DAY_ENABLED/);
+    expect(collectEnvProblems({ ...hardened, APP_ENV: 'staging', GAME_DAY_ENABLED: 'true' })).toEqual([]);
+    expect(collectEnvProblems({ ...hardened, ...prodPay, APP_ENV: 'production', GAME_DAY_ENABLED: 'false' })).toEqual([]);
+  });
   it('OTP_DEV_LOG is forbidden in staging and production, allowed in dev/test', () => {
     for (const appEnv of ['staging', 'production']) {
       const p = collectEnvProblems({ ...hardened, ...prodPay, APP_ENV: appEnv, OTP_DEV_LOG: 'true' });
