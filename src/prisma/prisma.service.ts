@@ -25,10 +25,13 @@ export class PrismaService
 
   constructor() {
     super({
+      // Query logging is opt-in (PRISMA_LOG_QUERIES=true) and never in production: it floods
+      // stdout and, via console capture, Sentry.
       log:
-        process.env.NODE_ENV === 'production'
-          ? ['error', 'warn']
-          : ['query', 'error', 'warn'],
+        process.env.NODE_ENV !== 'production' &&
+        process.env.PRISMA_LOG_QUERIES === 'true'
+          ? ['query', 'error', 'warn']
+          : ['error', 'warn'],
     });
 
     const extended = this.$extends(auditEncryptionExtension) as any;
