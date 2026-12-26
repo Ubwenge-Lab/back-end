@@ -17,9 +17,22 @@ import {
  * S3-compatible implementation (Cloudflare R2 today). Env:
  *   R2_ACCOUNT_ID (or R2_ENDPOINT), R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
  *   DOCUMENT_R2_BUCKET (falls back to R2_BUCKET).
+ *   Optional own credentials for documents (each falls back to the R2_* value):
+ *   DOCUMENT_R2_ACCOUNT_ID, DOCUMENT_R2_ENDPOINT, DOCUMENT_R2_ACCESS_KEY_ID,
+ *   DOCUMENT_R2_SECRET_ACCESS_KEY. An endpoint pasted with a trailing bucket path is reduced to its origin.
  * Fails closed: with any of these missing, isConfigured() is false and every call throws
  * DocumentStorageNotConfiguredError. Credentials, file contents and signed URLs are never logged.
  */
+/** The S3 endpoint is the account origin; a pasted "https://host/bucket" would double the bucket in path-style requests. */
+export function normaliseEndpoint(raw: string): string {
+  if (!raw) return '';
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return raw;
+  }
+}
+
 @Injectable()
 export class R2DocumentStorage implements DocumentStorage {
   private readonly logger = new Logger(R2DocumentStorage.name);
@@ -29,10 +42,16 @@ export class R2DocumentStorage implements DocumentStorage {
 
   private config() {
     const e = this.env;
-    const accountId = e.R2_ACCOUNT_ID?.trim();
-    const endpoint = e.R2_ENDPOINT?.trim() || (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '');
-    const accessKeyId = e.R2_ACCESS_KEY_ID?.trim();
-    const secretAccessKey = e.R2_SECRET_ACCESS_KEY?.trim();
+    // Documents may use their own token and endpoint (DOCUMENT_R2_*); each value falls back to the
+    // shared R2_* one, so a single shared token keeps working.
+    const pick = (own: string, shared: string) => e[own]?.trim() || e[shared]?.trim() || '';
+    const accountId = pick('DOCUMENT_R2_ACCOUNT_ID', 'R2_ACCOUNT_ID');
+    const rawEndpoint =
+      pick('DOCUMENT_R2_ENDPOINT', 'R2_ENDPOINT') ||
+      (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '');
+    const endpoint = normaliseEndpoint(rawEndpoint);
+    const accessKeyId = pick('DOCUMENT_R2_ACCESS_KEY_ID', 'R2_ACCESS_KEY_ID');
+    const secretAccessKey = pick('DOCUMENT_R2_SECRET_ACCESS_KEY', 'R2_SECRET_ACCESS_KEY');
     const bucket = e.DOCUMENT_R2_BUCKET?.trim() || e.R2_BUCKET?.trim();
     if (!endpoint || !accessKeyId || !secretAccessKey || !bucket) return null;
     return { endpoint, accessKeyId, secretAccessKey, bucket };

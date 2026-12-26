@@ -47,3 +47,7 @@ Do not render `url` as an image source when storage is configured: it is a refer
 1. Back end (this change) deployed; storage configured: new uploads are objects, old clients keep working.
 2. Web/mobile: show `previewUrl` after upload, send `ref`; stop depending on base64 in responses.
 3. Owner runs `scripts/migrate-legacy-documents.ts` for existing rows (docs/LEGACY-DOCUMENTS.md).
+
+## Separate R2 credentials for documents
+
+Documents can use their own bucket and token, independent of the scans bucket. Set `DOCUMENT_R2_BUCKET` and, if the documents token differs from the scans token, `DOCUMENT_R2_ACCESS_KEY_ID`, `DOCUMENT_R2_SECRET_ACCESS_KEY` and (when the account differs or you prefer an explicit endpoint) `DOCUMENT_R2_ENDPOINT` or `DOCUMENT_R2_ACCOUNT_ID`. Each of these falls back to its shared `R2_*` counterpart, so a single shared token keeps working. The endpoint must be the account origin (`https://<account-id>.r2.cloudflarestorage.com`); a trailing bucket path is removed automatically. The legacy-documents migration script reads the same names.

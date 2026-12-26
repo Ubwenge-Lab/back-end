@@ -147,11 +147,15 @@ export class SystemAdminMaintenanceService {
       const v = env[key]?.trim();
       return !!v && v.length >= 32 && !looksLikePlaceholder(v);
     };
+    const either = (a: string, b: string) => set(env, a) || set(env, b);
     const r2 =
-      set(env, 'R2_ACCESS_KEY_ID') &&
-      set(env, 'R2_SECRET_ACCESS_KEY') &&
+      either('DOCUMENT_R2_ACCESS_KEY_ID', 'R2_ACCESS_KEY_ID') &&
+      either('DOCUMENT_R2_SECRET_ACCESS_KEY', 'R2_SECRET_ACCESS_KEY') &&
       (set(env, 'DOCUMENT_R2_BUCKET') || set(env, 'R2_BUCKET')) &&
-      (set(env, 'R2_ACCOUNT_ID') || set(env, 'R2_ENDPOINT'));
+      (set(env, 'DOCUMENT_R2_ACCOUNT_ID') ||
+        set(env, 'DOCUMENT_R2_ENDPOINT') ||
+        set(env, 'R2_ACCOUNT_ID') ||
+        set(env, 'R2_ENDPOINT'));
     return {
       database: set(env, 'DATABASE_URL'),
       redis: set(env, 'REDIS_URL'),
