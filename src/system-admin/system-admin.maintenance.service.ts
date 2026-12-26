@@ -1,3 +1,4 @@
+import { gameDayEnabled } from '../game-day/game-day.config';
 import { Injectable, Logger } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import Redis from 'ioredis';
@@ -191,6 +192,8 @@ export class SystemAdminMaintenanceService {
         aiPrescriptionReading:
           env.AI_PRESCRIPTION_READING?.trim().toLowerCase() === 'true',
         geminiConfigured: set(env, 'GEMINI_API_KEY'),
+        // Training failure triggers are on (staging only). Turn off after the exercise.
+        gameDayEnabled: gameDayEnabled(env),
       },
     };
   }

@@ -64,6 +64,7 @@ the Grafana Cloud and Sentry accounts and pastes the values into the Render dash
 | `GRAFANA_TEMPO_UID` | no | Uid of the Tempo data source: enables `grafanaTraceUrl`. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | no | Milliseconds, default 30000. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | no | Standard sampler settings, for example `parentbased_traceidratio` and `0.1` to cut volume. |
+| `GAME_DAY_ENABLED` | no (staging training only) | `true` registers the SYSTEM_ADMIN-only failure triggers under `/system-admin/game-day/*` (see `docs/GAME-DAY.md`). Boot fails if it is `true` in production. Turn it off after the exercise. |
 | `OTP_DEV_LOG` | never in staging or production | Writes OTP codes to logs. Boot fails if it is `true` when `APP_ENV` is staging or production. |
 
 ### Render settings for staging

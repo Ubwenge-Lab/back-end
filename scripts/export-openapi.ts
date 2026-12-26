@@ -7,6 +7,7 @@
  * Redis or network connection is opened. It still needs the usual env variables to be present
  * (throwaway values are fine, e.g. NODE_ENV=test with a dummy DATABASE_URL and JWT secrets).
  */
+import './openapi-env';
 import 'reflect-metadata';
 import { mkdirSync, writeFileSync } from 'fs';
 import { dirname, resolve } from 'path';

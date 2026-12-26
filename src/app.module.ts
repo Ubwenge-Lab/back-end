@@ -20,6 +20,8 @@ import { PrescriptionsModule } from './prescriptions/prescriptions.module';
 import { PosModule } from './pos/pos.module';
 import { LeaveModule } from './leave/leave.module';
 import { SystemAdminModule } from './system-admin/system-admin.module';
+import { GameDayModule } from './game-day/game-day.module';
+import { gameDayEnabled } from './game-day/game-day.config';
 import { ProfileModule } from './profile/profile.module';
 import { PaymentsModule } from './payments/payments.module';
 import { InsuranceModule } from './insurance/insurance.module';
@@ -110,6 +112,8 @@ import { VerificationModule } from './verification/verification.module';
     PosModule,
     LeaveModule,
     SystemAdminModule,
+    // Training failure triggers: absent unless GAME_DAY_ENABLED=true and not production.
+    ...(gameDayEnabled() ? [GameDayModule] : []),
     ProfileModule,
     PaymentsModule,
     InsuranceModule,

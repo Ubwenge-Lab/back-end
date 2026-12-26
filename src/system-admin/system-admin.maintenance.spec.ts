@@ -146,6 +146,12 @@ describe('SystemAdminMaintenanceService', () => {
     expect(b64.push).toEqual({ configured: true });
   });
 
+  it('setup-check reports gameDayEnabled only outside production', () => {
+    expect(svc().getSetupCheck({}).flags.gameDayEnabled).toBe(false);
+    expect(svc().getSetupCheck({ GAME_DAY_ENABLED: 'true', APP_ENV: 'staging' }).flags.gameDayEnabled).toBe(true);
+    expect(svc().getSetupCheck({ GAME_DAY_ENABLED: 'true', APP_ENV: 'production' }).flags.gameDayEnabled).toBe(false);
+  });
+
   it('setup-check returns only booleans/non-secret flags and no secret values', () => {
     const env = {
       DATABASE_URL: 'postgres://u:pw-DB-VALUE@h/db',

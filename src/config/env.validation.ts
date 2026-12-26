@@ -104,6 +104,11 @@ export function collectEnvProblems(env: Env): string[] {
     problems.push('OTP_DEV_LOG must not be enabled in staging or production (it would write one-time codes to the logs)');
   }
 
+  // The game-day test routes deliberately raise errors. Staging is where they are meant to run; production never.
+  if (appEnv === 'production' && str(env, 'GAME_DAY_ENABLED').toLowerCase() === 'true') {
+    problems.push('GAME_DAY_ENABLED must not be enabled in production (it exposes deliberate test failures)');
+  }
+
   // Scan storage (Cloudflare R2). Optional unless SCAN_STORAGE=r2 asks for it; when it is
   // not configured, scan uploads answer 503 (there is no database fallback).
   if (str(env, 'SCAN_STORAGE').toLowerCase() === 'r2') {
