@@ -57,6 +57,7 @@ the Grafana Cloud and Sentry accounts and pastes the values into the Render dash
 | `APP_ENV` | yes in staging | `staging` or `production`; labels Sentry and OTel data. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | Enables OpenTelemetry, e.g. `https://otlp-gateway-<region>.grafana.net/otlp`. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | with the endpoint | `Authorization=Basic <base64 of instanceId:token>` (a secret). |
+| `HEARTBEAT_URL` | no | Dead-man's-switch ping URL (a secret). Pinged every 5 minutes only when the live and database checks pass. See Heartbeat. |
 | `OTEL_SERVICE_NAME` | no | Defaults to `evuze-api`. |
 | `GRAFANA_URL` | no | Grafana base URL (https, no credentials; only the origin is used). With a data source uid below it adds deep links to `GET /system-admin/errors/lookup`. Links only, never secrets. |
 | `GRAFANA_LOKI_UID` | no | Uid of the Loki data source: enables `grafanaLogsUrl`. |
@@ -117,19 +118,71 @@ Histogram edges are `0.1, 0.3, 0.8, 1.5, 5` seconds, so both latency thresholds 
 2. Latency. At least 95% of non-health requests complete within 800 ms over 7 days.
    - Definition: `sum(rate(http_server_request_duration_seconds_bucket{service_name="evuze-api", le="0.8", http_route!~".*/health.*"}[7d])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[7d])) >= 0.95`
 
+3. Probe availability. The `/api/health/live` synthetic check succeeds at least 99% of the time, counted only while the service is meant to be always-on.
+4. Later, business SLOs: the share of payments settled successfully, from `evuze_payments_settled_total{outcome}` against `evuze_payments_initiated_total`.
+
+For staging use a 99% availability target over 28 days. Prefer the Grafana SLO app (it builds the SLO, dashboard and burn-rate alerts) over long `[30d]` range queries on raw histograms.
+
 `service_name` may be exposed only through `job="evuze/evuze-api"` and `target_info` on your stack: check the metrics browser and adjust the selector.
 
-## Alert rules
+## Paging and alert policy
 
-Create these in Grafana Alerting (or Sentry for the last one). Notify the on-call contact point.
+Sentry is the inbox (what broke, who is hit). Grafana is the pager (how the system behaves). Discord is a feed only. Paging makes sense only once the API runs on an always-on plan: a sleeping free service cannot report on itself, and paging for it is a false alarm. On free hosting use the ticket tier (email/Telegram) and a daytime keep-alive.
 
-1. High 5xx ratio. Fire when, for 10 minutes:
-   `sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_response_status_code=~"5.."}[5m])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api"}[5m])) > 0.02`
-2. High latency. Fire when, for 10 minutes:
-   share of requests slower than 1.5 s above 5% (the same as p95 above 1.5 s, exact because 1.5 is a bucket edge):
-   `1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="evuze-api", le="1.5", http_route!~".*/health.*"}[5m])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[5m]))) > 0.05`
-3. Service down / database unreachable. Fire when the external check of `/api/health/live` fails 3 consecutive checks, or the (slower) `/api/health/ready` check fails twice in a row (Synthetic Monitoring: `probe_success == 0` for the check's job; UptimeRobot: alert after 3 failed checks).
-4. New Sentry issue in production. **This rule does not exist yet: it is a manual setup step for the owner.** The Sentry free (Developer) plan alerts by email only (no Slack, Discord or webhook, one user), so Sentry cannot page anyone; treat it as an inbox. To create it: in Sentry, Alerts, Create Alert, Issues: when "A new issue is created" and environment equals `production`, action "Send a notification to" the owner's email. (Create a second copy for `staging` if wanted.) Also add a quota alert at 80%.
+### Two-tier policy
+
+| Tier | Goes to | Examples |
+| --- | --- | --- |
+| Page now (phone, Do-Not-Disturb override) | Grafana IRM mobile push + Pushover emergency | outage, fast budget burn, payments broken |
+| Ticket next morning | Telegram or email | slow burn, latency creep, Sentry new issue, quota near limit, missed cron job |
+
+### Alert rules
+
+Create these in Grafana Alerting. Metric names are exactly as exported (OTLP to Prometheus form). `service_name` and the probe `job` labels may differ on your stack: check the metrics browser first. Every rule has a `for` duration (5 to 15 minutes), uses two windows and a minimum request count, so one blip never alerts. There is no rule on a single failed probe.
+
+1. **Down** (page): the `/api/health/live` synthetic check fails from 2 locations for 5 minutes.
+   `sum(probe_success{job="evuze-live"}) == 0`, for 5m.
+2. **Database down** (page): the `/api/health/ready` check (every 15 to 30 minutes) fails twice in a row.
+   `sum(probe_success{job="evuze-ready"}) == 0`, for 2 x the check interval.
+3. **Availability fast burn** (page; SLO 99.5%, so 14.4 x 0.005 = 7.2%): 5xx ratio above 7.2% over 5 minutes AND over 1 hour, with more than 20 requests in the window.
+   `(sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*", http_response_status_code=~"5.."}[5m])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[5m]))) > 0.072 and (sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*", http_response_status_code=~"5.."}[1h])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[1h]))) > 0.072 and sum(increase(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[5m])) > 20`
+4. **Availability slow burn**: 5xx ratio above 3% (6 x 0.005) over 30 minutes AND 6 hours: page during the day, ticket at night.
+   `(sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*", http_response_status_code=~"5.."}[30m])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[30m]))) > 0.03 and (sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*", http_response_status_code=~"5.."}[6h])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[6h]))) > 0.03`
+   Also a ticket when the ratio is above 0.5% over 3 days: `(sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*", http_response_status_code=~"5.."}[3d])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[3d]))) > 0.005`
+5. **Latency** (ticket; page only if rule 1 or 3 is also firing): more than 10% of requests slower than 800 ms for 15 minutes AND 1 hour. 0.8 is a histogram bucket edge, so this is exact.
+   `(1 - sum(rate(http_server_request_duration_seconds_bucket{service_name="evuze-api", http_route!~".*/health.*", le="0.8"}[15m])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[15m]))) > 0.10 and (1 - sum(rate(http_server_request_duration_seconds_bucket{service_name="evuze-api", http_route!~".*/health.*", le="0.8"}[1h])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[1h]))) > 0.10`
+6. **Payments**: page when more than 3 payments failed in 30 minutes and the failed share is above 50%:
+   `sum(increase(evuze_payments_settled_total{outcome="failed"}[30m])) > 3 and sum(increase(evuze_payments_settled_total{outcome="failed"}[30m])) / sum(increase(evuze_payments_settled_total[30m])) > 0.5`
+   Ticket when payments are initiated but none settle for 60 minutes in working hours:
+   `sum(increase(evuze_payments_initiated_total[60m])) > 0 and sum(increase(evuze_payments_settled_total[60m])) == 0`
+7. **Login attack** (ticket; also check rate limits): `sum(increase(evuze_login_failures_total[10m])) > 50`
+8. **Sentry** (ticket, email): new issue in production, and quota at 80%. **These rules do not exist yet: they are a manual setup step for the owner.** The Sentry free (Developer) plan alerts by email only (no Slack, Discord or webhook, one user), so Sentry cannot page anyone. In Sentry: Alerts, Create Alert, Issues, when "A new issue is created" and environment equals `production`, send a notification to the owner's email (a second copy for `staging` if wanted). Set the quota alert under the organisation's usage settings.
+
+### Owner setup: phone paging (needs accounts)
+
+1. **Grafana IRM mobile app** (primary pager; the free stack includes 3 IRM users). Install the app, sign in to the stack, and in Grafana create a contact point of type IRM / Grafana OnCall for the page tier. On Android, open the app's Settings, Notifications, "This phone" and allow the "important" notification channel to override Do Not Disturb; also exempt the app from battery optimisation, auto-start restrictions and "unused app" clean-up (menu names vary by phone maker). SMS or phone calls on the free IRM plan are unconfirmed: do not rely on them.
+2. **Pushover** (backup, about 5 USD once per platform, 30-day trial): create an application token, add a Pushover contact point in Grafana alerting with emergency priority (repeats until acknowledged, ignores quiet hours). Verify the priority behaviour on Pushover's API page before relying on it.
+3. Ticket tier: a Telegram bot or email contact point. ntfy.sh priority 5 is a free alternative (use a long secret topic name; no SLA).
+4. Test the whole chain monthly with a fake alert, on the real phone, with battery saver on. Keep every token in Grafana/Render only, never in git or chat.
+5. Avoid for paging: PagerDuty (no free plan now), Opsgenie (end of sale), Discord (rate limits, muted by habit), Sentry free (email only).
+
+### Heartbeat (dead-man's switch)
+
+Set `HEARTBEAT_URL` to a ping URL from a service such as Healthchecks.io (free Hobbyist plan: 20 checks). The API's existing scheduler (`src/health/heartbeat.service.ts`) requests it every 5 minutes, and only when the liveness check and the database readiness check both pass. If pings stop arriving, the service or its database is unhealthy (or the process is asleep). Configure the check with a 5 minute period and 10 to 15 minutes of grace, and route its alert to the ticket tier (page tier once the API is always-on). Unset means nothing is sent and nothing touches the database. Do not enable it on a scale-to-zero free database: the readiness check queries the database every 5 minutes and would keep it awake. The URL is a secret: set it only in Render, it is never logged.
+
+### Incident runbook (keep a copy in the vault)
+
+1. Acknowledge the page in the IRM app.
+2. Open the Grafana "evuze overview" dashboard: probe, 5xx ratio, latency, last deploy.
+3. Was there a deploy? Roll back on Render.
+4. Open `GET /system-admin/health`: database, migrations, last job runs.
+5. Take a request id from the user or from Sentry and run the lookup below.
+6. Is Neon asleep or over its quota? Is Render out of hours or restarting?
+7. Write three lines in the incident note: time, cause, fix.
+
+### Customer SLA
+
+No customer-facing SLA until the API is on always-on paid hosting. Free Render sleeps and may restart at any time, and free Neon suspends after 5 idle minutes. Until then promise best effort only; the targets in this document are internal objectives.
 
 ## Discord feed (low urgency only)
 
@@ -144,6 +197,8 @@ Discord is a summary feed, never a pager and never a log mirror. `src/notificati
 ## Search a request id (system admin)
 
 Users see the id with an error (the `correlationId` in the body, or the `x-request-id` response header). `GET /system-admin/errors/lookup?requestId=<id>` returns the matching audit rows, a Sentry search link when `SENTRY_ORG_SLUG` is set, and, when `GRAFANA_URL` plus the data source uids are set, `grafanaLogsUrl` (Loki Explore: `{service_name="evuze-api"} | correlationId="<id>"`) and `grafanaTraceUrl` (Tempo Explore: `{ span.app.request_id = "<id>" }`). Absent variables mean the link is `null`. The links carry only the id.
+
+In Grafana directly: Loki `{service_name="evuze-api"} | correlationId="<id>"` (a log field, so structured metadata, not a label; confirm the exact field name in Explore), then follow the `traceId` field to Tempo; or TraceQL `{ span.app.request_id = "<id>" }`. In Sentry search `requestId:<id>`. The mobile app tags its Sentry events with the same `requestId`.
 
 ## Logging and redaction
 
