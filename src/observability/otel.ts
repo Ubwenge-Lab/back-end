@@ -6,6 +6,7 @@ import type { NodeSDK } from '@opentelemetry/sdk-node';
 import { hostname } from 'os';
 import { HEALTH_PATH, otelEnabled, resolveAppEnvName } from './config';
 import { scrubSpanLocation } from './location-scrub';
+import { buildMetricViews } from './otel-views';
 
 export interface StartOtelOptions {
   /** Extra span processors / propagators etc. contributed by Sentry when it is enabled. */
@@ -32,8 +33,9 @@ export function startOtel(
     require('@opentelemetry/exporter-trace-otlp-proto') as typeof import('@opentelemetry/exporter-trace-otlp-proto');
   const { OTLPMetricExporter } =
     require('@opentelemetry/exporter-metrics-otlp-proto') as typeof import('@opentelemetry/exporter-metrics-otlp-proto');
-  const { PeriodicExportingMetricReader } =
+  const sdkMetrics =
     require('@opentelemetry/sdk-metrics') as typeof import('@opentelemetry/sdk-metrics');
+  const { PeriodicExportingMetricReader } = sdkMetrics;
   const { HttpInstrumentation } =
     require('@opentelemetry/instrumentation-http') as typeof import('@opentelemetry/instrumentation-http');
   const { ExpressInstrumentation } =
@@ -72,6 +74,8 @@ export function startOtel(
     logRecordProcessors: [
       new BatchLogRecordProcessor({ exporter: new OTLPLogExporter() }),
     ],
+    // Bounded labels and SLO-aligned buckets for the HTTP histograms; DB client metrics dropped.
+    views: buildMetricViews(sdkMetrics),
     metricReaders: [
       new PeriodicExportingMetricReader({
         exporter: new OTLPMetricExporter(),

@@ -5,6 +5,7 @@ import { Injectable, NestMiddleware } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { acceptRequestId } from '../observability/request-id';
+import { setActiveSpanAttribute } from '../observability/trace-context';
 import { correlationStorage } from './correlation.storage';
 
 // Augment Express Request to carry correlationId
@@ -25,6 +26,9 @@ export class CorrelationIdMiddleware implements NestMiddleware {
 
     // Attach to request object for easy access in controllers/interceptors
     req.correlationId = correlationId;
+
+    // Lets Tempo find the trace from a request id (no-op when OpenTelemetry is off).
+    setActiveSpanAttribute('app.request_id', correlationId);
 
     // Echo back in response headers
     res.setHeader('x-request-id', correlationId);

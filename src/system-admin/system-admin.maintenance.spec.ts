@@ -221,6 +221,23 @@ describe('SystemAdminMaintenanceService', () => {
     expect(withOrg.auditLogs[0].createdAt).toBe('1970-01-01T00:00:00.000Z');
   });
 
+  it('lookup adds Grafana deep links only when configured, never secrets', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const s = svc({ auditLog: { findMany } });
+    const none = await s.lookupRequest('abcdef123456', {});
+    expect(none.grafanaLogsUrl).toBeNull();
+    expect(none.grafanaTraceUrl).toBeNull();
+    const withEnv = await s.lookupRequest('abcdef123456', {
+      GRAFANA_URL: 'https://example.grafana.net/',
+      GRAFANA_LOKI_UID: 'loki1',
+      GRAFANA_TEMPO_UID: 'tempo1',
+      OTEL_EXPORTER_OTLP_HEADERS: 'Authorization=Basic SHOULD_NOT_APPEAR',
+    });
+    expect(withEnv.grafanaLogsUrl).toContain('https://example.grafana.net/explore?');
+    expect(withEnv.grafanaTraceUrl).toContain('/explore?');
+    expect(JSON.stringify(withEnv)).not.toContain('SHOULD_NOT_APPEAR');
+  });
+
   it('usage uses aggregate counts only', async () => {
     const g = (rows: any[]) => jest.fn().mockResolvedValue(rows);
     const prisma: any = {

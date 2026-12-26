@@ -10,7 +10,7 @@ services:
     autoDeploy: true            # every merge into dev redeploys
     region: virginia            # same region as the Neon database (us-east-1)
     plan: free                  # sleeps when idle (about 50s cold start); raise to starter for demos
-    healthCheckPath: /api/health/ready
+    healthCheckPath: /api/health/live   # liveness only: /ready pings the DB and would keep Neon awake (docs/OBSERVABILITY.md)
     envVars:
       - key: NODE_ENV
         value: production
