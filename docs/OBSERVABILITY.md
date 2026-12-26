@@ -110,6 +110,41 @@ Use an external check so an outage of the whole service (which cannot report on 
 
 The free Render service sleeps after 15 minutes without traffic. If the owner wants it awake during working hours, call `GET /api/health/live` (and nothing else) every 10 minutes from a free scheduler such as a Cloudflare Workers cron, only inside the working window (for example 07:00 to 22:00 Kigali). Never point a keep-alive at `/api/health/ready` or any route that reads the database. Free Render gives 750 instance hours per month per workspace, which fits one always-awake service only. The repository already has `.github/workflows/keep-warm.yml`, which pings `/api/health/live` only. This is a convenience, not a promise of availability.
 
+## Finding the values in the web pages (beginner steps)
+
+The settings in the table above are just text you copy from a web page and paste into Render or Vercel. None of the values below is a password, except where marked.
+
+### `GRAFANA_URL` (Render) and `NEXT_PUBLIC_GRAFANA_URL` (Vercel)
+
+1. Sign in at grafana.com. Under "My Account" open your stack and click Launch.
+2. Look at the address bar: it looks like `https://<your-stack>.grafana.net`. Copy only that part (no path after `.net`). That is the stack URL.
+3. Use the same value for `GRAFANA_URL` in Render and `NEXT_PUBLIC_GRAFANA_URL` in Vercel. They only build links, they are not secrets.
+
+### `GRAFANA_LOKI_UID` and `GRAFANA_TEMPO_UID`
+
+1. In Grafana (your stack) open the menu, Connections, Data sources.
+2. Click the Loki source (often named `grafanacloud-<stack>-logs`). Look at the address bar: `.../connections/datasources/edit/<uid>`. The part after `edit/` is the uid (letters, digits, dashes). Copy it into `GRAFANA_LOKI_UID`.
+3. Go back, click the Tempo source (`grafanacloud-<stack>-traces`) and copy its uid into `GRAFANA_TEMPO_UID`.
+4. Redeploy. Then `GET /api/system-admin/errors/lookup?requestId=<id>` returns `grafanaLogsUrl` and `grafanaTraceUrl` instead of `null`.
+
+### `NEXT_PUBLIC_SENTRY_URL` (Vercel)
+
+Your Sentry organisation address, for example `https://ubwenge-lab.sentry.io`. Copy it from the browser address bar when you are signed in to Sentry (only the part up to `.sentry.io`). It is a link, not a secret. In Vercel: the project, Settings, Environment Variables, add it, then redeploy: `NEXT_PUBLIC_` values are baked in when the site is built, so a change needs a new build.
+
+### `HEARTBEAT_URL` (Render, a secret)
+
+1. Sign up at healthchecks.io (free), create a check, set period 5 minutes and grace 10 to 15 minutes.
+2. Copy its ping URL (looks like `https://hc-ping.com/<long-id>`). Paste it only into Render. Never commit or share it.
+3. **Warning: the heartbeat runs a database check every 5 minutes. On the free Neon database that keeps the database awake all day and can use up the monthly budget in about two and a half weeks.** Turn it on only when the API runs on always-on hosting with a database that is meant to be awake. Leave `HEARTBEAT_URL` unset until then.
+
+### Until then: the safe liveness signal
+
+Use an external pinger (UptimeRobot free, Grafana Synthetic Monitoring, or a Cloudflare cron) on `https://<staging-host>/api/health/live` every 5 to 10 minutes. `/live` never touches the database. Do **not** ping `/api/health/ready` often: it queries Neon and keeps it awake; if you want a database check, once every 15 to 30 minutes at most.
+
+### Practise
+
+`docs/GAME-DAY.md` is a guided training kit (deliberate, safe failures on staging) for learning this workflow and testing that alerts fire.
+
 ## Service level objectives
 
 Histogram edges are `0.1, 0.3, 0.8, 1.5, 5` seconds, so both latency thresholds are exact.
