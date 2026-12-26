@@ -1,5 +1,6 @@
 // src/reports/reports.service.ts
 
+import { appointmentTimeFields, withAppointmentTime } from '../common/time/kigali';
 import {
   Injectable,
   ForbiddenException,
@@ -130,11 +131,17 @@ export class ReportsService {
       { header: 'Specialization', key: 'doctor.specialization' },
       { header: 'Hospital', key: 'hospital.name' },
       { header: 'Created At', key: 'createdAt' },
+      // appended (additive): true instant and Kigali wall clock of the appointment
+      { header: 'Starts At (UTC)', key: 'startsAt' },
+      { header: 'Local Date (Kigali)', key: 'localDate' },
+      { header: 'Local Time (Kigali)', key: 'localTime' },
     ];
 
     return buildCsv(
       columns,
-      appointments as unknown as Record<string, unknown>[],
+      appointments.map((a) =>
+        withAppointmentTime(a),
+      ) as unknown as Record<string, unknown>[],
     );
   }
 
@@ -185,6 +192,13 @@ export class ReportsService {
       patientPhone: inv.patient.phone,
       appointmentDate: inv.appointment?.date ?? '',
       appointmentReason: inv.appointment?.reason ?? '',
+      ...(inv.appointment?.date
+        ? (({ startsAt, localDate, localTime }) => ({
+            appointmentStartsAt: startsAt,
+            appointmentLocalDate: localDate,
+            appointmentLocalTime: localTime,
+          }))(appointmentTimeFields(inv.appointment.date))
+        : {}),
       hospitalName: inv.hospital.name,
     }));
 
@@ -201,6 +215,10 @@ export class ReportsService {
       { header: 'Appointment Reason', key: 'appointmentReason' },
       { header: 'Hospital', key: 'hospitalName' },
       { header: 'Created At', key: 'createdAt' },
+      // appended (additive)
+      { header: 'Appointment Starts At (UTC)', key: 'appointmentStartsAt' },
+      { header: 'Appointment Local Date (Kigali)', key: 'appointmentLocalDate' },
+      { header: 'Appointment Local Time (Kigali)', key: 'appointmentLocalTime' },
     ];
 
     return buildCsv(columns, rows as unknown as Record<string, unknown>[]);

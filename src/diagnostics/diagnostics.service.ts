@@ -1,5 +1,6 @@
 // backend/src/diagnostics/diagnostics.service.ts
 
+import { withNestedAppointmentTime } from '../common/time/kigali';
 import {
   Injectable,
   NotFoundException,
@@ -130,7 +131,7 @@ export class DiagnosticsService {
       caller.userId,
       caller.role,
     );
-    return this.prisma.diagnosticOrder.findMany({
+    const orders = await this.prisma.diagnosticOrder.findMany({
       where: {
         ...(status ? { status } : {}),
         ...(hospitalId ? { doctor: { hospitalId } } : {}),
@@ -163,6 +164,7 @@ export class DiagnosticsService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    return orders.map((o) => withNestedAppointmentTime(o));
   }
 
   // 3. View patient diagnostic history

@@ -289,3 +289,35 @@ export function withAppointmentTime<T extends { date?: Date | string | null }>(
   if (Number.isNaN(d.getTime())) return appt;
   return { ...appt, ...appointmentTimeFields(d, env) };
 }
+
+/** Maps a list of appointment rows (or any rows with a `date`) to rows with the additive time fields. */
+export function withAppointmentTimes<T extends { date?: Date | string | null }>(
+  rows: T[],
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  return rows.map((r) => withAppointmentTime(r, env));
+}
+
+/** Adds the additive time fields to a nested `appointment: { date }` (or another key) of a row. */
+export function withNestedAppointmentTime<
+  T extends Record<string, any>,
+  K extends string = 'appointment',
+>(row: T, key: K = 'appointment' as K, env: NodeJS.ProcessEnv = process.env): T {
+  const inner = row?.[key];
+  if (!inner || typeof inner !== 'object' || !inner.date) return row;
+  return { ...row, [key]: withAppointmentTime(inner, env) };
+}
+
+/**
+ * Stored-value window `[start, end)` of the Kigali calendar day containing `now`, for filtering
+ * `appointments.date` in either storage mode (WALL_AS_UTC: Kigali midnight labelled Z;
+ * TRUE_UTC: the real instant of Kigali midnight).
+ */
+export function storedKigaliDay(
+  now: Date = new Date(),
+  env: NodeJS.ProcessEnv = process.env,
+): { start: Date; end: Date } {
+  const { date } = toKigaliParts(now);
+  const start = storedFromWall(date, '00:00', env);
+  return { start, end: new Date(start.getTime() + 24 * 3_600_000) };
+}

@@ -1,5 +1,6 @@
 // backend/src/lab-results/lab-results.service.ts
 
+import { withNestedAppointmentTime } from '../common/time/kigali';
 import {
   Injectable,
   NotFoundException,
@@ -107,7 +108,7 @@ export class LabResultsService {
     // The Prisma clinical-field encryption extension only auto-decrypts when the
     // root queried model is itself clinical; DiagnosticOrder isn't, so nested
     // patient.mrn comes back as ciphertext — decrypt it explicitly here.
-    return orders.map((order) => ({
+    return orders.map((order) => withNestedAppointmentTime({
       ...order,
       patient: order.patient
         ? { ...order.patient, mrn: order.patient.mrn ? decryptDeterministic(order.patient.mrn) : order.patient.mrn }
