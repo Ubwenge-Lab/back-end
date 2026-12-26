@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/nestjs';
 import { isExpectedClientError } from './sentry-scrub';
 import { hashUserId } from './sentry-context-hash';
+import { activeTraceId } from './trace-context';
 
 export { hashUserId };
 
@@ -18,6 +19,8 @@ export function captureServerError(exception: unknown, request: RequestLike, req
   Sentry.withScope((scope) => {
     scope.setTag('requestId', requestId);
     scope.setTag('correlationId', requestId);
+    const traceId = activeTraceId();
+    if (traceId) scope.setTag('traceId', traceId);
     const user = request.user;
     if (user && typeof user.role === 'string') scope.setTag('role', user.role);
     if (user && typeof user.sub === 'string') scope.setUser({ id: hashUserId(user.sub) });

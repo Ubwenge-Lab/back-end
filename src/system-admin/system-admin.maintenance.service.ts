@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { JobRunService } from './job-run';
 import { looksLikePlaceholder, resolveAppEnv } from '../config/env.validation';
 import { REQUEST_ID_PATTERN } from '../observability/request-id';
+import { buildGrafanaLinks } from '../observability/grafana-links';
 import { enforceVerificationDocs } from '../verification/verification.config';
 import { isPushConfigured } from '../notifications/push-config';
 
@@ -263,6 +264,7 @@ export class SystemAdminMaintenanceService {
     return {
       requestId,
       sentryUrl,
+      ...buildGrafanaLinks(requestId, undefined, env),
       auditLogs: rows.map((r) => ({
         ...r,
         createdAt: r.createdAt.toISOString(),

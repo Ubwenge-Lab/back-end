@@ -33,7 +33,9 @@ the Grafana Cloud and Sentry accounts and pastes the values into the Render dash
 - Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. When off, none of the SDK packages are loaded.
 - Resource: `service.name=evuze-api` (override with `OTEL_SERVICE_NAME`), `deployment.environment=<APP_ENV>`, `service.version` from the commit variable if present.
 - Auto instrumentation is limited to `http`, `express`, `nestjs-core`, `pg` and `@prisma/instrumentation` (no `fs`, no meta package). Requests to `/health/*` and `/api/health/*` are not traced.
-- The HTTP server duration histogram (`http.server.duration`, or `http.server.request.duration` depending on the instrumentation semantic-convention version) comes from the http instrumentation.
+- The HTTP server duration histogram is `http.server.request.duration` (seconds; Prometheus name `http_server_request_duration_seconds_*`). The old `http.server.duration` (ms) is not emitted by the installed instrumentation.
+- Metric Views (`src/observability/otel-views.ts`) bound the cost: the server histogram keeps only `http.request.method`, `http.route` (the route template, never the raw path) and `http.response.status_code`; host, scheme, protocol, address, user agent and URL labels are dropped, and it is capped at 400 label sets (extra ones collapse into the SDK overflow series). Buckets are explicit: `0.1, 0.3, 0.8, 1.5, 5` seconds, so the 800 ms and 1.5 s thresholds below are exact bucket edges (`le="0.8"`, `le="1.5"`). The client histogram keeps only method, status and target host. Database client metrics (`db.client.*`) are dropped, and `@prisma/instrumentation` produces spans only (no metrics), so no SQL text or ids are exported as metric labels. Metrics never carry a user id, request id or order id (`src/observability/otel-views.spec.ts` proves it). Spans are different: they carry the raw URL path and client address, and the request id as `app.request_id`.
+- Request id on traces: the correlation middleware sets span attribute `app.request_id` (no-op when OTEL is off, and `@opentelemetry/api` is only loaded when it is on). Sentry 5xx events get a `traceId` tag and every JSON log line gets a `traceId` field while a span is active (a log field, not a Loki label).
 - Custom counters (labels are a closed set, never ids): `evuze_orders_created_total`, `evuze_payments_initiated_total`, `evuze_payments_settled_total{outcome=success|failed}`, `evuze_login_failures_total{outcome=invalid_credentials|inactive}`.
 - Exporters are OTLP over HTTP with protobuf encoding. Prisma queries are traced by `@prisma/instrumentation` (Prisma 6, tracing is GA, no preview feature needed): each call produces `prisma:client:operation`, `prisma:client:serialize`, `prisma:engine:query` and `prisma:engine:db_query` spans. The SQL text carries `$n` placeholders, not parameter values. Verified against a local collector; the instrumentation version must stay on the same minor as `@prisma/client`. Like the rest of OpenTelemetry it is loaded only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - Standard `OTEL_*` variables are honoured by the SDK. `OTEL_EXPORTER_OTLP_HEADERS` carries the Grafana token. It is never read, printed or logged by this code.
@@ -56,6 +58,9 @@ the Grafana Cloud and Sentry accounts and pastes the values into the Render dash
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | Enables OpenTelemetry, e.g. `https://otlp-gateway-<region>.grafana.net/otlp`. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | with the endpoint | `Authorization=Basic <base64 of instanceId:token>` (a secret). |
 | `OTEL_SERVICE_NAME` | no | Defaults to `evuze-api`. |
+| `GRAFANA_URL` | no | Grafana base URL (https, no credentials; only the origin is used). With a data source uid below it adds deep links to `GET /system-admin/errors/lookup`. Links only, never secrets. |
+| `GRAFANA_LOKI_UID` | no | Uid of the Loki data source: enables `grafanaLogsUrl`. |
+| `GRAFANA_TEMPO_UID` | no | Uid of the Tempo data source: enables `grafanaTraceUrl`. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | no | Milliseconds, default 30000. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | no | Standard sampler settings, for example `parentbased_traceidratio` and `0.1` to cut volume. |
 | `OTP_DEV_LOG` | never in staging or production | Writes OTP codes to logs. Boot fails if it is `true` when `APP_ENV` is staging or production. |
@@ -91,19 +96,28 @@ Paste the endpoint, instance ID and token only into Render environment variables
 
 Use an external check so an outage of the whole service (which cannot report on itself) is noticed.
 
-- Grafana Synthetic Monitoring (free tier): add an HTTP check to `https://<staging-host>/api/health/ready`, expected status 200, frequency 1 minute, two or more probe locations.
-- Or UptimeRobot (free): HTTP(s) monitor on the same URL, 1 or 5 minute interval, alert contacts set to the on-call email or chat.
+- Grafana Synthetic Monitoring (free tier): HTTP check on `https://<staging-host>/api/health/live`, expected status 200, every 1 to 5 minutes from two or more locations (one check per minute from two locations is about 86k executions a month, under the 100k free limit).
+- A second check on `/api/health/ready` (it also pings the database) only every 15 to 30 minutes, to learn that the database is reachable.
+- Or UptimeRobot (free): HTTP(s) monitor, 5-minute interval.
 
-`/api/health/live` only proves the process is up; `/api/health/ready` also pings the database, so it is the one to monitor.
+### Why Render's health check is `/live`, not `/ready`
+
+`render.yaml` uses `healthCheckPath: /api/health/live`. `/ready` queries the database on every call, and Render calls the health check all the time while the service is awake. On the Neon free plan the database scales to zero after 5 idle minutes and the monthly compute budget is limited (100 CU-hours), so a health check that touches the database keeps Neon awake around the clock and can use the budget up in about two and a half weeks. `/live` only proves the process is up and costs no database time. Plan and instance settings are unchanged.
+
+### Keep-alive note (free hosting, no code)
+
+The free Render service sleeps after 15 minutes without traffic. If the owner wants it awake during working hours, call `GET /api/health/live` (and nothing else) every 10 minutes from a free scheduler such as a Cloudflare Workers cron, only inside the working window (for example 07:00 to 22:00 Kigali). Never point a keep-alive at `/api/health/ready` or any route that reads the database. Free Render gives 750 instance hours per month per workspace, which fits one always-awake service only. The repository already has `.github/workflows/keep-warm.yml`, which pings `/api/health/live` only. This is a convenience, not a promise of availability.
 
 ## Service level objectives
 
-1. Availability. The fraction of successful readiness checks and non-5xx server responses over 30 days is at least 99.5%.
-   - Definition: `1 - (sum(increase(http_server_request_duration_seconds_count{service_name="evuze-api", http_response_status_code=~"5.."}[30d])) / sum(increase(http_server_request_duration_seconds_count{service_name="evuze-api"}[30d])))`, and the synthetic readiness check success ratio over the same 30 days. Report the lower of the two. Budget: 0.5% of 30 days is about 3 hours 36 minutes.
-2. Latency. The p95 of HTTP server duration for non-health routes is below 800 ms over 7 days.
-   - Definition: `histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="evuze-api", http_route!~".*/health.*"}[7d]))) < 0.8`.
+Histogram edges are `0.1, 0.3, 0.8, 1.5, 5` seconds, so both latency thresholds are exact.
 
-If the exporter in use names the histogram `http_server_duration_milliseconds`, divide thresholds accordingly (800 and 1500 ms).
+1. Availability. The fraction of non-5xx server responses is at least 99.5% (staging target: 99% over 28 days until the service is always-on).
+   - Definition: `1 - (sum(increase(http_server_request_duration_seconds_count{service_name="evuze-api", http_response_status_code=~"5.."}[30d])) / sum(increase(http_server_request_duration_seconds_count{service_name="evuze-api"}[30d])))`, and the synthetic `/live` probe success ratio over the same window. Report the lower of the two. Budget: 0.5% of 30 days is about 3 hours 36 minutes. Long ranges on raw histograms are slow: prefer a recording rule or the Grafana SLO app.
+2. Latency. At least 95% of non-health requests complete within 800 ms over 7 days.
+   - Definition: `sum(rate(http_server_request_duration_seconds_bucket{service_name="evuze-api", le="0.8", http_route!~".*/health.*"}[7d])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[7d])) >= 0.95`
+
+`service_name` may be exposed only through `job="evuze/evuze-api"` and `target_info` on your stack: check the metrics browser and adjust the selector.
 
 ## Alert rules
 
@@ -112,8 +126,9 @@ Create these in Grafana Alerting (or Sentry for the last one). Notify the on-cal
 1. High 5xx ratio. Fire when, for 10 minutes:
    `sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_response_status_code=~"5.."}[5m])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api"}[5m])) > 0.02`
 2. High latency. Fire when, for 10 minutes:
-   `histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="evuze-api", http_route!~".*/health.*"}[5m]))) > 1.5`
-3. Readiness failing. Fire when the external uptime check of `/api/health/ready` fails 3 consecutive checks (Synthetic Monitoring: `probe_success{job="evuze-ready"} == 0` for 3 evaluation intervals; UptimeRobot: alert after 3 failed checks).
+   share of requests slower than 1.5 s above 5% (the same as p95 above 1.5 s, exact because 1.5 is a bucket edge):
+   `1 - (sum(rate(http_server_request_duration_seconds_bucket{service_name="evuze-api", le="1.5", http_route!~".*/health.*"}[5m])) / sum(rate(http_server_request_duration_seconds_count{service_name="evuze-api", http_route!~".*/health.*"}[5m]))) > 0.05`
+3. Service down / database unreachable. Fire when the external check of `/api/health/live` fails 3 consecutive checks, or the (slower) `/api/health/ready` check fails twice in a row (Synthetic Monitoring: `probe_success == 0` for the check's job; UptimeRobot: alert after 3 failed checks).
 4. New Sentry issue in production. **This rule does not exist yet: it is a manual setup step for the owner.** The Sentry free (Developer) plan alerts by email only (no Slack, Discord or webhook, one user), so Sentry cannot page anyone; treat it as an inbox. To create it: in Sentry, Alerts, Create Alert, Issues: when "A new issue is created" and environment equals `production`, action "Send a notification to" the owner's email. (Create a second copy for `staging` if wanted.) Also add a quota alert at 80%.
 
 ## Discord feed (low urgency only)
@@ -125,6 +140,10 @@ Discord is a summary feed, never a pager and never a log mirror. `src/notificati
 - Failed logins are never posted one by one. A count-only summary ("N failed sign-ins in about M minutes") is sent when at least 10 failures happen within 15 minutes, at most once per 15 minutes.
 - Throttle: the same event key at most once per `DISCORD_DEDUPE_MINUTES` (10), at least 5 seconds between any two posts, and a hard cap of `DISCORD_MAX_PER_HOUR` (20) posts per hour. State is in memory, so it resets on restart.
 - Audit rows are unchanged. A failed webhook call is logged without the URL and never affects the request.
+
+## Search a request id (system admin)
+
+Users see the id with an error (the `correlationId` in the body, or the `x-request-id` response header). `GET /system-admin/errors/lookup?requestId=<id>` returns the matching audit rows, a Sentry search link when `SENTRY_ORG_SLUG` is set, and, when `GRAFANA_URL` plus the data source uids are set, `grafanaLogsUrl` (Loki Explore: `{service_name="evuze-api"} | correlationId="<id>"`) and `grafanaTraceUrl` (Tempo Explore: `{ span.app.request_id = "<id>" }`). Absent variables mean the link is `null`. The links carry only the id.
 
 ## Logging and redaction
 

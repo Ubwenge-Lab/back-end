@@ -9,6 +9,7 @@ import {
 import * as winston from 'winston';
 import { getCorrelationId } from './correlation.storage';
 import { otelEnabled } from '../observability/config';
+import { activeTraceId } from '../observability/trace-context';
 import { OtelLogTransport } from '../observability/otel-log-transport';
 import {
   REDACTED,
@@ -25,6 +26,9 @@ import {
 // Custom format that injects correlationId into every log line
 export const correlationFormat = winston.format((info) => {
   info.correlationId = getCorrelationId() || 'SYSTEM';
+  // A log field (never a Loki label) so a log line links to its trace.
+  const traceId = activeTraceId();
+  if (traceId) info.traceId = traceId;
   return info;
 });
 
@@ -44,6 +48,7 @@ export const redactFormat = winston.format((info) => {
     'message',
     'timestamp',
     'correlationId',
+    'traceId',
     'ms',
     'context',
     'stack',

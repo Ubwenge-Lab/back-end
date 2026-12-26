@@ -1,4 +1,5 @@
 import { safeRequestLabel } from './safe-path';
+import { activeTraceId } from '../../observability/trace-context';
 import { escapeHtml, sanitizeErrorText, sanitizeStack } from './error-text';
 import {
   Catch,
@@ -104,6 +105,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
             path: safeRequestLabel(request),
             message: sanitizeErrorText(errorMessage),
             stack: errorStack ? sanitizeStack(errorStack) : undefined,
+            traceId: activeTraceId(),
           },
         })
         .catch(() => undefined);
