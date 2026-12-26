@@ -3,6 +3,8 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { PrescriptionsService } from './prescriptions.service';
 import { PrescriptionsController } from './prescriptions.controller';
+import { PrescriptionRequestsController } from './prescription-requests.controller';
+import { PrescriptionRequestsService } from './prescription-requests.service';
 import { PatientsModule } from '../patients/patients.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { MedicationsModule } from '../medications/medications.module';
@@ -21,8 +23,8 @@ import { TriangulationModule } from '../triangulation/triangulation.module';
     forwardRef(() => HospitalsModule),
     TriangulationModule,
   ],
-  controllers: [PrescriptionsController],
-  providers: [PrescriptionsService],
+  controllers: [PrescriptionsController, PrescriptionRequestsController],
+  providers: [PrescriptionsService, PrescriptionRequestsService],
   exports: [PrescriptionsService],
 })
 export class PrescriptionsModule {}

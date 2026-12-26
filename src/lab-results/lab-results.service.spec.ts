@@ -4,6 +4,8 @@ import { LabResultsService } from './lab-results.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
+import { InMemoryDocumentStorage } from '../verification/storage/in-memory-document-storage';
+import { setLegacyDocumentStorage } from '../common/legacy-documents/legacy-document-store';
 import { DiagnosticStatus, DiagnosticType, TechnicianSpecialization } from '@prisma/client';
 
 const PDF_BUFFER = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from('body')]);
@@ -160,6 +162,46 @@ describe('LabResultsService', () => {
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'LAB_RESULT_CORRECTED' }),
       );
+    });
+  });
+
+  describe('uploadResult with document storage', () => {
+    afterEach(() => setLegacyDocumentStorage(null));
+    const order = () => ({
+      id: 'order-9',
+      patient: { id: 'p1', userId: 'pu1', firstName: 'A', lastName: 'B' },
+      doctor: { userId: 'du1', hospitalId: 'hospital-1' },
+      status: DiagnosticStatus.PENDING,
+      testType: DiagnosticType.BLOOD,
+      fileUrl: null,
+    });
+
+    it('keeps the encrypted envelope as an opaque object and stores only its key', async () => {
+      const storage = new InMemoryDocumentStorage();
+      setLegacyDocumentStorage(storage);
+      prisma.hospitalStaff.findUnique.mockResolvedValue(labStaff);
+      prisma.patient.findFirst.mockResolvedValue({ id: 'p1' });
+      prisma.diagnosticOrder.findFirst.mockResolvedValue(order());
+      prisma.diagnosticOrder.update.mockResolvedValue(order());
+      await service.uploadResult('user-tech-1', { mrn: 'MRN123', appointmentId: 'appt-1' }, makeFile());
+      const data = prisma.diagnosticOrder.update.mock.calls[0][0].data;
+      expect(data.fileUrl).toBeNull();
+      expect(data.fileUrlStorageKey).toMatch(/^lab-result\/\d{4}\/\d{2}\/[0-9a-f-]{36}\.bin$/);
+      const obj = storage.objects.get(data.fileUrlStorageKey);
+      expect(obj?.contentType).toBe('application/x-evuze-opaque');
+      expect(obj?.body.toString('utf8')).not.toContain('JVBER'); // still encrypted, not a plain data URI
+    });
+
+    it('without storage the encrypted value stays in the column', async () => {
+      setLegacyDocumentStorage(new InMemoryDocumentStorage(false));
+      prisma.hospitalStaff.findUnique.mockResolvedValue(labStaff);
+      prisma.patient.findFirst.mockResolvedValue({ id: 'p1' });
+      prisma.diagnosticOrder.findFirst.mockResolvedValue(order());
+      prisma.diagnosticOrder.update.mockResolvedValue(order());
+      await service.uploadResult('user-tech-1', { mrn: 'MRN123', appointmentId: 'appt-1' }, makeFile());
+      const data = prisma.diagnosticOrder.update.mock.calls[0][0].data;
+      expect(typeof data.fileUrl).toBe('string');
+      expect(data.fileUrlStorageKey).toBeUndefined();
     });
   });
 

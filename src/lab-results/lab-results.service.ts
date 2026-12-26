@@ -9,6 +9,9 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
+import { buildUploadKey, uploadStorageEnabled } from '../common/legacy-documents/document-ref';
+import { OPAQUE_CONTENT_TYPE } from '../common/legacy-documents/legacy-document-columns';
+import { getLegacyDocumentStorage } from '../common/legacy-documents/legacy-document-store';
 import { encryptNonDeterministic, decryptDeterministic } from '../common/utils/encryption.util';
 import { isValidLabResultFile } from '../common/utils/file-signature.util';
 import {
@@ -166,6 +169,23 @@ export class LabResultsService {
       `data:${file.mimetype};base64,${file.buffer.toString('base64')}`,
     );
 
+    // Document storage configured: keep the encrypted envelope as an opaque object and store only
+    // its key (reads rebuild the same envelope). If the write fails the old column is used.
+    let fileColumns: { fileUrl: string | null; fileUrlStorageKey?: string } = {
+      fileUrl: encryptedDataUri,
+    };
+    if (uploadStorageEnabled()) {
+      try {
+        const key = buildUploadKey('lab-result', OPAQUE_CONTENT_TYPE);
+        await getLegacyDocumentStorage().put(key, Buffer.from(encryptedDataUri, 'utf8'), {
+          contentType: OPAQUE_CONTENT_TYPE,
+        });
+        fileColumns = { fileUrl: null, fileUrlStorageKey: key };
+      } catch {
+        // keep the legacy column
+      }
+    }
+
     if (isCorrection) {
       await this.prisma.labResultRevision.create({
         data: {
@@ -185,7 +205,7 @@ export class LabResultsService {
     const updatedOrder = await this.prisma.diagnosticOrder.update({
       where: { id: order.id },
       data: {
-        fileUrl: encryptedDataUri,
+        ...fileColumns,
         fileName: file.originalname,
         fileType: file.mimetype,
         status: DiagnosticStatus.COMPLETED,

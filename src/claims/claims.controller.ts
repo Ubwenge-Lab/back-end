@@ -36,7 +36,11 @@ export class ClaimsController {
     summary:
       'Record insurance company claim settlements and update invoice status atomically',
   })
-  reconcile(@Param('claimId') claimId: string, @Body() dto: ReconcileClaimDto) {
-    return this.claimsService.reconcile(claimId, dto);
+  reconcile(
+    @Req() req: any,
+    @Param('claimId') claimId: string,
+    @Body() dto: ReconcileClaimDto,
+  ) {
+    return this.claimsService.reconcile(req.user, claimId, dto);
   }
 }

@@ -6,8 +6,11 @@ import { APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ConfigModule } from '@nestjs/config';
+import { validateEnv } from './config/env.validation';
+import { HealthModule } from './health/health.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
+import { OtpModule } from './otp/otp.module';
 import { UsersModule } from './users/users.module';
 import { PatientsModule } from './patients/patients.module';
 import { PharmaciesModule } from './pharmacies/pharmacies.module';
@@ -15,8 +18,9 @@ import { MedicationsModule } from './medications/medications.module';
 import { OrdersModule } from './orders/orders.module';
 import { PrescriptionsModule } from './prescriptions/prescriptions.module';
 import { PosModule } from './pos/pos.module';
-import { StaffLeaveModule } from './staff-leave/staff-leave.module';
+import { LeaveModule } from './leave/leave.module';
 import { SystemAdminModule } from './system-admin/system-admin.module';
+import { ProfileModule } from './profile/profile.module';
 import { PaymentsModule } from './payments/payments.module';
 import { InsuranceModule } from './insurance/insurance.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -34,6 +38,7 @@ import { HospitalsModule } from './hospitals/hospitals.module';
 import { AppointmentsModule } from './appointments/appointments.module';
 import { DoctorsModule } from './doctors/doctors.module';
 import { AvailabilityModule } from './doctors/availability/availability.module';
+import { AvailabilityModule as StockAvailabilityModule } from './availability/availability.module';
 import { DocumentsModule } from './documents/documents.module';
 import { ClaimsModule } from './claims/claims.module';
 import { AnalyticsModule } from './analytics/analytics.module';
@@ -42,7 +47,10 @@ import {
   CorrelationIdMiddleware,
   LoggingInterceptor,
 } from './logger';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AppThrottlerGuard } from './common/throttling/app-throttler.guard';
+import { RedisThrottlerStorage } from './common/throttling/redis-throttler.storage';
+import { throttleDefaults } from './common/throttling/throttle.config';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ReportsModule } from './reports/reports.module';
@@ -51,13 +59,17 @@ import { InpatientBillingModule } from './inpatient-billing/inpatient-billing.mo
 import { InpatientModule } from './inpatient/inpatient.module';
 import { ReferralsModule } from './referrals/referrals.module';
 import { AuditModule } from './audit/audit.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
 import { AuditContextInterceptor } from './audit/audit-context.interceptor';
 import { SentryModule } from '@sentry/nestjs/setup';
+import { SentryShutdown } from './observability/sentry-shutdown';
 import { DiagnosticsModule } from './diagnostics/diagnostics.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { LabResultsModule } from './lab-results/lab-results.module';
 import { NursesModule } from './nurses/nurses.module';
 import { ChatModule } from './chat/chat.module';
+import { ScansModule } from './scans/scans.module';
+import { VerificationModule } from './verification/verification.module';
 
 @Module({
   imports: [
@@ -65,29 +77,40 @@ import { ChatModule } from './chat/chat.module';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
+      validate: validateEnv,
     }),
-    // configure rate limiting: max 100 requests every 60,000 ms (1 minute) per IP
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000, // 1 minute
-        limit: 100, // max 100 requests per IP per ttl
+    // Rate limiting: 100 requests/minute per user (valid JWT) or IP by default; login/OTP
+    // routes are keyed by IP + account. Counters live in Redis when REDIS_URL is set
+    // (fails open to in-memory), otherwise in memory. See docs/SECURITY-NOTES.md.
+    ThrottlerModule.forRootAsync({
+      useFactory: () => {
+        const url = process.env.REDIS_URL?.trim();
+        return {
+          throttlers: [throttleDefaults()],
+          ...(url ? { storage: new RedisThrottlerStorage(url) } : {}),
+        };
       },
-    ]),
+    }),
 
     EventEmitterModule.forRoot(),
     ScheduleModule.forRoot(),
     LoggerModule,
     PrismaModule,
+    HealthModule,
     AuthModule,
+    OtpModule,
     UsersModule,
     PatientsModule,
     PharmaciesModule,
     MedicationsModule,
     OrdersModule,
     PrescriptionsModule,
+    ScansModule,
+    VerificationModule,
     PosModule,
-    StaffLeaveModule,
+    LeaveModule,
     SystemAdminModule,
+    ProfileModule,
     PaymentsModule,
     InsuranceModule,
     NotificationsModule,
@@ -104,7 +127,8 @@ import { ChatModule } from './chat/chat.module';
     HospitalsModule,
     AppointmentsModule,
     DoctorsModule,
-    AvailabilityModule, // NEW
+    AvailabilityModule, // doctor slots (GET /doctors/:id/slots)
+    StockAvailabilityModule, // stock × geography (patient search)
     ReportsModule,
     DocumentsModule,
     ClaimsModule,
@@ -114,6 +138,7 @@ import { ChatModule } from './chat/chat.module';
     InpatientModule,
     ReferralsModule,
     AuditModule,
+    MaintenanceModule,
     DiagnosticsModule,
     InventoryModule,
     LabResultsModule,
@@ -123,6 +148,7 @@ import { ChatModule } from './chat/chat.module';
   controllers: [AppController],
   providers: [
     AppService,
+    SentryShutdown,
     // Bind TrhrottlerGuard globally to apply rate limiting to all routes
     {
       provide: APP_INTERCEPTOR,
@@ -135,7 +161,7 @@ import { ChatModule } from './chat/chat.module';
     // Bind ThrottlerGuard globally to apply rate limiting to all routes
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: AppThrottlerGuard,
     },
   ],
 })

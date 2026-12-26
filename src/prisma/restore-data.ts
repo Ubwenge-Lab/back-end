@@ -1,4 +1,5 @@
 // standalone restore script: src/prisma/restore-data.ts
+import { assertSeedAllowed } from './seed-guard';
 import { PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -57,6 +58,7 @@ const uniqueFieldsMap: Record<string, string[][]> = {
 };
 
 async function main() {
+  assertSeedAllowed();
   let inputPath = path.join(__dirname, 'data-state-backup.json');
   if (!fs.existsSync(inputPath) || fs.statSync(inputPath).size < 5000) {
     const alternativePath = path.join(__dirname, 'data-backup.json');
@@ -76,25 +78,29 @@ async function main() {
   const ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || 'info@ubwengelab.rw';
   const ADMIN_PASSWORD = process.env.SUPER_ADMIN_PASSWORD
     ? await bcrypt.hash(process.env.SUPER_ADMIN_PASSWORD, 10)
-    : await bcrypt.hash('Test@1234', 10);
+    : null;
 
-  console.log(`Ensuring Super Admin exists: ${ADMIN_EMAIL}...`);
-  await retryQuery(() => prisma.user.upsert({
-    where: { email: ADMIN_EMAIL },
-    update: {
-      role: 'SUPER_ADMIN',
-      isVerified: true,
-      isActive: true,
-    },
-    create: {
-      id: '00000000-0000-0000-0000-000000000001',
-      email: ADMIN_EMAIL,
-      password: ADMIN_PASSWORD,
-      role: 'SUPER_ADMIN',
-      isVerified: true,
-      isActive: true,
-    }
-  }));
+  if (ADMIN_PASSWORD) {
+    console.log(`Ensuring Super Admin exists: ${ADMIN_EMAIL}...`);
+    await retryQuery(() => prisma.user.upsert({
+      where: { email: ADMIN_EMAIL },
+      update: {
+        role: 'SUPER_ADMIN',
+        isVerified: true,
+        isActive: true,
+      },
+      create: {
+        id: '00000000-0000-0000-0000-000000000001',
+        email: ADMIN_EMAIL,
+        password: ADMIN_PASSWORD,
+        role: 'SUPER_ADMIN',
+        isVerified: true,
+        isActive: true,
+      }
+    }));
+  } else {
+    console.warn('SUPER_ADMIN_PASSWORD not set: super admin NOT created.');
+  }
 
   const rawData = fs.readFileSync(inputPath, 'utf-8');
   const backupData: Record<string, any[]> = JSON.parse(rawData);

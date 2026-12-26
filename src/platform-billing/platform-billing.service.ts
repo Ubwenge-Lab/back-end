@@ -1,3 +1,4 @@
+import { TrackJob } from '../system-admin/job-run';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
@@ -17,6 +18,7 @@ export class PlatformBillingService {
     schedule: { type: 'crontab', value: '0 0 1 * *' }
   })
   @Cron('0 0 1 * *', { name: 'platform-monthly-subscription' })
+  @TrackJob('platform-monthly-subscription')
   async runMonthlySubscriptionBilling(): Promise<void> {
     this.logger.log('Starting monthly platform subscription billing run');
 

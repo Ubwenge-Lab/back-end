@@ -9,6 +9,11 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
+import {
+  ListPage,
+  ListPageParams,
+  toListPage,
+} from '../common/utils/pagination';
 import { PharmaciesService } from '../pharmacies/pharmacies.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StaffService } from '../staff/staff.service';
@@ -18,6 +23,148 @@ import {
   SearchMedicationsDto,
   BulkCreateMedicationDto,
 } from './dto';
+
+export const SUGGEST_MIN_LEN = 2;
+export const SUGGEST_MAX_LEN = 60;
+export const SUGGEST_LIMIT = 8;
+const SUGGEST_CANDIDATES = 100;
+
+export interface MedicineSuggestion {
+  text: string;
+  kind: 'medicine' | 'registry';
+  medicationId?: string;
+}
+
+/** 0 = starts with q, 1 = a later word starts with q, 2 = contains q, -1 = no match. */
+function matchTier(text: string, q: string): number {
+  const t = text.toLowerCase();
+  const i = t.indexOf(q);
+  if (i < 0) return -1;
+  if (i === 0) return 0;
+  return /[\s\-/(,]/.test(t[i - 1]) ? 1 : 2;
+}
+
+/** Rank, dedupe case-insensitively (a stocked medicine wins over a registry entry), cap at 8. */
+export function rankSuggestions(
+  candidates: MedicineSuggestion[],
+  rawQuery: string,
+): MedicineSuggestion[] {
+  const q = rawQuery.trim().toLowerCase();
+  const best = new Map<string, { s: MedicineSuggestion; tier: number }>();
+  for (const c of candidates) {
+    const text = c.text?.trim();
+    if (!text) continue;
+    const tier = matchTier(text, q);
+    if (tier < 0) continue;
+    const key = text.toLowerCase();
+    const prev = best.get(key);
+    if (!prev || (prev.s.kind === 'registry' && c.kind === 'medicine')) {
+      // explicit allow-list copy: nothing but text/kind/medicationId can leave this function
+      const s: MedicineSuggestion = { text, kind: c.kind };
+      if (c.kind === 'medicine' && c.medicationId)
+        s.medicationId = c.medicationId;
+      best.set(key, { s, tier });
+    }
+  }
+  return [...best.values()]
+    .sort(
+      (a, b) =>
+        a.tier - b.tier ||
+        (a.s.kind === b.s.kind ? 0 : a.s.kind === 'medicine' ? -1 : 1) ||
+        a.s.text.length - b.s.text.length ||
+        a.s.text.localeCompare(b.s.text),
+    )
+    .slice(0, SUGGEST_LIMIT)
+    .map((x) => x.s);
+}
+
+const PUBLIC_PHARMACY_SELECT = {
+  id: true,
+  name: true,
+  address: true,
+  phone: true,
+  latitude: true,
+  longitude: true,
+} as const;
+
+const PUBLIC_BRANCH_SELECT = {
+  id: true,
+  name: true,
+  address: true,
+  latitude: true,
+  longitude: true,
+} as const;
+
+/** Fields any caller may see about a medication. Add here deliberately; never `include`. */
+const PUBLIC_MEDICATION_SELECT = {
+  id: true,
+  name: true,
+  chemicalName: true,
+  description: true,
+  category: true,
+  price: true,
+  quantity: true, // reduced to `inStock` for anonymous callers by toPublicMedication
+  requiresPrescription: true,
+  imageUrl: true,
+  pharmacyId: true,
+  branchId: true,
+  pharmacy: { select: PUBLIC_PHARMACY_SELECT },
+  branch: { select: PUBLIC_BRANCH_SELECT },
+} as const;
+
+/** Public fields plus the stock-management fields shown to the owning pharmacy side. */
+const MEDICATION_DETAIL_SELECT = {
+  ...PUBLIC_MEDICATION_SELECT,
+  manufacturer: true,
+  lowStockThreshold: true,
+  batchNumber: true,
+  expiryDate: true,
+  createdAt: true,
+  updatedAt: true,
+  pharmacy: { select: { ...PUBLIC_PHARMACY_SELECT, status: true } },
+  branch: { select: { ...PUBLIC_BRANCH_SELECT, isActive: true } },
+} as const;
+
+const MANAGING_ROLES = new Set([
+  'PHARMACY',
+  'BRANCH_MANAGER',
+  'PHARMACIST',
+  'CASHIER',
+]);
+
+/** Allow-list projection. `quantity` is only kept for signed-in callers. */
+export function toPublicMedication(m: any, signedIn: boolean) {
+  const out: Record<string, unknown> = {
+    id: m.id,
+    name: m.name,
+    chemicalName: m.chemicalName,
+    description: m.description,
+    category: m.category,
+    price: m.price,
+    requiresPrescription: m.requiresPrescription,
+    imageUrl: m.imageUrl,
+    inStock: m.quantity > 0,
+    pharmacyId: m.pharmacyId,
+    branchId: m.branchId,
+    pharmacy: m.pharmacy && {
+      id: m.pharmacy.id,
+      name: m.pharmacy.name,
+      address: m.pharmacy.address,
+      phone: m.pharmacy.phone,
+      latitude: m.pharmacy.latitude,
+      longitude: m.pharmacy.longitude,
+    },
+    branch: m.branch && {
+      id: m.branch.id,
+      name: m.branch.name,
+      address: m.branch.address,
+      latitude: m.branch.latitude,
+      longitude: m.branch.longitude,
+    },
+  };
+  if (signedIn) out.quantity = m.quantity;
+  return out;
+}
 
 @Injectable()
 export class MedicationsService {
@@ -202,6 +349,37 @@ export class MedicationsService {
     return this.findByPharmacy(pharmacyId);
   }
 
+  /**
+   * Opt-in paged variant of findByPharmacyUserId (same rows, same name order).
+   * The inventory screens and POS search load the whole list client-side, so the
+   * un-paged call keeps returning everything; paging only applies when a client
+   * passes limit/cursor.
+   */
+  async findByPharmacyUserIdPage(
+    userId: string,
+    page: ListPageParams,
+  ): Promise<ListPage<any>> {
+    const { pharmacyId, branchId } =
+      await this.resolvePharmacyAndBranch(userId);
+    const where = branchId ? { branchId } : { pharmacyId };
+    const [rows, total] = await Promise.all([
+      this.prisma.medication.findMany({
+        where,
+        include: branchId
+          ? {
+              pharmacy: { select: { name: true } },
+              branch: { select: { name: true, address: true } },
+            }
+          : { branch: { select: { name: true, address: true } } },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        take: page.take + 1,
+        ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+      }),
+      this.prisma.medication.count({ where }),
+    ]);
+    return toListPage(rows, page.take, total);
+  }
+
   // Get medications by branch
   async findByBranch(branchId: string) {
     return this.prisma.medication.findMany({
@@ -218,7 +396,7 @@ export class MedicationsService {
     });
   }
 
-  // Get medication by ID
+  // Get medication by ID (internal: full row, never return this over HTTP)
   async findById(id: string) {
     const medication = await this.prisma.medication.findUnique({
       where: { id },
@@ -342,8 +520,7 @@ export class MedicationsService {
     return { message: 'Medication deleted successfully' };
   }
 
-  // Search medications across all pharmacies
-  async search(dto: SearchMedicationsDto) {
+  private buildSearchWhere(dto: SearchMedicationsDto) {
     const where: any = {};
 
     // Filter by specific pharmacy if provided
@@ -386,6 +563,13 @@ export class MedicationsService {
       gt: 0,
     };
 
+    return where;
+  }
+
+  // Internal search (full rows; used by prescription matching). NOT for HTTP responses.
+  async search(dto: SearchMedicationsDto) {
+    const where = this.buildSearchWhere(dto);
+
     const medications = await this.prisma.medication.findMany({
       where,
       include: {
@@ -414,6 +598,65 @@ export class MedicationsService {
     });
 
     return medications;
+  }
+
+  /**
+   * HTTP search (works without login). Explicit allow-list: no batch/expiry/supplier or
+   * registry data. Anonymous callers get `inStock` only; any signed-in caller also gets the
+   * exact `quantity` (the signed-in web app shows it and disables add-to-cart at 0).
+   */
+  async searchPublic(
+    dto: SearchMedicationsDto,
+    viewer?: { sub?: string } | null,
+  ) {
+    const where = this.buildSearchWhere(dto);
+    const rows = await this.prisma.medication.findMany({
+      where,
+      select: PUBLIC_MEDICATION_SELECT,
+      orderBy: { name: 'asc' },
+      take: dto.limit || 100,
+    });
+    return rows.map((m) => toPublicMedication(m, !!viewer?.sub));
+  }
+
+  /**
+   * HTTP detail by id. Anonymous / other callers: public view of an approved pharmacy's active
+   * branch stock. The owning pharmacy, its branch manager/staff and super admins also get the
+   * stock-management fields (quantity, threshold, batch, expiry) the inventory edit page needs.
+   */
+  async findDetailForViewer(
+    id: string,
+    viewer?: { sub?: string; role?: string } | null,
+  ) {
+    const row = await this.prisma.medication.findUnique({
+      where: { id },
+      select: MEDICATION_DETAIL_SELECT,
+    });
+    if (!row) throw new NotFoundException('Medication not found');
+
+    if (await this.canManage(row, viewer)) {
+      return row;
+    }
+    if (row.pharmacy?.status !== 'APPROVED' || row.branch?.isActive === false) {
+      throw new NotFoundException('Medication not found');
+    }
+    return toPublicMedication(row, !!viewer?.sub);
+  }
+
+  private async canManage(
+    row: { pharmacyId: string | null; branchId: string },
+    viewer?: { sub?: string; role?: string } | null,
+  ): Promise<boolean> {
+    if (!viewer?.sub) return false;
+    if (viewer.role === 'SUPER_ADMIN') return true;
+    if (!MANAGING_ROLES.has(String(viewer.role))) return false;
+    try {
+      const ctx = await this.resolvePharmacyAndBranch(viewer.sub);
+      if (row.pharmacyId !== ctx.pharmacyId) return false;
+      return !ctx.isStaffOrManager || row.branchId === ctx.branchId;
+    } catch {
+      return false;
+    }
   }
 
   // Get low stock medications for a pharmacy
@@ -527,6 +770,7 @@ export class MedicationsService {
       try {
         await this.notificationsService.create({
           pharmacyId: medication.pharmacy.id,
+          branchId: medication.branchId,
           type: 'LOW_STOCK',
           title: 'Low Stock Alert',
           message: `Warning: ${medication.name}${medication.chemicalName ? ` (${medication.chemicalName})` : ''} is running low. Only ${updated.quantity} left in ${medication.branch.name}.`,
@@ -541,6 +785,7 @@ export class MedicationsService {
       try {
         await this.notificationsService.create({
           pharmacyId: medication.pharmacy.id,
+          branchId: medication.branchId,
           type: 'LOW_STOCK',
           title: 'Out of Stock Alert',
           message: `${medication.name}${medication.chemicalName ? ` (${medication.chemicalName})` : ''} is now OUT OF STOCK in ${medication.branch.name}. Please restock immediately.`,
@@ -551,6 +796,60 @@ export class MedicationsService {
     }
 
     return updated;
+  }
+
+  /**
+   * Autocomplete for the medicine search box. Public: returns ONLY { text, kind, medicationId? }
+   * (no prices, stock counts, pharmacies). Matching is Prisma `contains` (parameterised; Prisma
+   * escapes LIKE wildcards), case-insensitive. Ranking: prefix, then word-prefix, then contains.
+   */
+  async suggest(
+    rawQuery: unknown,
+  ): Promise<{ suggestions: MedicineSuggestion[] }> {
+    const q = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+    if (q.length < SUGGEST_MIN_LEN || q.length > SUGGEST_MAX_LEN) {
+      return { suggestions: [] };
+    }
+
+    const [stocked, registry] = await Promise.all([
+      this.prisma.medication.findMany({
+        where: {
+          quantity: { gt: 0 },
+          pharmacy: { status: 'APPROVED' },
+          branch: { isActive: true },
+          OR: [
+            { name: { contains: q, mode: 'insensitive' } },
+            { chemicalName: { contains: q, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true, name: true, chemicalName: true },
+        orderBy: { name: 'asc' },
+        take: SUGGEST_CANDIDATES,
+      }),
+      this.prisma.medicationRegistry.findMany({
+        where: { genericName: { contains: q, mode: 'insensitive' } },
+        select: { genericName: true },
+        orderBy: { genericName: 'asc' },
+        take: SUGGEST_CANDIDATES,
+      }),
+    ]);
+
+    const candidates: MedicineSuggestion[] = [];
+    for (const m of stocked) {
+      if (m.name)
+        candidates.push({ text: m.name, kind: 'medicine', medicationId: m.id });
+      if (m.chemicalName)
+        candidates.push({
+          text: m.chemicalName,
+          kind: 'medicine',
+          medicationId: m.id,
+        });
+    }
+    for (const r of registry) {
+      if (r.genericName)
+        candidates.push({ text: r.genericName, kind: 'registry' });
+    }
+    return { suggestions: rankSuggestions(candidates, q) };
   }
 
   // Search official FDA registry
@@ -618,7 +917,14 @@ export class MedicationsService {
             OR: [
               { name: { equals: item.name, mode: 'insensitive' } },
               ...(item.chemicalName
-                ? [{ chemicalName: { equals: item.chemicalName, mode: Prisma.QueryMode.insensitive } }]
+                ? [
+                    {
+                      chemicalName: {
+                        equals: item.chemicalName,
+                        mode: Prisma.QueryMode.insensitive,
+                      },
+                    },
+                  ]
                 : []),
             ],
           },
@@ -633,10 +939,13 @@ export class MedicationsService {
               category: item.category ?? existing.category,
               chemicalName: item.chemicalName ?? existing.chemicalName,
               description: item.description ?? existing.description,
-              lowStockThreshold: item.lowStockThreshold ?? existing.lowStockThreshold,
+              lowStockThreshold:
+                item.lowStockThreshold ?? existing.lowStockThreshold,
               manufacturer: item.manufacturer ?? existing.manufacturer,
               batchNumber: item.batchNumber ?? existing.batchNumber,
-              expiryDate: item.expiryDate ? new Date(item.expiryDate) : existing.expiryDate,
+              expiryDate: item.expiryDate
+                ? new Date(item.expiryDate)
+                : existing.expiryDate,
             },
           });
           updated.push(item.name);

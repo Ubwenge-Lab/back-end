@@ -3,6 +3,8 @@
 import {
   IsString,
   IsArray,
+  ArrayMinSize,
+  ArrayMaxSize,
   IsNumber,
   IsEnum,
   IsOptional,
@@ -27,6 +29,8 @@ export class PosSaleItemDto {
 export class CreatePosSaleDto {
   @ApiProperty({ type: [PosSaleItemDto] })
   @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => PosSaleItemDto)
   items: PosSaleItemDto[];

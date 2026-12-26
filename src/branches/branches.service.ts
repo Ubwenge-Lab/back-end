@@ -4,7 +4,10 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  Logger,
+  Optional,
 } from '@nestjs/common';
+import { VerificationService } from '../verification/verification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../notifications/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -17,11 +20,14 @@ import * as crypto from 'crypto';
 
 @Injectable()
 export class BranchesService {
+  private readonly logger = new Logger(BranchesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     private readonly notificationsService: NotificationsService,
     private readonly configService: ConfigService,
+    @Optional() private readonly verification?: VerificationService,
   ) {}
 
   async createBranch(hqUserId: string, dto: CreateBranchDto) {
@@ -319,6 +325,13 @@ export class BranchesService {
       }
       await tx.branch.delete({ where: { id: branchId } });
     });
+
+    // Remove the branch's verification documents (rows and stored objects); never fails the delete.
+    try {
+      await this.verification?.deleteAllForSubject('BRANCH', branchId);
+    } catch (e) {
+      this.logger.warn(`Verification document cleanup failed for a deleted branch: ${(e as Error).name}`);
+    }
 
     return { message: 'Branch deleted successfully' };
   }

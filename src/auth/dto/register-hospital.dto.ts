@@ -6,7 +6,7 @@ import {
   IsOptional,
   IsDateString,
 } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class RegisterHospitalDto {
   @ApiProperty()
@@ -58,17 +58,29 @@ export class RegisterHospitalDto {
   @IsOptional()
   dateOfIncorporation?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'DEPRECATED. Optional. Stored as the RDB_CERTIFICATE document when it is a PDF/JPEG/PNG/WebP (data URL or base64, max 5 MB) and document storage is configured. Prefer uploading the document after sign-up via the `verification.uploadPath` in the response.',
+  })
   @IsString()
   @IsOptional()
   rdbCertificate?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'DEPRECATED. Optional. Stored as the SECTOR_LICENCE document (MOH facility licence). Prefer the verification upload endpoints.',
+  })
   @IsString()
   @IsOptional()
   hospitalLicense?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'DEPRECATED. Optional. Stored as the RDB_FULL_REGISTRATION document. Prefer the verification upload endpoints.',
+  })
   @IsString()
   @IsOptional()
   businessRegistration?: string;

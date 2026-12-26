@@ -1,0 +1,13 @@
+# Extends the default gitleaks rules; no rule is disabled.
+title = "evuze back-end gitleaks config"
+
+[extend]
+useDefault = true
+
+# Test fixtures only: made-up constants in unit tests, not credentials.
+[allowlist]
+description = "made-up fixture values in unit tests (idempotency keys, env-validation sample secrets)"
+paths = [
+  '''src/(scans|orders|appointments)/[a-z]+\.idempotency\.spec\.ts''',
+  '''src/config/env\.validation\.spec\.ts''',
+]

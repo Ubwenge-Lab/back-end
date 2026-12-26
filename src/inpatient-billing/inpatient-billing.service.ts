@@ -1,3 +1,4 @@
+import { TrackJob } from '../system-admin/job-run';
 import {
   ConflictException,
   ForbiddenException,
@@ -6,7 +7,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { AdmissionStatus, HospitalBillingStatus } from '@prisma/client';
+import { AdmissionStatus, HospitalBillingStatus, Prisma } from '@prisma/client';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { APP_EVENTS } from '../common/constants/events.constant';
+import { insuredInvoiceFields } from '../common/utils/insurance-coverage.util';
+import { refreshPendingClaimAmount } from '../claims/claim-amount.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { LogSupplyDto } from './dto/log-supply.dto';
 
@@ -14,7 +19,49 @@ import { LogSupplyDto } from './dto/log-supply.dto';
 export class InpatientBillingService {
   private readonly logger = new Logger(InpatientBillingService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly eventEmitter: EventEmitter2,
+  ) {}
+
+  /** New admission invoice, flagged insurance-covered when the patient is insured. */
+  private async createAdmissionInvoice(
+    tx: Prisma.TransactionClient,
+    admission: { id: string; patientId: string; hospitalId: string },
+  ) {
+    const patient = await tx.patient.findUnique({
+      where: { id: admission.patientId },
+      select: { insuranceProvider: true, insuranceCoverage: true },
+    });
+    return tx.hospitalInvoice.create({
+      data: {
+        admissionId: admission.id,
+        patientId: admission.patientId,
+        hospitalId: admission.hospitalId,
+        totalAmount: 0,
+        ...insuredInvoiceFields(patient ?? {}),
+      },
+    });
+  }
+
+  /**
+   * After the invoice is committed: let the claims listener open the insurance
+   * claim (insured only; idempotent per invoice). A claim failure must never
+   * fail the charge that was already recorded.
+   */
+  private async dispatchInsuranceClaim(invoiceId: string) {
+    try {
+      await this.eventEmitter.emitAsync(APP_EVENTS.INVOICE_CREATED, {
+        invoiceId,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to dispatch insurance claim for invoice ${invoiceId}: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+    }
+  }
 
   private async resolveHospitalId(userId: string, role: string) {
     if (role === 'DOCTOR') {
@@ -63,7 +110,8 @@ export class InpatientBillingService {
     }).format(new Date());
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { name: 'inpatient-daily-ward-charges' })
+  @TrackJob('inpatient-daily-ward-charges')
   async handleDailyWardCharges() {
     this.logger.log('Running daily ward charge aggregation...');
 
@@ -73,6 +121,7 @@ export class InpatientBillingService {
     });
 
     for (const candidate of activeAdmissions) {
+      let newInsuredInvoiceId: string | null = null;
       try {
         const charged = await this.prisma.$transaction(async (tx) => {
           await tx.$queryRaw`
@@ -111,14 +160,10 @@ export class InpatientBillingService {
           const bedCharge = admission.bed.ward.baseBedCharge;
           const invoice =
             admission.hospitalInvoice ??
-            (await tx.hospitalInvoice.create({
-              data: {
-                admissionId: admission.id,
-                patientId: admission.patientId,
-                hospitalId: admission.hospitalId,
-                totalAmount: 0,
-              },
-            }));
+            (await this.createAdmissionInvoice(tx, admission));
+          if (!admission.hospitalInvoice && invoice.insuranceCovered) {
+            newInsuredInvoiceId = invoice.id;
+          }
 
           const description = `Daily Bed Charge ${this.getWardChargeServiceDate()} - ${admission.bed.ward.name} (${admission.bed.number})`;
           const existingCharge = await tx.hospitalInvoiceItem.findFirst({
@@ -147,9 +192,13 @@ export class InpatientBillingService {
             where: { id: invoice.id },
             data: { totalAmount: { increment: bedCharge } },
           });
+          await refreshPendingClaimAmount(tx, invoice.id);
           return true;
         });
 
+        if (newInsuredInvoiceId) {
+          await this.dispatchInsuranceClaim(newInsuredInvoiceId);
+        }
         if (charged) {
           this.logger.log(`Charged bed fee for admission: ${candidate.id}`);
         }
@@ -175,7 +224,8 @@ export class InpatientBillingService {
     const totalCost = Number(data.quantity) * Number(data.unitCost);
     const category = data.category ?? 'SUPPLIES';
 
-    return this.prisma.$transaction(async (tx) => {
+    let newInsuredInvoiceId: string | null = null;
+    const result = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
         SELECT id
         FROM inpatient_admissions
@@ -213,14 +263,10 @@ export class InpatientBillingService {
 
       const invoice =
         admission.hospitalInvoice ??
-        (await tx.hospitalInvoice.create({
-          data: {
-            admissionId: admission.id,
-            patientId: admission.patientId,
-            hospitalId: admission.hospitalId,
-            totalAmount: 0,
-          },
-        }));
+        (await this.createAdmissionInvoice(tx, admission));
+      if (!admission.hospitalInvoice && invoice.insuranceCovered) {
+        newInsuredInvoiceId = invoice.id;
+      }
 
       await tx.hospitalInvoiceItem.create({
         data: {
@@ -236,9 +282,15 @@ export class InpatientBillingService {
         where: { id: invoice.id },
         data: { totalAmount: { increment: totalCost } },
       });
+      await refreshPendingClaimAmount(tx, invoice.id);
 
       return { message: 'Supply consumption logged and invoice updated' };
     });
+
+    if (newInsuredInvoiceId) {
+      await this.dispatchInsuranceClaim(newInsuredInvoiceId);
+    }
+    return result;
   }
 
   async getCheckoutInvoice(admissionId: string, userId: string, role: string) {

@@ -1,6 +1,7 @@
 // backend/src/prescriptions/prescriptions.service.ts
 // GEMINI AI VERSION - Free prescription reading
 
+import { isPrescriptionIssuerOrHospitalStaff } from '../common/utils/caller-hospital.util';
 import {
   Injectable,
   NotFoundException,
@@ -15,6 +16,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MedicationsService } from '../medications/medications.service';
 import { HospitalsService } from '../hospitals/hospitals.service';
 import { CreatePrescriptionDto, UpdatePrescriptionStatusDto } from './dto';
+import { isPrescriptionExpired } from './prescription-validity';
 import { HospitalIssuePrescriptionDto } from './dto/hospital-issue-prescription.dto';
 import { StaffService } from '../staff/staff.service';
 import { OrdersService } from '../orders/orders.service';
@@ -23,13 +25,24 @@ import { StaffDirectUploadPrescriptionDto } from './dto/staff-direct-upload.dto'
 import * as bcrypt from 'bcrypt';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { APP_EVENTS } from '../common/constants/events.constant';
+import { insuredInvoiceFields } from '../common/utils/insurance-coverage.util';
+import { refreshPendingClaimAmount } from '../claims/claim-amount.util';
 import axios from 'axios';
 import {
+  AppointmentStatus,
   DispenseStatus,
   PrescriptionMedication,
   PrescriptionStatus,
 } from '@prisma/client';
 import * as crypto from 'crypto';
+import {
+  DEFAULT_LIST_LIMIT,
+  ListPage,
+  ListPageParams,
+  toListPage,
+} from '../common/utils/pagination';
 import * as QRCode from 'qrcode';
 import { TriangulationService } from '../triangulation/triangulation.service';
 import {
@@ -37,6 +50,7 @@ import {
   FulfillmentStatus,
 } from './dto/external-fulfillment-webhook.dto';
 import { PharmacyLocationDto } from '../pharmacies/dto/pharmacy_location.dto';
+import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
 
 interface ExtractedMedication {
   name: string;
@@ -48,6 +62,8 @@ interface ExtractedMedication {
   matchedPharmacyId?: string;
   available?: boolean;
 }
+
+import { materializeDocumentValue } from '../common/legacy-documents/document-ref';
 
 @Injectable()
 export class PrescriptionsService {
@@ -64,16 +80,19 @@ export class PrescriptionsService {
     private hospitalsService: HospitalsService,
     private triangulationService: TriangulationService,
     private ordersService: OrdersService,
+    private eventEmitter: EventEmitter2,
   ) {
-    // Initialize Google Gemini AI
+    // AI prescription reading is strictly opt-in: it needs both the explicit
+    // AI_PRESCRIPTION_READING=true flag and a GEMINI_API_KEY. When either is
+    // missing we stay silent (debug at most); uploads go to manual review.
+    const enabled =
+      this.configService.get<string>('AI_PRESCRIPTION_READING') === 'true';
     const apiKey = this.configService.get<string>('GEMINI_API_KEY');
-    if (apiKey) {
+    if (enabled && apiKey) {
       this.genAI = new GoogleGenerativeAI(apiKey);
-      console.log('✅ Gemini AI initialized for prescription reading');
+      this.logger.log('AI prescription reading enabled');
     } else {
-      console.warn(
-        '⚠️  GEMINI_API_KEY not set - AI prescription reading disabled',
-      );
+      this.logger.debug('AI prescription reading disabled');
     }
   }
 
@@ -97,11 +116,11 @@ export class PrescriptionsService {
 
     // Process prescription with AI (async - don't block response)
     if (this.genAI) {
-      this.processPrescriptionWithAI(prescription.id, dto.fileUrl).catch(
-        (error) => {
-          console.error('AI processing failed:', error);
-        },
-      );
+      materializeDocumentValue(dto.fileUrl, userId)
+        .then((v) => this.processPrescriptionWithAI(prescription.id, v as string))
+        .catch((error) => {
+          this.logger.error('AI processing failed', error);
+        });
     }
 
     return {
@@ -178,7 +197,7 @@ export class PrescriptionsService {
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unknown error';
-      console.error('AI processing error:', error);
+      this.logger.error('AI processing error', error);
       await this.prisma.prescription.update({
         where: { id: prescriptionId },
         data: {
@@ -242,24 +261,24 @@ Do not include any explanation, only the JSON array.`,
 
       // Parse Gemini's response
       const responseText = result.response.text();
-      console.log('Gemini response:', responseText);
+      this.logger.debug('Gemini response received');
 
       // Extract JSON from response
       const jsonMatch = responseText.match(/\[[\s\S]*\]/);
 
       if (!jsonMatch) {
-        console.error('No valid JSON found in Gemini response');
+        this.logger.warn('No valid JSON found in Gemini response');
         return [];
       }
 
       const medications: ExtractedMedication[] = JSON.parse(jsonMatch[0]);
-      console.log(
+      this.logger.debug(
         `Extracted ${medications.length} medications from prescription`,
       );
 
       return medications;
     } catch (error: unknown) {
-      console.error('Gemini AI extraction error:', error);
+      this.logger.error('Gemini AI extraction error', error);
       throw new Error('Failed to extract medications from prescription');
     }
   }
@@ -333,7 +352,7 @@ Do not include any explanation, only the JSON array.`,
       include: {
         matchedMedication: {
           include: {
-            pharmacy: true,
+            pharmacy: { select: PUBLIC_PHARMACY_SELECT },
           },
         },
       },
@@ -398,7 +417,7 @@ Do not include any explanation, only the JSON array.`,
             },
             include: {
               medication: true,
-              pharmacy: true,
+              pharmacy: { select: PUBLIC_PHARMACY_SELECT },
             },
           });
           cartItems.push(updatedItem);
@@ -413,7 +432,7 @@ Do not include any explanation, only the JSON array.`,
             },
             include: {
               medication: true,
-              pharmacy: true,
+              pharmacy: { select: PUBLIC_PHARMACY_SELECT },
             },
           });
           cartItems.push(cartItem);
@@ -431,6 +450,105 @@ Do not include any explanation, only the JSON array.`,
   // ========================================
   // EXISTING METHODS
   // ========================================
+
+  /**
+   * Read a prescription on behalf of an authenticated caller (GET /:id).
+   * The prescription carries PHI (patient name, phone, address, diagnosis), so
+   * access is limited to: the owning patient, the prescribing doctor, staff of
+   * the prescribing hospital, a pharmacy branch/pharmacy with a real link to it
+   * (counter upload, AI-matched stock, dispensing line or order), and
+   * super/system admins. Everyone else gets 403.
+   */
+  async findByIdForCaller(id: string, caller: { sub: string; role: string }) {
+    const prescription = await this.findById(id);
+    if (!(await this.canReadPrescription(prescription, caller))) {
+      throw new ForbiddenException(
+        'You do not have access to this prescription',
+      );
+    }
+    return prescription;
+  }
+
+  private async canReadPrescription(
+    prescription: {
+      id: string;
+      hospitalId: string | null;
+      doctorId: string | null;
+      patient?: { userId?: string | null } | null;
+    },
+    caller: { sub: string; role: string },
+  ): Promise<boolean> {
+    const userId = caller.sub;
+    if (caller.role === 'SUPER_ADMIN' || caller.role === 'SYSTEM_ADMIN') {
+      return true;
+    }
+    // Owning patient
+    if (
+      prescription.patient?.userId &&
+      prescription.patient.userId === userId
+    ) {
+      return true;
+    }
+    // Prescribing doctor, or any staff / admin of the prescribing hospital
+    if (prescription.doctorId) {
+      const doctor = await this.prisma.doctor.findFirst({
+        where: { userId, id: prescription.doctorId },
+        select: { id: true },
+      });
+      if (doctor) return true;
+    }
+    if (prescription.hospitalId) {
+      const hospitalId = await this.resolveCallerHospitalId(userId);
+      if (hospitalId && hospitalId === prescription.hospitalId) return true;
+    }
+    // Pharmacy side: resolve the caller's branch / pharmacy
+    const staff = await this.prisma.staff.findFirst({
+      where: { userId },
+      select: { branchId: true },
+    });
+    const managedBranch = staff
+      ? null
+      : await this.prisma.branch.findFirst({
+          where: { managerId: userId },
+          select: { id: true },
+        });
+    const branchId = staff?.branchId ?? managedBranch?.id ?? null;
+    const ownedPharmacy = await this.prisma.pharmacy.findFirst({
+      where: { userId },
+      select: { id: true },
+    });
+    let pharmacyId = ownedPharmacy?.id ?? null;
+    if (!pharmacyId && branchId) {
+      const branch = await this.prisma.branch.findUnique({
+        where: { id: branchId },
+        select: { pharmacyId: true },
+      });
+      pharmacyId = branch?.pharmacyId ?? null;
+    }
+    if (!branchId && !pharmacyId) return false;
+
+    const orConditions: any[] = [];
+    if (branchId) {
+      orConditions.push({ branchId });
+      orConditions.push({
+        prescriptionMedications: { some: { matchedMedication: { branchId } } },
+      });
+      orConditions.push({ order: { is: { branchId } } });
+    }
+    if (pharmacyId) {
+      orConditions.push({
+        prescriptionMedications: {
+          some: { OR: [{ pharmacyId }, { matchedMedication: { pharmacyId } }] },
+        },
+      });
+      orConditions.push({ order: { is: { pharmacyId } } });
+    }
+    const linked = await this.prisma.prescription.findFirst({
+      where: { id: prescription.id, OR: orConditions },
+      select: { id: true },
+    });
+    return !!linked;
+  }
 
   async findById(id: string) {
     const prescription = await this.prisma.prescription.findUnique({
@@ -467,7 +585,11 @@ Do not include any explanation, only the JSON array.`,
     });
   }
 
-  async findByBranch(userId: string, statusStr?: string) {
+  async findByBranch(
+    userId: string,
+    statusStr?: string,
+    page: ListPageParams = { take: DEFAULT_LIST_LIMIT },
+  ): Promise<ListPage<any>> {
     let branchId: string;
 
     try {
@@ -508,36 +630,84 @@ Do not include any explanation, only the JSON array.`,
       where.status = statusStr;
     }
 
-    return this.prisma.prescription.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        patient: {
-          select: { firstName: true, lastName: true, phone: true },
-        },
-        prescriptionMedications: {
-          where: {
-            matchedMedication: {
-              branchId: branchId,
-            },
+    const [fetched, total] = await Promise.all([
+      this.prisma.prescription.findMany({
+        where,
+        // id is a tiebreaker so cursor paging is stable for equal createdAt
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: page.take + 1,
+        ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+        include: {
+          // Review page needs to know whether a scan is attached and when it
+          // arrived; never expose objectKey/sha256/URLs here.
+          scans: {
+            where: { deletedAt: null },
+            select: { id: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
           },
-          include: {
-            matchedMedication: {
-              select: {
-                name: true,
-                price: true,
-                quantity: true,
-                imageUrl: true,
+          patient: {
+            select: { firstName: true, lastName: true, phone: true },
+          },
+          prescriptionMedications: {
+            where: {
+              matchedMedication: {
+                branchId: branchId,
+              },
+            },
+            include: {
+              matchedMedication: {
+                select: {
+                  name: true,
+                  price: true,
+                  quantity: true,
+                  imageUrl: true,
+                },
               },
             },
           },
         },
-      },
-    });
+      }),
+      this.prisma.prescription.count({ where }),
+    ]);
+    const paged = toListPage(fetched, page.take, total);
+    const rows = paged.items;
+
+    // Prescription has no branch relation: resolve names in one query.
+    const branchIds = [
+      ...new Set(rows.map((r) => r.branchId).filter((b): b is string => !!b)),
+    ];
+    const branches = branchIds.length
+      ? await this.prisma.branch.findMany({
+          where: { id: { in: branchIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const byId = new Map(branches.map((b) => [b.id, b]));
+    return {
+      ...paged,
+      items: rows.map((r) => ({
+        ...r,
+        branch: r.branchId ? (byId.get(r.branchId) ?? null) : null,
+      })),
+    };
   }
 
-  async updateStatus(id: string, dto: UpdatePrescriptionStatusDto) {
+  async updateStatus(
+    id: string,
+    dto: UpdatePrescriptionStatusDto,
+    caller?: { sub: string; role: string },
+  ) {
     const prescription = await this.findById(id);
+    // Same tenancy rule as reading it: only staff with a real link to this
+    // prescription (its branch, pharmacy, hospital) may change its status.
+    if (caller && !(await this.canReadPrescription(prescription, caller))) {
+      throw new ForbiddenException(
+        'You do not have access to this prescription',
+      );
+    }
+    if (dto.status === 'REJECTED' && !dto.rejectionReason?.trim()) {
+      throw new BadRequestException('A rejection reason is required');
+    }
 
     const updated = await this.prisma.prescription.update({
       where: { id },
@@ -948,11 +1118,8 @@ Do not include any explanation, only the JSON array.`,
       };
     }
 
-    // B. EXPIRED CHECK (30 Days Validity)
-    const daysDifference =
-      (new Date().getTime() - prescription.createdAt.getTime()) /
-      (1000 * 3600 * 24);
-    if (daysDifference > 30) {
+    // B. EXPIRED CHECK: same validity window as ordering (PRESCRIPTION_VALIDITY_DAYS, default 7).
+    if (isPrescriptionExpired(prescription.createdAt)) {
       return {
         status: 'EXPIRED',
         prescriptionDetails: details,
@@ -967,15 +1134,20 @@ Do not include any explanation, only the JSON array.`,
       };
     }
 
-    // D. VALID: Decrement refillsRemaining by 1
-    const updated = await this.prisma.prescription.update({
-      where: { id: prescriptionId },
-      data: {
-        refillsRemaining: {
-          decrement: 1,
-        },
-      },
+    // D. VALID: consume one refill with a conditional, atomic update so that
+    // concurrent scans cannot all observe a positive count and drive
+    // refillsRemaining below zero. Exactly one caller gets count === 1.
+    const consumed = await this.prisma.prescription.updateMany({
+      where: { id: prescription.id, refillsRemaining: { gt: 0 } },
+      data: { refillsRemaining: { decrement: 1 } },
     });
+    if (consumed.count !== 1) {
+      return {
+        status: 'FILLED',
+        prescriptionDetails: { ...details, refillsRemaining: 0 },
+      };
+    }
+    const updated = { refillsRemaining: prescription.refillsRemaining - 1 };
 
     return {
       status: 'VALID',
@@ -994,7 +1166,8 @@ Do not include any explanation, only the JSON array.`,
     doctorUserId: string,
     dto: HospitalIssuePrescriptionDto,
   ) {
-    return this.prisma.$transaction(
+    let newInsuredInvoiceId: string | null = null;
+    const result = await this.prisma.$transaction(
       async (tx) => {
         // Resolve doctor
         const doctor = await tx.doctor.findUnique({
@@ -1006,17 +1179,48 @@ Do not include any explanation, only the JSON array.`,
           );
         }
 
-        // Validate appointment
-        const appointment = await tx.appointment.findUnique({
-          where: { id: dto.appointmentId },
+        // Daybreak C1: the encounter is the only source of identity. Load the
+        // appointment through a caller-scoped query so a doctor can only act on
+        // their own encounters, then derive patient and hospital from it.
+        const appointment = await tx.appointment.findFirst({
+          where: { id: dto.appointmentId, doctorId: doctor.id },
         });
         if (!appointment) {
-          throw new NotFoundException('Target encounter record not found');
+          // 403 (not 404) for out-of-scope IDs; never confirm another
+          // tenant's encounter exists.
+          throw new ForbiddenException(
+            'You are not authorized to prescribe for this encounter',
+          );
         }
+        if (appointment.hospitalId !== doctor.hospitalId) {
+          throw new ForbiddenException(
+            'Encounter does not belong to your hospital',
+          );
+        }
+        if (
+          appointment.status === AppointmentStatus.CANCELLED ||
+          appointment.status === AppointmentStatus.NO_SHOW
+        ) {
+          throw new ForbiddenException(
+            `Cannot prescribe for a ${appointment.status} encounter`,
+          );
+        }
+        // patientId/hospitalId in the body are deprecated; if sent they must
+        // agree with the encounter, they are never used as identity.
+        if (
+          (dto.patientId && dto.patientId !== appointment.patientId) ||
+          (dto.hospitalId && dto.hospitalId !== appointment.hospitalId)
+        ) {
+          throw new ForbiddenException(
+            'Patient or hospital does not match the encounter',
+          );
+        }
+        const patientId = appointment.patientId;
+        const hospitalId = appointment.hospitalId;
 
         // Load hospital for coordinates (needed for pharmacy fallback)
         const hospital = await tx.hospital.findUnique({
-          where: { id: dto.hospitalId },
+          where: { id: hospitalId },
         });
         if (!hospital) {
           throw new NotFoundException('Hospital not found');
@@ -1038,7 +1242,7 @@ Do not include any explanation, only the JSON array.`,
         const date = new Date();
         const verificationHash = this.generatePrescriptionHash(
           doctor.licenseNumber,
-          dto.patientId,
+          patientId,
           dto.medications,
           date,
         );
@@ -1052,11 +1256,14 @@ Do not include any explanation, only the JSON array.`,
         const prescription = await tx.prescription.create({
           data: {
             id: prescriptionId,
-            patientId: dto.patientId,
+            patientId: patientId,
             doctorId: doctor.id,
-            hospitalId: dto.hospitalId,
+            hospitalId: hospitalId,
             appointmentId: dto.appointmentId,
-            diagnosis: appointment.diagnosisSummary || 'Clinical Consultation',
+            diagnosis:
+              dto.diagnosis?.trim() ||
+              appointment.diagnosisSummary ||
+              'Clinical Consultation',
             status: 'APPROVED',
             verificationHash,
             qrCodeUrl,
@@ -1071,14 +1278,22 @@ Do not include any explanation, only the JSON array.`,
           where: { appointmentId: dto.appointmentId },
         });
         if (!invoice) {
+          const insuredPatient = await tx.patient.findUnique({
+            where: { id: patientId },
+            select: { insuranceProvider: true, insuranceCoverage: true },
+          });
           invoice = await tx.hospitalInvoice.create({
             data: {
               appointmentId: dto.appointmentId,
-              patientId: dto.patientId,
-              hospitalId: dto.hospitalId,
+              patientId: patientId,
+              hospitalId: hospitalId,
               totalAmount: 0,
+              ...insuredInvoiceFields(insuredPatient ?? {}),
             },
           });
+          if (invoice.insuranceCovered) {
+            newInsuredInvoiceId = invoice.id;
+          }
         }
 
         const prescriptionMeds: PrescriptionMedication[] = [];
@@ -1087,7 +1302,7 @@ Do not include any explanation, only the JSON array.`,
         // Load hospital inventory once and keep the in-memory quantity aligned
         // with atomic decrements performed during this transaction.
         const stockItems = await tx.hospitalDrugStock.findMany({
-          where: { hospitalId: dto.hospitalId },
+          where: { hospitalId: hospitalId },
           include: { drug: true },
         });
         let nearbyLocations: PharmacyLocationDto[] | undefined;
@@ -1107,7 +1322,7 @@ Do not include any explanation, only the JSON array.`,
               where: {
                 drugId_hospitalId: {
                   drugId: matchedStock.drugId,
-                  hospitalId: dto.hospitalId,
+                  hospitalId: hospitalId,
                 },
                 quantity: { gte: qty }, // Atomic guard
               },
@@ -1122,6 +1337,7 @@ Do not include any explanation, only the JSON array.`,
                 dosage: med.dosage,
                 frequency: med.frequency,
                 duration: med.duration,
+                instructions: med.instructions ?? null,
                 quantity: qty,
                 isHospitalMed: true,
                 hospitalDrugStockDrugId: matchedStock.drugId,
@@ -1182,6 +1398,7 @@ Do not include any explanation, only the JSON array.`,
                 dosage: med.dosage,
                 frequency: med.frequency,
                 duration: med.duration,
+                instructions: med.instructions ?? null,
                 quantity: qty,
                 isHospitalMed: false,
                 pharmacyId: assignedPharmacyId,
@@ -1225,6 +1442,8 @@ Do not include any explanation, only the JSON array.`,
               },
             },
           });
+          // An existing insured invoice grew: keep its open claim in step.
+          await refreshPendingClaimAmount(tx, invoice.id);
         }
 
         return {
@@ -1243,13 +1462,52 @@ Do not include any explanation, only the JSON array.`,
       },
       { timeout: 20000 },
     );
+
+    // The encounter invoice was created here for an insured patient and is
+    // committed: let the claims listener open the claim (idempotent per
+    // invoice). A claim failure must never fail the prescription.
+    if (newInsuredInvoiceId) {
+      try {
+        await this.eventEmitter.emitAsync(APP_EVENTS.INVOICE_CREATED, {
+          invoiceId: newInsuredInvoiceId,
+        });
+      } catch (error) {
+        this.logger.error(
+          `Failed to dispatch insurance claim for invoice ${newInsuredInvoiceId}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+
+    // Tell the patient (after commit; create() never throws). Generic text on
+    // purpose: no medicine names, no diagnosis, no doctor or hospital name.
+    try {
+      await this.notificationsService.create({
+        patientId: result.prescription.patientId,
+        prescriptionId: result.prescription.id,
+        type: 'PRESCRIPTION_READY',
+        title: 'New prescription',
+        message: 'Your doctor sent you a prescription.',
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to notify patient of prescription ${result.prescription.id}: ${
+          error instanceof Error ? error.name : 'unknown error'
+        }`,
+      );
+    }
+    return result;
   }
 
   // ========================================
   // EXTERNAL PHARMACY DISPATCH
   // ========================================
 
-  async dispatchExternal(prescriptionId: string) {
+  async dispatchExternal(
+    prescriptionId: string,
+    caller?: { sub: string; role: string },
+  ) {
     const prescription = await this.prisma.prescription.findUnique({
       where: { id: prescriptionId },
       include: {
@@ -1261,6 +1519,22 @@ Do not include any explanation, only the JSON array.`,
 
     if (!prescription) {
       throw new NotFoundException('Prescription not found');
+    }
+
+    // Only the issuing doctor, or staff/admin of the issuing hospital, may dispatch
+    // a prescription: dispatching creates real orders in the patient's name.
+    if (
+      caller &&
+      caller.role !== 'SUPER_ADMIN' &&
+      !(await isPrescriptionIssuerOrHospitalStaff(
+        this.prisma as any,
+        prescription,
+        caller.sub,
+      ))
+    ) {
+      throw new ForbiddenException(
+        'You are not allowed to dispatch this prescription',
+      );
     }
 
     if (prescription.dispatchedAt) {
@@ -1413,11 +1687,39 @@ Do not include any explanation, only the JSON array.`,
   // PATIENT PRESCRIPTIONS BY MRN
   // ========================================
 
-  async findByPatientMrn(mrn: string, hospitalId: string) {
+  async findByPatientMrn(
+    mrn: string,
+    hospitalId: string,
+    caller?: { sub: string; role: string },
+  ) {
+    if (!caller) throw new ForbiddenException('Access denied');
     const registration =
       await this.prisma.hospitalPatientRegistration.findUnique({
         where: { hospitalId_mrn: { hospitalId, mrn } },
       });
+
+    // Tenant check: hospitalId and mrn come from the client. Patients may only
+    // read their own record; staff only their own hospital's. Out-of-scope is
+    // indistinguishable from missing (same 404).
+    let allowed =
+      caller.role === 'SUPER_ADMIN' || caller.role === 'SYSTEM_ADMIN';
+    if (!allowed && registration) {
+      if (caller.role === 'PATIENT') {
+        const patient = await this.prisma.patient.findUnique({
+          where: { id: registration.patientId },
+          select: { userId: true },
+        });
+        allowed = patient?.userId === caller.sub;
+      } else {
+        allowed =
+          (await this.resolveCallerHospitalId(caller.sub)) === hospitalId;
+      }
+    }
+    if (registration && !allowed) {
+      throw new NotFoundException(
+        `No patient found with MRN ${mrn} at this hospital`,
+      );
+    }
 
     if (!registration) {
       throw new NotFoundException(
@@ -1450,6 +1752,83 @@ Do not include any explanation, only the JSON array.`,
     });
 
     return prescriptions;
+  }
+
+  // ========================================
+  // PATIENT PRESCRIPTIONS BY PATIENT UUID (E-2)
+  // ========================================
+
+  /**
+   * Resolve the caller's hospital from server-side records (doctor, staff or
+   * hospital owner) -- never from client input.
+   */
+  private async resolveCallerHospitalId(
+    userId: string,
+  ): Promise<string | null> {
+    const doctor = await this.prisma.doctor.findFirst({
+      where: { userId },
+      select: { hospitalId: true },
+    });
+    if (doctor?.hospitalId) return doctor.hospitalId;
+    const staff = await this.prisma.hospitalStaff.findFirst({
+      where: { userId },
+      select: { hospitalId: true },
+    });
+    if (staff?.hospitalId) return staff.hospitalId;
+    const hospital = await this.prisma.hospital.findFirst({
+      where: { userId },
+      select: { id: true },
+    });
+    return hospital?.id ?? null;
+  }
+
+  async findByPatientId(patientId: string, callerUserId: string) {
+    // Out-of-scope and missing are deliberately indistinguishable (404).
+    const notFound = () =>
+      new NotFoundException(`Patient ${patientId} not found`);
+
+    const hospitalId = await this.resolveCallerHospitalId(callerUserId);
+    if (!hospitalId) throw notFound();
+
+    const [registration, appointment, admission] = await Promise.all([
+      this.prisma.hospitalPatientRegistration.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.appointment.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+      this.prisma.inpatientAdmission.findFirst({
+        where: { patientId, hospitalId },
+        select: { id: true },
+      }),
+    ]);
+    if (!registration && !appointment && !admission) throw notFound();
+
+    return this.prisma.prescription.findMany({
+      where: { patientId, hospitalId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        prescriptionMedications: {
+          select: {
+            id: true,
+            medicationName: true,
+            dosage: true,
+            frequency: true,
+            duration: true,
+            quantity: true,
+            isHospitalMed: true,
+            pharmacyId: true,
+            fulfilledAt: true,
+            dispenseStatus: true,
+          },
+        },
+        doctor: {
+          select: { firstName: true, lastName: true, specialization: true },
+        },
+      },
+    });
   }
 
   /**
@@ -1589,14 +1968,14 @@ Do not include any explanation, only the JSON array.`,
 
     // Trigger AI processing if enabled (same path as patient upload)
     if (this.genAI) {
-      this.processPrescriptionWithAI(prescription.id, dto.fileUrl).catch(
-        (err) => {
+      materializeDocumentValue(dto.fileUrl, staffUserId)
+        .then((v) => this.processPrescriptionWithAI(prescription.id, v as string))
+        .catch((err) => {
           console.error(
             'AI processing failed for staff-uploaded prescription:',
             err,
           );
-        },
-      );
+        });
     }
 
     return {
@@ -1692,12 +2071,22 @@ Do not include any explanation, only the JSON array.`,
       );
     }
 
-    // Persist the confirmed (corrected) transcription
-    await this.prisma.$transaction([
-      this.prisma.prescriptionMedication.deleteMany({
+    // Persist the confirmed (corrected) transcription. Once an order exists
+    // for this prescription its typed lines are what the order was priced and
+    // checked against, so they must not be replaced or re-approved: the check
+    // and the replacement share one transaction.
+    await this.prisma.$transaction(async (tx) => {
+      const existingOrder = await tx.order.findFirst({
         where: { prescriptionId },
-      }),
-      this.prisma.prescriptionMedication.createMany({
+        select: { id: true },
+      });
+      if (existingOrder) {
+        throw new ConflictException(
+          'This prescription already has an order; its items can no longer be changed',
+        );
+      }
+      await tx.prescriptionMedication.deleteMany({ where: { prescriptionId } });
+      await tx.prescriptionMedication.createMany({
         data: dto.items.map((item) => ({
           prescriptionId,
           medicationName: item.name,
@@ -1708,8 +2097,8 @@ Do not include any explanation, only the JSON array.`,
           matchedMedicationId: item.medicationId,
           available: Boolean(item.medicationId),
         })),
-      }),
-    ]);
+      });
+    });
 
     const updated = await this.prisma.prescription.update({
       where: { id: prescriptionId },

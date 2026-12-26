@@ -1,3 +1,4 @@
+import { PrincipalValidator } from './principal-validator.service';
 import { generateMRN } from '../utils/hospital';
 import {
   Injectable,
@@ -6,8 +7,10 @@ import {
   BadRequestException,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Role } from '../common/constants/role.enum';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
@@ -17,6 +20,11 @@ import { PharmaciesService } from '../pharmacies/pharmacies.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
 import * as Sentry from '@sentry/nestjs';
+import {
+  PreparedLegacy,
+  SignupDocumentsService,
+  verificationNextStep,
+} from '../verification/signup-documents.service';
 import {
   LoginDto,
   RegisterPatientDto,
@@ -32,13 +40,31 @@ import {
   OnboardHospitalStaffDto,
   ActivateHospitalStaffDto,
 } from './dto';
-import { randomInt, randomBytes } from 'crypto';
+import { createHash, randomInt, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
+import { obsMetrics } from '../observability/metrics';
 
 // Small helper so `catch (error)` blocks can safely read a message off an
 // `unknown`-typed error without every call site needing its own type guard.
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** Devices a single account can stay signed in on at once; the least recently used is dropped. */
+const MAX_SESSIONS_PER_USER = 10;
+
+/**
+ * Refresh tokens are long and random, so a plain SHA-256 of the WHOLE token is the right
+ * fingerprint. (bcrypt only reads the first 72 bytes, which for a JWT is the shared header
+ * and the start of the payload, so it cannot tell two tokens of one user apart.)
+ */
+const hashRefreshToken = (token: string) => createHash('sha256').update(token).digest('hex');
+const safeEqualHex = (a: string, b: string) => {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+import { materializeDocumentValue } from '../common/legacy-documents/document-ref';
 
 @Injectable()
 export class AuthService {
@@ -53,7 +79,17 @@ export class AuthService {
     private pharmaciesService: PharmaciesService,
     private notificationsService: NotificationsService,
     private auditService: AuditService,
+    private principalValidator: PrincipalValidator,
+    @Optional() private signupDocs?: SignupDocumentsService,
   ) { }
+
+  /** Splits legacy base64 document fields; without the verification module they pass through unchanged. */
+  private prepareLegacy(inputs: Array<{ field: any; value?: string | null }>): PreparedLegacy {
+    if (this.signupDocs) return this.signupDocs.prepare(inputs);
+    const columns: any = {};
+    for (const i of inputs) if (typeof i.value === 'string' && i.value) columns[i.field] = i.value;
+    return { columns, files: [] };
+  }
 
   // ========================================
   // LOGIN (For ALL users including SUPER_ADMIN)
@@ -62,10 +98,12 @@ export class AuthService {
   async login(dto: LoginDto) {
     const user = await this.usersService.findByEmail(dto.email);
     if (!user) {
+      obsMetrics.loginFailure('invalid_credentials');
       throw new UnauthorizedException('Invalid credentials');
     }
 
     if (user.isActive === false) {
+      obsMetrics.loginFailure('inactive');
       throw new UnauthorizedException(
         'Your account has been deactivated. Please contact support.',
       );
@@ -73,6 +111,7 @@ export class AuthService {
 
     const isPasswordValid = await bcrypt.compare(dto.password, user.password);
     if (!isPasswordValid) {
+      obsMetrics.loginFailure('invalid_credentials');
       void this.auditService.log({
         actorEmail: dto.email,
         targetType: 'User',
@@ -96,10 +135,12 @@ export class AuthService {
     }
 
     if (user.role === 'SUPER_ADMIN') {
-      const isDefaultPassword = await bcrypt.compare(
-        process.env.SUPER_ADMIN_PASSWORD || 'SuperAdminPower@2025',
-        user.password,
-      );
+      // The bootstrap password is whatever SUPER_ADMIN_PASSWORD was provisioned with
+      // (there is no built-in default). While the account still uses it, ask for a change.
+      const bootstrapPassword = process.env.SUPER_ADMIN_PASSWORD;
+      const isDefaultPassword = bootstrapPassword
+        ? await bcrypt.compare(bootstrapPassword, user.password)
+        : false;
 
       // Example of custom performance tracing replacing Sentry.metrics
       const tokens = await Sentry.startSpan({ name: "Generate Auth Tokens" }, async () => {
@@ -120,6 +161,8 @@ export class AuthService {
           id: user.id,
           email: user.email,
           role: user.role,
+          firstName: user.firstName,
+          lastName: user.lastName,
           isVerified: user.isVerified,
           requiresPasswordChange: isDefaultPassword,
         },
@@ -157,6 +200,8 @@ export class AuthService {
           id: user.id,
           email: user.email,
           role: user.role,
+          firstName: user.firstName,
+          lastName: user.lastName,
           isVerified: user.isVerified,
           profile: pharmacy,
           pharmacyStatus: pharmacy.status,
@@ -195,6 +240,8 @@ export class AuthService {
           id: user.id,
           email: user.email,
           role: user.role,
+          firstName: user.firstName,
+          lastName: user.lastName,
           isVerified: user.isVerified,
           hospitalId: hospital.id,
           profile: hospital,
@@ -246,6 +293,8 @@ export class AuthService {
           id: user.id,
           email: user.email,
           role: user.role,
+          firstName: user.firstName,
+          lastName: user.lastName,
           branchId: branch.id,
           branchName: branch.name,
           pharmacyName: branch.pharmacy.name,
@@ -532,6 +581,13 @@ export class AuthService {
       throw new BadRequestException('Passwords do not match');
     }
 
+    // Validate any legacy base64 documents BEFORE creating anything (400/413 with no side effects).
+    const legacy = this.prepareLegacy([
+      { field: 'rdbCertificate', value: dto.rdbCertificate },
+      { field: 'pharmacyLicense', value: dto.pharmacyLicense },
+      { field: 'businessRegistration', value: dto.businessRegistration },
+    ]);
+
     const hashedPassword = await bcrypt.hash(dto.password, 10);
     const verificationCode = this.generateVerificationCode();
     const verificationCodeExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -553,15 +609,22 @@ export class AuthService {
             latitude: dto.latitude,
             longitude: dto.longitude,
             dateOfIncorporation: new Date(dto.dateOfIncorporation),
-            rdbCertificate: dto.rdbCertificate,
-            pharmacyLicense: dto.pharmacyLicense,
-            businessRegistration: dto.businessRegistration,
+            rdbCertificate: legacy.columns.rdbCertificate,
+            pharmacyLicense: legacy.columns.pharmacyLicense,
+            businessRegistration: legacy.columns.businessRegistration,
             status: 'PENDING',
           },
         },
       },
       include: { pharmacy: true },
     });
+
+    await this.signupDocs?.store(
+      { id: user.id, email: user.email, role: Role.PHARMACY },
+      'PHARMACY',
+      user.pharmacy.id,
+      legacy.files,
+    );
 
     try {
       await this.notificationsService.sendVerificationEmail(
@@ -581,6 +644,7 @@ export class AuthService {
       userId: user.id,
       pharmacyId: user.pharmacy.id,
       status: 'PENDING',
+      verification: verificationNextStep('PHARMACY', user.pharmacy.id),
     };
   }
 
@@ -597,6 +661,12 @@ export class AuthService {
     if (dto.password !== dto.confirmPassword) {
       throw new BadRequestException('Passwords do not match');
     }
+
+    const legacy = this.prepareLegacy([
+      { field: 'rdbCertificate', value: dto.rdbCertificate },
+      { field: 'hospitalLicense', value: dto.hospitalLicense },
+      { field: 'businessRegistration', value: dto.businessRegistration },
+    ]);
 
     const hashedPassword = await bcrypt.hash(dto.password, 10);
     const verificationCode = this.generateVerificationCode();
@@ -621,15 +691,22 @@ export class AuthService {
             dateOfIncorporation: dto.dateOfIncorporation
               ? new Date(dto.dateOfIncorporation)
               : null,
-            rdbCertificate: dto.rdbCertificate,
-            pharmacyLicense: dto.hospitalLicense,
-            businessRegistration: dto.businessRegistration,
+            rdbCertificate: legacy.columns.rdbCertificate,
+            pharmacyLicense: legacy.columns.hospitalLicense,
+            businessRegistration: legacy.columns.businessRegistration,
             status: 'PENDING',
           },
         },
       },
       include: { hospital: true },
     });
+
+    await this.signupDocs?.store(
+      { id: user.id, email: user.email, role: Role.HOSPITAL_ADMIN },
+      'HOSPITAL',
+      user.hospital.id,
+      legacy.files,
+    );
 
     try {
       await this.notificationsService.sendVerificationEmail(
@@ -650,6 +727,7 @@ export class AuthService {
       userId: user.id,
       hospitalId: user.hospital.id,
       status: 'PENDING',
+      verification: verificationNextStep('HOSPITAL', user.hospital.id),
     };
   }
 
@@ -810,8 +888,13 @@ export class AuthService {
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: user.id },
-        data: { password: hashedPassword, refreshToken: null },
+        data: {
+          password: hashedPassword,
+          refreshToken: null,
+          tokenVersion: { increment: 1 },
+        },
       }),
+      this.prisma.authSession.deleteMany({ where: { userId: user.id } }),
       this.prisma.hospitalStaff.update({
         where: { id: hospitalStaff.id },
         data: { tempPasswordHash: null, tempPasswordExpiry: null },
@@ -1007,8 +1090,11 @@ export class AuthService {
         verificationCode: null,
         verificationCodeExpiry: null,
         refreshToken: null,
+        // A password reset must kill every session, including stolen ones.
+        tokenVersion: { increment: 1 },
       },
     });
+    await this.prisma.authSession.deleteMany({ where: { userId: user.id } });
 
     return { message: 'Password reset successfully!' };
   }
@@ -1037,10 +1123,19 @@ export class AuthService {
 
     const hashedPassword = await bcrypt.hash(dto.newPassword, 10);
 
+    // Revoke every other session: bumping tokenVersion invalidates all
+    // outstanding access AND refresh tokens (the JWT strategies compare `tv`),
+    // and the stored refresh token is cleared. The caller's own session is
+    // re-issued below so it keeps working.
     await this.prisma.user.update({
       where: { id: userId },
-      data: { password: hashedPassword, refreshToken: null },
+      data: {
+        password: hashedPassword,
+        refreshToken: null,
+        tokenVersion: { increment: 1 },
+      },
     });
+    await this.prisma.authSession.deleteMany({ where: { userId } });
 
     const hospitalStaff = await this.prisma.hospitalStaff.findFirst({
       where: { userId },
@@ -1053,7 +1148,21 @@ export class AuthService {
       });
     }
 
-    return { message: 'Password changed successfully!' };
+    // Fresh token pair for THIS session (carries the new tokenVersion).
+    const hospitalId = await this.getHospitalIdForUser(user.id, user.role);
+    const tokens = await this.generateTokens(
+      user.id,
+      user.email,
+      user.role,
+      user.pharmacy?.status,
+      hospitalId,
+    );
+    await this.updateRefreshToken(user.id, tokens.refreshToken);
+    // Drop live notification sockets of the old sessions; they cannot
+    // re-authenticate with the old token.
+    this.notificationsService.disconnectUser?.(user.id);
+
+    return { message: 'Password changed successfully!', ...tokens };
   }
 
   async changeBranchPassword(userId: string, dto: ChangeBranchPasswordDto) {
@@ -1075,33 +1184,88 @@ export class AuthService {
 
     const hashedPassword = await bcrypt.hash(dto.newPassword, 12);
 
+    // Same revocation as changePassword: bumping tokenVersion invalidates every
+    // outstanding access and refresh token (the temp-password session included),
+    // the stored refresh token is cleared, and this session is re-issued below.
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: userId },
-        data: { password: hashedPassword },
+        data: {
+          password: hashedPassword,
+          refreshToken: null,
+          tokenVersion: { increment: 1 },
+        },
       }),
+      this.prisma.authSession.deleteMany({ where: { userId } }),
       this.prisma.branch.update({
         where: { id: branch.id },
         data: { tempPasswordHash: null, tempPasswordExpiry: null },
       }),
     ]);
 
-    return { message: 'Password changed successfully' };
+    const user = await this.usersService.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+    // Fresh token pair for THIS session (carries the new tokenVersion); the
+    // payload matches what login issues for a branch manager.
+    const tokens = await this.generateTokens(
+      user.id,
+      user.email,
+      user.role,
+      branch.branchStatus,
+    );
+    await this.updateRefreshToken(user.id, tokens.refreshToken);
+    this.notificationsService.disconnectUser?.(user.id);
+
+    return { message: 'Password changed successfully', ...tokens };
   }
 
-  async uploadBranchLicense(userId: string, licenseUrl: string) {
+  async uploadBranchLicense(userId: string, licenseUrlIn?: string) {
+    // An upload reference (POST /upload/license with document storage) stands for the file:
+    // turn it back into the data URI the rest of this flow already understands.
+    const licenseUrl = await materializeDocumentValue(licenseUrlIn, userId);
     const branch = await this.prisma.branch.findFirst({
       where: { managerId: userId },
     });
 
     if (!branch) throw new BadRequestException('Branch not found');
+    const verification = verificationNextStep('BRANCH', branch.id);
 
+    // No legacy value: nothing to store. The manager uploads the SECTOR_LICENCE through the
+    // verification endpoints; the branch stays visible to the super admin as INVITED/PENDING.
+    if (!licenseUrl) {
+      // Finishing sign-up with no legacy value still puts an INVITED branch in front of the
+      // super admin (PENDING). Only INVITED moves: PENDING/APPROVED/REJECTED are left alone.
+      if (branch.branchStatus === 'INVITED') {
+        await this.prisma.branch.update({
+          where: { id: branch.id },
+          data: { branchStatus: 'PENDING' },
+        });
+        return {
+          message: 'Sign-up complete. Awaiting admin approval. Upload your licence through the verification endpoints.',
+          verification,
+        };
+      }
+      return {
+        message: 'No document received. Upload your licence through the verification endpoints.',
+        verification,
+      };
+    }
+
+    const legacy = this.prepareLegacy([{ field: 'pharmacyLicense', value: licenseUrl }]);
     await this.prisma.branch.update({
       where: { id: branch.id },
-      data: { pharmacyLicense: licenseUrl, branchStatus: 'PENDING' },
+      data: { pharmacyLicense: legacy.columns.pharmacyLicense, branchStatus: 'PENDING' },
     });
+    await this.signupDocs?.store(
+      { id: userId, email: branch.branchManagerEmail ?? '', role: Role.BRANCH_MANAGER },
+      'BRANCH',
+      branch.id,
+      legacy.files,
+    );
 
-    return { message: 'License uploaded. Awaiting admin approval.' };
+    return { message: 'License uploaded. Awaiting admin approval.', verification };
   }
 
   // ========================================
@@ -1109,17 +1273,45 @@ export class AuthService {
   // ========================================
 
   async refreshTokens(userId: string, refreshToken: string) {
+    // Deactivated / revoked principals cannot mint new sessions (Daybreak H).
+    // tokenVersion was already checked by the refresh strategy.
+    await this.principalValidator.validate(userId, undefined, {
+      checkVersion: false,
+    });
     const user = await this.usersService.findById(userId);
-    if (!user || !user.refreshToken) {
+    if (!user) {
       throw new UnauthorizedException('Access denied');
     }
 
-    const isRefreshTokenValid = await bcrypt.compare(
-      refreshToken,
-      user.refreshToken,
-    );
-    if (!isRefreshTokenValid) {
-      throw new UnauthorizedException('Access denied');
+    const decoded = this.jwtService.decode(refreshToken) as {
+      sid?: string;
+    } | null;
+    let sessionId: string | undefined;
+
+    if (decoded?.sid) {
+      // Per-device session: the presented token must be the one last issued for it.
+      const session = await this.prisma.authSession.findUnique({
+        where: { id: decoded.sid },
+      });
+      if (!session || session.userId !== userId || session.expiresAt < new Date()) {
+        throw new UnauthorizedException('Access denied');
+      }
+      const ok = safeEqualHex(hashRefreshToken(refreshToken), session.refreshHash);
+      if (!ok) {
+        // An older token for this device was replayed: end that device's session.
+        await this.prisma.authSession.deleteMany({ where: { id: session.id } });
+        throw new UnauthorizedException('Access denied');
+      }
+      sessionId = session.id;
+    } else {
+      // Token issued before per-device sessions: honour it once, then it becomes a session.
+      if (!user.refreshToken) {
+        throw new UnauthorizedException('Access denied');
+      }
+      const ok = await bcrypt.compare(refreshToken, user.refreshToken);
+      if (!ok) {
+        throw new UnauthorizedException('Access denied');
+      }
     }
 
     const hospitalId = await this.getHospitalIdForUser(user.id, user.role);
@@ -1129,6 +1321,8 @@ export class AuthService {
       user.role,
       user.pharmacy?.status,
       hospitalId,
+      undefined,
+      sessionId,
     );
     await this.updateRefreshToken(user.id, tokens.refreshToken);
 
@@ -1167,11 +1361,19 @@ export class AuthService {
   // LOGOUT
   // ========================================
 
-  async logout(userId: string) {
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { refreshToken: null },
-    });
+  async logout(userId: string, sessionId?: string) {
+    if (sessionId) {
+      // Ends this device only; its access token stops working immediately.
+      await this.prisma.authSession.deleteMany({
+        where: { id: sessionId, userId },
+      });
+    } else {
+      // Token issued before per-device sessions.
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { refreshToken: null },
+      });
+    }
 
     return { message: 'Logged out successfully' };
   }
@@ -1199,8 +1401,21 @@ export class AuthService {
     status?: string,
     hospitalId?: string,
     specialization?: string,
+    sessionId?: string,
   ) {
-    const payload: Record<string, any> = { sub: userId, email, role };
+    // `sid` ties both tokens to one signed-in device (see AuthSession).
+    const payload: Record<string, any> = {
+      sub: userId,
+      email,
+      role,
+      sid: sessionId ?? randomUUID(),
+    };
+    // Version the session was issued under; bumping it revokes it (Daybreak H).
+    const versionRow = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { tokenVersion: true },
+    });
+    payload.tv = versionRow?.tokenVersion ?? 0;
     if (status !== undefined) payload.status = status;
     if (hospitalId) payload.hospitalId = hospitalId;
     if (specialization) payload.specialization = specialization;
@@ -1230,7 +1445,8 @@ export class AuthService {
         secret: this.configService.get('JWT_SECRET'),
         expiresIn: this.configService.get('JWT_EXPIRATION'),
       }),
-      this.jwtService.signAsync(payload, {
+      // Unique per rotation, so a replayed older token can never equal the current one.
+      this.jwtService.signAsync({ ...payload, jti: randomUUID() }, {
         secret: this.configService.get('JWT_REFRESH_SECRET'),
         expiresIn: this.configService.get('JWT_REFRESH_EXPIRATION'),
       }),
@@ -1240,10 +1456,39 @@ export class AuthService {
   }
 
   private async updateRefreshToken(userId: string, refreshToken: string) {
-    const hashedRefreshToken = await bcrypt.hash(refreshToken, 10);
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { refreshToken: hashedRefreshToken },
+    const decoded = this.jwtService.decode(refreshToken) as {
+      sid?: string;
+      exp?: number;
+    } | null;
+    if (!decoded?.sid) return;
+    const refreshHash = hashRefreshToken(refreshToken);
+    const now = new Date();
+    const expiresAt = decoded.exp
+      ? new Date(decoded.exp * 1000)
+      : new Date(now.getTime() + 7 * 24 * 3600 * 1000);
+    await this.prisma.authSession.upsert({
+      where: { id: decoded.sid },
+      create: { id: decoded.sid, userId, refreshHash, expiresAt, lastUsedAt: now },
+      update: { refreshHash, expiresAt, lastUsedAt: now },
     });
+    await this.pruneSessions(userId, now);
+  }
+
+  /** Keeps the table bounded: drops expired rows and all but the newest MAX_SESSIONS_PER_USER. */
+  private async pruneSessions(userId: string, now: Date) {
+    await this.prisma.authSession.deleteMany({
+      where: { userId, expiresAt: { lt: now } },
+    });
+    const keep = await this.prisma.authSession.findMany({
+      where: { userId },
+      orderBy: { lastUsedAt: 'desc' },
+      take: MAX_SESSIONS_PER_USER,
+      select: { id: true },
+    });
+    if (keep.length === MAX_SESSIONS_PER_USER) {
+      await this.prisma.authSession.deleteMany({
+        where: { userId, id: { notIn: keep.map((k) => k.id) } },
+      });
+    }
   }
 }

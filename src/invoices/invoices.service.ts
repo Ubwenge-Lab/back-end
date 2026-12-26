@@ -4,9 +4,14 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
+import { findCallerHospitalId } from '../common/utils/caller-hospital.util';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
-import { HospitalBillingStatus } from '@prisma/client';
+import {
+  ClaimStatus,
+  HospitalBillingStatus,
+  InvoiceStatus,
+} from '@prisma/client';
 import { InvoicePaidEvent } from '../documents/invoice-paid.event';
 
 @Injectable()
@@ -87,11 +92,13 @@ export class InvoicesService {
     });
     if (!invoice) throw new NotFoundException('Invoice not found');
 
-    if (
-      role === 'SUPER_ADMIN' ||
-      role === 'HOSPITAL_ADMIN' ||
-      role === 'RECEPTIONIST'
-    ) {
+    if (role === 'SUPER_ADMIN') return invoice;
+    if (role === 'HOSPITAL_ADMIN' || role === 'RECEPTIONIST') {
+      // Hospital staff only see their own hospital's invoices.
+      const hospitalId = await findCallerHospitalId(this.prisma as any, userId);
+      if (!hospitalId || hospitalId !== invoice.hospitalId) {
+        throw new ForbiddenException('Access denied');
+      }
       return invoice;
     }
 
@@ -157,18 +164,45 @@ export class InvoicesService {
         FOR UPDATE
       `;
 
-      const invoice = await tx.hospitalInvoice.findUnique({ where: { id } });
+      const invoice = await tx.hospitalInvoice.findUnique({
+        where: { id },
+        include: {
+          insuranceClaim: { select: { status: true } },
+          patient: { select: { insuranceCoverage: true } },
+        },
+      });
       if (!invoice) throw new NotFoundException('Invoice not found');
 
       if (invoice.paymentStatus === HospitalBillingStatus.PAID) {
         throw new BadRequestException('Invoice is already paid');
       }
 
-      return tx.hospitalInvoice.update({
+      // The desk takes the patient's part. An insured invoice is only fully
+      // PAID once the insurer's claim is PAID too; until then it waits as
+      // INSURANCE_PENDING and the mirror core invoice is PARTIAL.
+      const insurerPaid =
+        !invoice.insuranceCovered ||
+        invoice.insuranceClaim?.status === ClaimStatus.PAID;
+      const nextStatus = insurerPaid
+        ? HospitalBillingStatus.PAID
+        : HospitalBillingStatus.INSURANCE_PENDING;
+
+      const updated = await tx.hospitalInvoice.update({
         where: { id },
-        data: { paymentStatus: HospitalBillingStatus.PAID },
+        data: { paymentStatus: nextStatus },
         include: hospitalInvoiceInclude,
       });
+
+      if (invoice.appointmentId) {
+        await tx.invoice.updateMany({
+          where: { appointmentId: invoice.appointmentId },
+          data: {
+            status: insurerPaid ? InvoiceStatus.PAID : InvoiceStatus.PARTIAL,
+          },
+        });
+      }
+
+      return updated;
     });
 
     // Fetch email separately so the Serializable-free transaction above
@@ -179,7 +213,7 @@ export class InvoicesService {
     });
     const patientEmail = patientUser?.user?.email;
 
-    if (patientEmail) {
+    if (patientEmail && updated.paymentStatus === HospitalBillingStatus.PAID) {
       this.eventEmitter.emit(
         'invoice.paid',
         new InvoicePaidEvent(
@@ -190,7 +224,13 @@ export class InvoicesService {
       );
     }
 
-    return { message: 'Invoice marked as PAID.', invoice: updated };
+    return {
+      message:
+        updated.paymentStatus === HospitalBillingStatus.PAID
+          ? 'Invoice marked as PAID.'
+          : 'Patient share recorded. The invoice is waiting for the insurer.',
+      invoice: updated,
+    };
   }
 }
 

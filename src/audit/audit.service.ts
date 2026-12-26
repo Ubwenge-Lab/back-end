@@ -1,7 +1,10 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { getCorrelationId } from "../logger/correlation.storage";
 import { DiscordService } from "../notifications/discord.service";
+import { ListPage, toListPage } from "../common/utils/pagination";
+import { redactMetadata, toAuditLogView } from "./audit-view";
+import { fromKigaliWallClock } from "../common/time/kigali";
 export interface WriteAuditParams {
     actorId?: string;
     actorRole?: string;
@@ -96,8 +99,63 @@ export class AuditService {
             this.prisma.auditLog.count({ where }),
         ]);
 
-        return { items, total, limit, offset }
+        // Legacy route: same fields as before, but metadata now goes through the shared redaction.
+        return { items: items.map((r) => ({ ...r, metadata: redactMetadata(r.metadata) })), total, limit, offset }
     }
 
+    /**
+     * Bounded, cursor-paged audit browser for GET /system-admin/audit-logs (newest first).
+     * `from`/`to`: ISO instants, or YYYY-MM-DD meaning the whole Kigali day.
+     */
+    async listPage(
+        filters: { action?: string; actorId?: string; entity?: string; from?: string; to?: string },
+        page: { take: number; cursor?: string },
+    ): Promise<ListPage<ReturnType<typeof toAuditLogView>>> {
+        const where: Record<string, unknown> = {}
+        if (filters.action) where.action = filters.action
+        if (filters.actorId) where.actorId = filters.actorId
+        if (filters.entity) where.targetType = filters.entity
+        const range: { gte?: Date; lte?: Date } = {}
+        if (filters.from) range.gte = parseBound(filters.from, 'from')
+        if (filters.to) range.lte = parseBound(filters.to, 'to')
+        if (range.gte && range.lte && range.gte > range.lte) {
+            throw new BadRequestException('from must be before to')
+        }
+        if (range.gte || range.lte) where.createdAt = range
+
+        const [rows, total] = await Promise.all([
+            this.prisma.auditLog.findMany({
+                where,
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                take: page.take + 1,
+                ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+            }),
+            this.prisma.auditLog.count({ where }),
+        ])
+        const result = toListPage(rows, page.take, total)
+        return { ...result, items: result.items.map((r) => toAuditLogView(r as any)) }
+    }
 }
 
+const MAX_FILTER_LEN = 100
+
+/** YYYY-MM-DD = start (from) / end (to) of that Kigali day; otherwise an ISO instant. */
+export function parseBound(raw: string, which: 'from' | 'to'): Date {
+    const s = raw.trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        try {
+            return fromKigaliWallClock(s, which === 'from' ? '00:00:00.000' : '23:59:59.999')
+        } catch {
+            throw new BadRequestException(`${which} is not a valid date`)
+        }
+    }
+    const d = new Date(s)
+    if (Number.isNaN(d.getTime())) throw new BadRequestException(`${which} is not a valid date`)
+    return d
+}
+
+export function cleanFilter(name: string, v?: string): string | undefined {
+    if (v === undefined || v === '') return undefined
+    if (v.length > MAX_FILTER_LEN) throw new BadRequestException(`${name} is too long`)
+    return v
+}

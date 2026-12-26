@@ -104,7 +104,7 @@ export class PosController {
   @Get('sales/:id')
   @Roles(Role.PHARMACIST, Role.CASHIER, Role.BRANCH_MANAGER, Role.NURSE)
   @ApiOperation({ summary: 'Get a POS sale by ID' })
-  getSaleById(@Param('id') id: string) {
-    return this.posService.getSaleById(id);
+  getSaleById(@Req() req: RequestWithUser, @Param('id') id: string) {
+    return this.posService.getSaleById(req.user.sub, id);
   }
 }

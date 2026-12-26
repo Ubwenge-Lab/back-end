@@ -22,6 +22,10 @@ import {
   ApiOkResponse,
   ApiResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import { Public } from '../auth/decorators/public.decorator';
+import { publicSearchLimit } from '../common/throttling/throttle.config';
+import { PublicBranchLocationDto } from './dto/public-branch-location.dto';
 import { PharmaciesService } from './pharmacies.service';
 import { UpdatePharmacyDto } from './dto/update-pharmacy.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -71,7 +75,11 @@ export class PharmaciesController {
   // ========================================
 
   @Get()
-  @ApiOperation({ summary: 'Get all approved pharmacies (Public)' })
+  @Throttle({ default: { limit: () => publicSearchLimit(), ttl: 60000 } })
+  @ApiOperation({
+    summary:
+      'Get all approved pharmacies (Public): name, address, phone, coordinates, hours, logo only',
+  })
   getApprovedPharmacies() {
     return this.pharmaciesService.getApprovedPharmacies();
   }
@@ -92,6 +100,17 @@ export class PharmaciesController {
   })
   getStats(@Req() req: any) {
     return this.pharmaciesService.getStats(req.user.sub);
+  }
+
+
+  // Today — the owner's home in one call (orders, payment mix, branches, stock)
+  @Get('dashboard/today')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.PHARMACY)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Get today's orders, payment mix, branch and stock state" })
+  getToday(@Req() req: any) {
+    return this.pharmaciesService.getToday(req.user.sub);
   }
 
   // Branch Manager Dashboard Statistics
@@ -249,13 +268,25 @@ export class PharmaciesController {
     return this.pharmaciesService.getAllPharmacies(status);
   }
 
+  @Public()
+  @Throttle({ default: { limit: () => publicSearchLimit(), ttl: 60000 } })
+  @Get('locations/public')
+  @ApiOperation({
+    summary:
+      'Guest map (no login): approved branches with coordinates, open/closed status and hours. Public fields only.',
+  })
+  @ApiOkResponse({ type: PublicBranchLocationDto, isArray: true })
+  getPublicLocations() {
+    return this.pharmaciesService.getPublicBranchLocations();
+  }
+
   @Get('locations')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.SUPER_ADMIN, Role.PATIENT)
   @ApiBearerAuth()
   @ApiOperation({
     summary:
-      'Get all pharmacy locations for map triangulation (Super Admin only)',
+      'Get all pharmacy locations for map triangulation (Super Admin and Patient)',
   })
   getPharmacyLocations() {
     return this.pharmaciesService.getPharmacyLocations();

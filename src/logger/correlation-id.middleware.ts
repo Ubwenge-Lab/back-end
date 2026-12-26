@@ -4,6 +4,7 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { v4 as uuidv4 } from 'uuid';
+import { acceptRequestId } from '../observability/request-id';
 import { correlationStorage } from './correlation.storage';
 
 // Augment Express Request to carry correlationId
@@ -19,7 +20,8 @@ declare global {
 @Injectable()
 export class CorrelationIdMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction) {
-    const correlationId = (req.headers['x-request-id'] as string) || uuidv4();
+    // Only a safe token is echoed/logged/tagged; anything else gets a fresh id.
+    const correlationId = acceptRequestId(req.headers['x-request-id']) ?? uuidv4();
 
     // Attach to request object for easy access in controllers/interceptors
     req.correlationId = correlationId;

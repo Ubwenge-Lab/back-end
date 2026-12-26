@@ -5,10 +5,12 @@ import { SuperAdminService } from './super-admin.service';
 import { SuperAdminController } from './super-admin.controller';
 import { PharmaciesModule } from '../pharmacies/pharmacies.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { VerificationModule } from '../verification/verification.module';
+import { VerificationReviewController } from './verification-review.controller';
 
 @Module({
-  imports: [PharmaciesModule, NotificationsModule],
-  controllers: [SuperAdminController],
+  imports: [PharmaciesModule, NotificationsModule, VerificationModule],
+  controllers: [SuperAdminController, VerificationReviewController],
   providers: [SuperAdminService],
   exports: [SuperAdminService],
 })
