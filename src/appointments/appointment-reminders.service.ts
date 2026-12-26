@@ -16,20 +16,31 @@ import {
 export type ReminderKind = string;
 
 const MIN = 60_000;
+
 /**
- * Due windows, as "time until the appointment starts". The 24 h and 1 h windows are wider than the
- * 5-minute job period so one missed run (a deploy) does not lose a reminder. Other leads (the 10
- * minute one) use a window of lead-6 .. lead+1 minutes: wider than the tick, tight enough that the
- * text ("starts in 10 minutes") stays true. The reminder_log row makes each one go out once.
+ * Tick-independent due rule (works for a 5-minute, hourly or any other schedule). For an appointment
+ * that is still SCHEDULED and has not started, a lead L (minutes before the start) is eligible when
+ *  - its boundary has been crossed: time to start <= L,
+ *  - it is not stale: the boundary was crossed at most the grace period ago (so a 24 h reminder is
+ *    not sent 6 hours before the start after an outage),
+ *  - it was not already past when the appointment was booked (createdAt <= start - L).
+ * Of the eligible leads only the smallest (most imminent) is sent on a run, so a late tick never
+ * sends "tomorrow" and "in 1 hour" together. The reminder_log (appointment, user, kind) claim keeps
+ * each one to a single send; larger leads that were skipped are simply never sent.
  */
-export const REMINDER_WINDOWS: Record<
-  string,
-  { minMs: number; maxMs: number }
-> = {
-  H24: { minMs: 23 * 60 * MIN, maxMs: 24 * 60 * MIN + 5 * MIN },
-  H1: { minMs: 45 * MIN, maxMs: 60 * MIN + 5 * MIN },
-  M10: { minMs: 4 * MIN, maxMs: 11 * MIN },
-};
+export const DEFAULT_REMINDER_GRACE_MIN = 90;
+
+/** `APPOINTMENT_REMINDER_GRACE_MIN`: how long after its boundary a lead may still be sent (default 90, at least 5). */
+export function reminderGraceMs(
+  raw: string | undefined = process.env.APPOINTMENT_REMINDER_GRACE_MIN,
+): number {
+  const n = Number(raw);
+  const min =
+    raw !== undefined && raw.trim() !== '' && Number.isFinite(n) && n >= 5
+      ? Math.min(n, 1440)
+      : DEFAULT_REMINDER_GRACE_MIN;
+  return min * MIN;
+}
 
 export const DEFAULT_REMINDER_LEADS_MIN = [1440, 60, 10];
 
@@ -57,19 +68,6 @@ export function leadOfKind(kind: ReminderKind): number {
   return kind === 'H24' ? 1440 : kind === 'H1' ? 60 : Number(kind.slice(1));
 }
 
-export function windowForKind(kind: ReminderKind): {
-  minMs: number;
-  maxMs: number;
-} {
-  const known = REMINDER_WINDOWS[kind];
-  if (known) return known;
-  const lead = leadOfKind(kind);
-  return {
-    minMs: Math.max(1, lead - 6) * MIN,
-    maxMs: (lead + 1) * MIN,
-  };
-}
-
 function openBeforeMin(env = process.env): number {
   const n = Number(env.TELEMEDICINE_OPEN_BEFORE_MIN);
   return env.TELEMEDICINE_OPEN_BEFORE_MIN !== undefined &&
@@ -80,8 +78,6 @@ function openBeforeMin(env = process.env): number {
     : 15;
 }
 
-/** A 24 h (or longer) reminder is pointless for something booked an hour ago. */
-const H24_MIN_AGE_MS = 60 * MIN;
 const MAX_PER_KIND = 500;
 
 /** Whole Kigali calendar days since the epoch (for today / tomorrow wording). */
@@ -92,12 +88,14 @@ function kigaliDay(d: Date): number {
 function variantFor(
   kind: ReminderKind,
   type: string | null | undefined,
+  remainingMin: number,
 ): NonNullable<PushCopyParams['variant']> {
   if (kind === 'H24') return 'h24';
   const online = type === 'ONLINE';
-  if (kind === 'H1') return online ? 'h1_online' : 'h1';
+  // A late 1 h reminder (e.g. an hourly tick caught it with 30 minutes left) must not say "in about 1 hour".
+  if (kind === 'H1' && remainingMin > 45) return online ? 'h1_online' : 'h1';
   // The video room opens TELEMEDICINE_OPEN_BEFORE_MIN (default 15) minutes before the start.
-  return online && leadOfKind(kind) <= openBeforeMin() ? 'min_online' : 'min';
+  return online && remainingMin <= openBeforeMin() ? 'min_online' : 'min';
 }
 
 export interface RemindersRunResult {
@@ -114,51 +112,84 @@ export class AppointmentRemindersService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  /** Entry point of the cron job. `now` is injectable for tests. */
+  /** Entry point of the cron job (and of the SYSTEM_ADMIN run endpoint). `now` is injectable for tests. */
   async run(now: Date = new Date()): Promise<RemindersRunResult> {
+    const due = await this.findDueAll(now);
+    const byKind = new Map<ReminderKind, typeof due>();
+    for (const d of due) {
+      const list = byKind.get(d.kind) ?? [];
+      list.push(d);
+      byKind.set(d.kind, list);
+    }
     const total = { considered: 0, sent: 0 };
-    for (const lead of parseReminderLeads()) {
-      const r = await this.runKind(kindForLead(lead), now);
+    for (const [kind, items] of byKind) {
+      const r = await this.sendKind(
+        kind,
+        items.map((i) => i.appt),
+        now,
+      );
       total.considered += r.considered;
       total.sent += r.sent;
     }
     return total;
   }
 
-  /** SCHEDULED appointments starting inside the window of `kind` (the status model has no CONFIRMED). */
-  async findDue(kind: ReminderKind, now: Date) {
-    const w = windowForKind(kind);
+  /** SCHEDULED appointments with at least one eligible lead (see the rule above), with the lead chosen. */
+  async findDueAll(now: Date) {
+    const leads = parseReminderLeads();
+    const grace = reminderGraceMs();
     // appointments.date may hold the Kigali wall clock labelled Z (see common/time/kigali.ts):
     // shift the real-instant window into the stored representation.
     const shift = storedShiftMs();
-    return this.prisma.appointment.findMany({
+    const rows = await this.prisma.appointment.findMany({
       where: {
         status: 'SCHEDULED',
         date: {
-          gte: new Date(now.getTime() + w.minMs + shift),
-          lte: new Date(now.getTime() + w.maxMs + shift),
+          gt: new Date(now.getTime() + shift),
+          lte: new Date(now.getTime() + Math.max(...leads) * MIN + shift),
         },
-        ...(leadOfKind(kind) >= 120
-          ? { createdAt: { lte: new Date(now.getTime() - H24_MIN_AGE_MS) } }
-          : {}),
       },
       orderBy: { date: 'asc' },
-      take: MAX_PER_KIND,
+      take: MAX_PER_KIND * leads.length,
       select: {
         id: true,
         date: true,
         type: true,
+        createdAt: true,
         patient: { select: { userId: true } },
         doctor: { select: { userId: true } },
       },
     });
+    const out: { kind: ReminderKind; appt: (typeof rows)[number] }[] = [];
+    for (const appt of rows) {
+      const start = appointmentInstant(appt.date).getTime();
+      const remaining = start - now.getTime();
+      if (remaining <= 0) continue; // already started: never remind
+      let chosen: number | undefined;
+      for (const lead of leads) {
+        const leadMs = lead * MIN;
+        if (remaining > leadMs) continue; // boundary not crossed yet
+        if (leadMs - remaining > grace) continue; // crossed too long ago
+        if (appt.createdAt.getTime() > start - leadMs) continue; // already past at booking
+        if (chosen === undefined || lead < chosen) chosen = lead;
+      }
+      if (chosen !== undefined) out.push({ kind: kindForLead(chosen), appt });
+    }
+    return out;
   }
 
-  private async runKind(
+  /** The appointments whose chosen lead is `kind` right now. */
+  async findDue(kind: ReminderKind, now: Date) {
+    return (await this.findDueAll(now))
+      .filter((d) => d.kind === kind)
+      .map((d) => d.appt);
+  }
+
+  private async sendKind(
     kind: ReminderKind,
+    due: Awaited<ReturnType<AppointmentRemindersService['findDue']>>,
     now: Date,
   ): Promise<RemindersRunResult> {
-    const due = await this.findDue(kind, now);
     if (due.length === 0) return { considered: 0, sent: 0 };
 
     const userIds = [
@@ -201,10 +232,14 @@ export class AppointmentRemindersService {
         if (optedOut.has(userId)) continue; // claimed, deliberately silent
 
         const start = appointmentInstant(appt.date);
+        const remainingMin = (start.getTime() - now.getTime()) / MIN;
         const lang = normalizeLocale(locale.get(userId));
         const params: PushCopyParams = {
-          variant: variantFor(kind, appt.type),
-          minutes: leadOfKind(kind),
+          variant: variantFor(kind, appt.type, remainingMin),
+          minutes: Math.min(
+            leadOfKind(kind),
+            Math.max(1, Math.ceil(remainingMin)),
+          ),
           time: formatKigali(start, lang),
           day:
             kind === 'H24'
