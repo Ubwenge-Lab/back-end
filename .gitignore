@@ -71,6 +71,8 @@ scripts/*
 !scripts/backup-db.sh
 !scripts/restore-drill.sh
 !scripts/export-openapi.ts
+!scripts/openapi-env.ts
+!scripts/game-day.mjs
 !scripts/migrate-legacy-documents.ts
 !scripts/reset-admin-password.ts
 scratch/
