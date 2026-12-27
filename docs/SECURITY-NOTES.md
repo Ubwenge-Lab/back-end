@@ -166,3 +166,7 @@ Base64 documents (registration certificates, licences, prescription images, diag
 ## Sign-up documents (verification slots)
 
 Sign-up no longer requires base64 documents (F-12 follow-up). When document storage is configured, a legacy base64 field sent at sign-up is validated by magic number (PDF/JPEG/PNG/WebP, client mime ignored) and the 5 MB limit BEFORE the account is created, then stored as a private R2 object through the verification module instead of in the database. Document content is never logged or put in audit metadata (ids and slot names only). If storage is not configured, or storing fails, the old column behaviour is kept so no applicant is lost. The legacy fields and the 15 MB body limit on the three sign-up routes stay until the web forms stop sending base64 (removal plan in docs/VERIFICATION.md).
+
+## Doctor removal is a safe off-boarding (F-26 part)
+
+`DELETE /doctors/:id` no longer hard-deletes the doctor row (which could fail on existing appointments or silently cascade into diagnostic orders and record-access logs). It now deactivates the account, marks the staff record inactive, cancels FUTURE active appointments and notifies the patients, rejects pending leave requests, bumps `tokenVersion`, deletes sessions, and writes a `DOCTOR_REMOVED` audit row. Prescriptions, past appointments, diagnostic orders and access logs are kept. Paid cancelled visits are flagged to the hospital admin for a manual refund review (no automatic money movement). Removed doctors drop out of the public lists and cannot be booked. No schema change.

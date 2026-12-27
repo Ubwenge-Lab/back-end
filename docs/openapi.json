@@ -6317,7 +6317,7 @@
             "bearer": []
           }
         ],
-        "summary": "Remove a doctor from your hospital (Hospital Admin only)",
+        "summary": "Remove a doctor from your hospital (Hospital Admin only): deactivates the account, cancels future appointments, keeps clinical records",
         "tags": [
           "Doctors"
         ]
