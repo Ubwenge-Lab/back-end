@@ -64,7 +64,10 @@ export class DoctorsController {
 
   @Patch('me')
   @Roles(Role.DOCTOR)
-  @ApiOperation({ summary: "Update the calling doctor's own profile (phone, bio, specialization)" })
+  @ApiOperation({
+    summary:
+      "Update the calling doctor's own profile (phone, bio, specialization)",
+  })
   updateDoctorMe(@Req() req: any, @Body() dto: UpdateDoctorMeDto) {
     return this.doctorsService.updateDoctorMe(req.user.sub, dto);
   }
@@ -137,11 +140,16 @@ export class DoctorsController {
   @Roles(Role.HOSPITAL_ADMIN)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Remove a doctor from your hospital (Hospital Admin only)',
+    summary:
+      'Remove a doctor from your hospital (Hospital Admin only): deactivates the account, cancels future appointments, keeps clinical records',
   })
   @ApiParam({ name: 'id', description: 'Doctor UUID' })
   remove(@Req() req: any, @Param('id') id: string) {
-    return this.doctorsService.remove(req.user.sub, id);
+    return this.doctorsService.remove(req.user.sub, id, {
+      ip: req.ip,
+      userAgent: req.headers?.['user-agent'],
+      email: req.user.email,
+    });
   }
 
   // ========================================

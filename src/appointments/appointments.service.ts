@@ -211,10 +211,11 @@ export class AppointmentsService {
       where: { id: dto.doctorId },
       include: {
         hospital: { select: { id: true, name: true } },
-        user: { select: doctorUserSelect },
+        user: { select: { ...doctorUserSelect, isActive: true } },
       },
     });
-    if (!doctor) throw new NotFoundException('Doctor not found');
+    if (!doctor || doctor.user?.isActive === false)
+      throw new NotFoundException('Doctor not found');
     if (opts?.hospitalId && doctor.hospitalId !== opts.hospitalId) {
       throw new ForbiddenException('Doctor does not belong to your hospital');
     }
