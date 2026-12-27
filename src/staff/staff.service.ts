@@ -358,10 +358,16 @@ export class StaffService {
 
     // Update user password and staff temp password
     await this.prisma.$transaction([
+      // A new temporary password revokes every outstanding session.
       this.prisma.user.update({
         where: { id: staff.userId },
-        data: { password: hashedPassword },
+        data: {
+          password: hashedPassword,
+          refreshToken: null,
+          tokenVersion: { increment: 1 },
+        },
       }),
+      this.prisma.authSession.deleteMany({ where: { userId: staff.userId } }),
       this.prisma.staff.update({
         where: { id: staffId },
         data: {
@@ -482,8 +488,13 @@ export class StaffService {
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: userId },
-        data: { password: hashedPassword },
+        data: {
+          password: hashedPassword,
+          refreshToken: null,
+          tokenVersion: { increment: 1 },
+        },
       }),
+      this.prisma.authSession.deleteMany({ where: { userId } }),
       this.prisma.staff.update({
         where: { id: staff.id },
         data: { tempPasswordHash: null, tempPasswordExpiry: null },
