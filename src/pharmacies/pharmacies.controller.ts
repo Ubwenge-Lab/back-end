@@ -1,6 +1,7 @@
 // backend/src/pharmacies/pharmacies.controller.ts
 // COMPLETE VERSION - All Endpoints Including Stats, Analytics, Patients
 
+import { ApprovePharmacyDto } from './dto/approve-pharmacy.dto';
 import {
   Controller,
   Get,
@@ -300,7 +301,7 @@ export class PharmaciesController {
   @ApiOperation({ summary: 'Approve or reject pharmacy (Admin only)' })
   approvePharmacy(
     @Param('id') id: string,
-    @Body() body: { approved: boolean; rejectionReason?: string },
+    @Body() body: ApprovePharmacyDto,
   ) {
     return this.pharmaciesService.approvePharmacy(
       id,
