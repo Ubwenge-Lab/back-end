@@ -156,7 +156,14 @@ export class BranchesService {
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: branch.managerId },
-        data: { password: hashedPassword },
+        data: {
+          password: hashedPassword,
+          refreshToken: null,
+          tokenVersion: { increment: 1 },
+        },
+      }),
+      this.prisma.authSession.deleteMany({
+        where: { userId: branch.managerId },
       }),
       this.prisma.branch.update({
         where: { id: branchId },
@@ -330,7 +337,9 @@ export class BranchesService {
     try {
       await this.verification?.deleteAllForSubject('BRANCH', branchId);
     } catch (e) {
-      this.logger.warn(`Verification document cleanup failed for a deleted branch: ${(e as Error).name}`);
+      this.logger.warn(
+        `Verification document cleanup failed for a deleted branch: ${(e as Error).name}`,
+      );
     }
 
     return { message: 'Branch deleted successfully' };
