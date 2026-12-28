@@ -128,3 +128,9 @@ Audit logs belong to the SYSTEM_ADMIN. `GET /system-admin/audit-logs` is the bro
 **Old route, deprecated:** `GET /audit/logs` (offset paging, unbounded `offset`) still works for SUPER_ADMIN and SYSTEM_ADMIN for ONE release so the web can switch pages, answers with `Deprecation: true` and a `Link` to the new route, and is marked `deprecated` in OpenAPI. It will then be removed (or reduced to SYSTEM_ADMIN). Its `metadata` is now redacted too. Nothing else exposes audit rows; `GET /system-admin/stats` only shows a count.
 
 The SUPER_ADMIN keeps the review history of a specific hospital or pharmacy inside the verification review screen (`/super-admin/verification/...`); only the global audit-log browser moved.
+
+## Hospital staff onboarding (Hospital Admin)
+
+- `POST /api/auth/onboard/hospital-staff` returns `{ message, userId, emailSent }`. `emailSent` is true only when the mail provider accepted the credentials email; it is false when email is not configured or sending failed (the account is still created; use resend). The temporary password is never returned or logged.
+- Optional `departmentId` posts the new staff member to a department of the caller's hospital (ids from `GET /api/hospitals/{hospitalId}/departments`, rows added with `POST .../departments`). An id from another hospital is rejected with 400. Hospitals have no branch concept; the department is stored on the staff record.
+- `POST /api/auth/hospital-staff/{staffId}/resend-credentials` (Hospital Admin, own hospital, 5 requests/minute) issues a new temporary password, revokes the staff member's sessions, writes an audit log entry (`HOSPITAL_STAFF_CREDENTIALS_RESENT`) and returns `{ message, emailSent }`. It answers 409 once the staff member has set a permanent password and 403 for another hospital's staff.
