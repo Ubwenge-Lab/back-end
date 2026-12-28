@@ -35,6 +35,8 @@ jobs:
       JWT_REFRESH_SECRET: ci-test-refresh-secret
       JWT_EXPIRATION: 15m
       JWT_REFRESH_EXPIRATION: 7d
+      # The billing e2e exercises the sandbox online checkout, so the kill switch is on here.
+      ONLINE_PAYMENTS_ENABLED: "true"
       FLUTTERWAVE_SECRET_KEY: FLWSECK_TEST-dummy
       FLUTTERWAVE_PUBLIC_KEY: FLWPUBK_TEST-dummy
       FLUTTERWAVE_ENCRYPTION_KEY: FLWENCC_TEST-dummy
