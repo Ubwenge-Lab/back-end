@@ -62,4 +62,14 @@ export class OnboardHospitalStaffDto {
   @IsOptional()
   @IsString()
   bio?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Optional department to post the staff member to: the `id` of a department of the caller\'s hospital (GET /hospitals/{hospitalId}/departments, rows the hospital added via POST /hospitals/{hospitalId}/departments). Stored as the staff member\'s department.',
+    example: '3f0c2d0e-6a58-4a39-9d3c-1b2f6f0d9a11',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  departmentId?: string;
 }

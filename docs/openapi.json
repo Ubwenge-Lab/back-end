@@ -1845,6 +1845,11 @@
             "example": "Specialist in interventional cardiology with 10 years of experience.",
             "type": "string"
           },
+          "departmentId": {
+            "description": "Optional department to post the staff member to: the `id` of a department of the caller's hospital (GET /hospitals/{hospitalId}/departments, rows the hospital added via POST /hospitals/{hospitalId}/departments). Stored as the staff member's department.",
+            "example": "3f0c2d0e-6a58-4a39-9d3c-1b2f6f0d9a11",
+            "type": "string"
+          },
           "email": {
             "example": "dr.mutoni@cityhospital.com",
             "type": "string"
@@ -5090,6 +5095,52 @@
         ]
       }
     },
+    "/api/auth/hospital-staff/{staffId}/resend-credentials": {
+      "post": {
+        "description": "Issues a new temporary password, signs the staff member out everywhere and emails the credentials. Refused with 409 when the staff member already set a permanent password, 403 for another hospital's staff. `emailSent` is true only when the mail provider accepted the message. The temporary password is never returned.",
+        "operationId": "AuthController_resendHospitalStaffCredentials",
+        "parameters": [
+          {
+            "description": "HospitalStaff id",
+            "in": "path",
+            "name": "staffId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "emailSent": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Resend credentials to a hospital staff member who has not activated yet (Hospital Admin, own hospital)",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/auth/login": {
       "post": {
         "operationId": "AuthController_login",
@@ -5137,6 +5188,7 @@
     },
     "/api/auth/onboard/hospital-staff": {
       "post": {
+        "description": "Optional `departmentId` posts the staff member to one of the hospital's departments (400 if it is not one of them). The response carries `emailSent`: true only when the credentials email was accepted by the mail provider.",
         "operationId": "AuthController_onboardHospitalStaff",
         "parameters": [],
         "requestBody": {
@@ -5151,6 +5203,24 @@
         },
         "responses": {
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "emailSent": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "userId": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
             "description": ""
           }
         },

@@ -626,7 +626,7 @@ export class EmailService {
     tempPassword: string,
     hospitalName: string,
     role: string,
-  ) {
+  ): Promise<boolean> {
     const roleLabels: Record<string, string> = {
       DOCTOR: 'Doctor',
       NURSE: 'Nurse',
@@ -642,7 +642,7 @@ export class EmailService {
 
     if (!this.resend) {
       this.logger.debug('Email skipped: Resend not configured');
-      return;
+      return false;
     }
 
     const baseUrl = (
@@ -697,6 +697,7 @@ export class EmailService {
         html,
       });
       this.logger.debug(`Hospital staff credentials email sent to ${email}`);
+      return true;
     } catch (error) {
       this.logger.error('Resend error:', error.message);
       if (this.configService.get('NODE_ENV') === 'production') {
@@ -704,6 +705,7 @@ export class EmailService {
           'Failed to send credentials email',
         );
       }
+      return false;
     }
   }
 

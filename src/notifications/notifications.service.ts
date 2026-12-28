@@ -344,8 +344,8 @@ export class NotificationsService {
     tempPassword: string,
     hospitalName: string,
     role: string,
-  ) {
-    await this.emailService.sendHospitalStaffCredentials(
+  ): Promise<boolean> {
+    return this.emailService.sendHospitalStaffCredentials(
       email,
       tempPassword,
       hospitalName,

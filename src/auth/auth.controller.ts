@@ -11,9 +11,18 @@ import {
   HttpCode,
   HttpStatus,
   Put,
+  Param,
   NotFoundException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiHeader } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiHeader,
+  ApiParam,
+  ApiOkResponse,
+  ApiCreatedResponse,
+} from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import {
@@ -121,9 +130,53 @@ export class AuthController {
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Onboard Hospital Staff (Doctor/Nurse/Receptionist)',
+    description:
+      'Optional `departmentId` posts the staff member to one of the hospital\'s departments (400 if it is not one of them). The response carries `emailSent`: true only when the credentials email was accepted by the mail provider.',
+  })
+  @ApiCreatedResponse({
+    schema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string' },
+        userId: { type: 'string' },
+        emailSent: { type: 'boolean' },
+      },
+    },
   })
   onboardHospitalStaff(@Req() req: any, @Body() dto: OnboardHospitalStaffDto) {
     return this.authService.onboardHospitalStaff(req.user.sub, dto);
+  }
+
+  @Post('hospital-staff/:staffId/resend-credentials')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @ApiOperation({
+    summary:
+      'Resend credentials to a hospital staff member who has not activated yet (Hospital Admin, own hospital)',
+    description:
+      'Issues a new temporary password, signs the staff member out everywhere and emails the credentials. Refused with 409 when the staff member already set a permanent password, 403 for another hospital\'s staff. `emailSent` is true only when the mail provider accepted the message. The temporary password is never returned.',
+  })
+  @ApiParam({ name: 'staffId', description: 'HospitalStaff id' })
+  @ApiOkResponse({
+    schema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string' },
+        emailSent: { type: 'boolean' },
+      },
+    },
+  })
+  resendHospitalStaffCredentials(
+    @Req() req: any,
+    @Param('staffId') staffId: string,
+  ) {
+    return this.authService.resendHospitalStaffCredentials(
+      req.user.sub,
+      staffId,
+      { ip: req.ip, userAgent: req.headers?.['user-agent'] },
+    );
   }
 
   @Post('hospital-staff/activate')

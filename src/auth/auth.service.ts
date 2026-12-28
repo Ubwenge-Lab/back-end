@@ -6,6 +6,7 @@ import {
   ConflictException,
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
   Logger,
   Optional,
 } from '@nestjs/common';
@@ -767,6 +768,20 @@ export class AuthService {
       );
     }
 
+    let departmentName: string | undefined;
+    if (dto.departmentId) {
+      const department = await this.prisma.hospitalDepartment.findFirst({
+        where: { id: dto.departmentId, hospitalId: hospital.id },
+        select: { name: true },
+      });
+      if (!department) {
+        throw new BadRequestException(
+          'departmentId does not match a department of your hospital',
+        );
+      }
+      departmentName = department.name;
+    }
+
     const existingUser = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
@@ -796,6 +811,7 @@ export class AuthService {
           firstName: dto.firstName,
           lastName: dto.lastName,
           phone: dto.phone,
+          ...(departmentName && { department: departmentName }),
           status: 'ACTIVE',
           tempPasswordHash: hashedPassword,
           tempPasswordExpiry,
@@ -822,8 +838,9 @@ export class AuthService {
       return { user };
     });
 
+    let emailSent = false;
     try {
-      await this.notificationsService.sendHospitalStaffCredentials(
+      emailSent = await this.notificationsService.sendHospitalStaffCredentials(
         dto.email,
         tempPassword,
         hospital.name,
@@ -839,6 +856,97 @@ export class AuthService {
     return {
       message: `${dto.role === 'DOCTOR' ? 'Doctor' : 'Staff member'} onboarded successfully.`,
       userId: result.user.id,
+      emailSent: emailSent === true,
+    };
+  }
+
+  // ========================================
+  // RESEND HOSPITAL STAFF CREDENTIALS
+  // ========================================
+
+  async resendHospitalStaffCredentials(
+    hospitalAdminUserId: string,
+    staffId: string,
+    ctx?: { ip?: string; userAgent?: string },
+  ) {
+    const hospital = await this.prisma.hospital.findFirst({
+      where: { userId: hospitalAdminUserId },
+    });
+    if (!hospital) {
+      throw new ForbiddenException('Only hospital admins can resend credentials');
+    }
+
+    const staff = await this.prisma.hospitalStaff.findUnique({
+      where: { id: staffId },
+      include: { user: { select: { id: true, email: true, role: true } } },
+    });
+    if (!staff) {
+      throw new NotFoundException('Staff member not found');
+    }
+    if (staff.hospitalId !== hospital.id) {
+      throw new ForbiddenException(
+        'This staff member belongs to another hospital',
+      );
+    }
+    if (!staff.tempPasswordHash) {
+      throw new ConflictException(
+        'This staff member has already set a permanent password',
+      );
+    }
+
+    const tempPassword = this.generateTempPassword();
+    const hashedPassword = await bcrypt.hash(tempPassword, 12);
+    const tempPasswordExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    await this.prisma.$transaction([
+      // A new temporary password revokes every outstanding session.
+      this.prisma.user.update({
+        where: { id: staff.userId },
+        data: {
+          password: hashedPassword,
+          refreshToken: null,
+          tokenVersion: { increment: 1 },
+        },
+      }),
+      this.prisma.authSession.deleteMany({ where: { userId: staff.userId } }),
+      this.prisma.hospitalStaff.update({
+        where: { id: staff.id },
+        data: { tempPasswordHash: hashedPassword, tempPasswordExpiry },
+      }),
+    ]);
+
+    let emailSent = false;
+    try {
+      emailSent = await this.notificationsService.sendHospitalStaffCredentials(
+        staff.user.email,
+        tempPassword,
+        hospital.name,
+        staff.user.role,
+      );
+    } catch (error) {
+      this.logger.error(
+        'Failed to send hospital staff credentials email',
+        getErrorMessage(error),
+      );
+    }
+    emailSent = emailSent === true;
+
+    void this.auditService.log({
+      actorId: hospitalAdminUserId,
+      actorRole: 'HOSPITAL_ADMIN',
+      targetType: 'HospitalStaff',
+      targetId: staff.id,
+      action: 'HOSPITAL_STAFF_CREDENTIALS_RESENT',
+      ip: ctx?.ip,
+      userAgent: ctx?.userAgent,
+      metadata: { hospitalId: hospital.id, emailSent },
+    });
+
+    return {
+      message: emailSent
+        ? 'Credentials resent successfully'
+        : 'Credentials updated but email delivery failed',
+      emailSent,
     };
   }
 
