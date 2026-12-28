@@ -1,0 +1,71 @@
+name: Restore drill (manual)
+
+# Manual only. Never scheduled, and it never connects to a shared database: it runs against a
+# throwaway Postgres service container that exists only for this run.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:16
+        env:
+          POSTGRES_USER: evuze
+          POSTGRES_PASSWORD: evuze
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://evuze:evuze@localhost:5432/drill_source
+      DIRECT_URL: postgresql://evuze:evuze@localhost:5432/drill_source
+      DRILL_SOURCE_URL: postgresql://evuze:evuze@localhost:5432/drill_source
+      DRILL_TARGET_URL: postgresql://evuze:evuze@localhost:5432/postgres
+      JWT_SECRET: ci-drill-jwt-secret-placeholder
+      JWT_REFRESH_SECRET: ci-drill-refresh-secret-placeholder
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Create the scratch source database
+        run: psql "postgresql://evuze:evuze@localhost:5432/postgres" -c 'create database drill_source'
+
+      - name: Apply migrations and demo seed to the source
+        run: |
+          npx prisma migrate deploy
+          npm run seed
+
+      - name: Drill (backup, restore, verify, smoke)
+        run: node scripts/restore-drill.mjs all --report
+
+      - name: Drop the scratch databases and dumps
+        if: always()
+        run: node scripts/restore-drill.mjs cleanup --dumps
+
+      - name: Show the report
+        if: always()
+        run: cat drill-output/report-*.md 2>/dev/null || true
