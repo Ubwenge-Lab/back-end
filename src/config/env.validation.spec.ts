@@ -100,6 +100,15 @@ describe('collectEnvProblems', () => {
     ).toContain('JWT_REFRESH_SECRET must differ from JWT_SECRET');
   });
 
+  it('ONLINE_PAYMENTS_ENABLED in production names missing provider variables, never values', () => {
+    const p = collectEnvProblems({ ...hardened, APP_ENV: 'production', ONLINE_PAYMENTS_ENABLED: 'true' });
+    expect(p.join('\n')).toMatch(/ONLINE_PAYMENTS_ENABLED=true in production requires FLUTTERWAVE_SECRET_KEY, FLUTTERWAVE_PUBLIC_KEY, FLUTTERWAVE_ENCRYPTION_KEY, FLUTTERWAVE_TEST_MODE/);
+    expect(
+      collectEnvProblems({ ...hardened, ...prodPay, APP_ENV: 'production', ONLINE_PAYMENTS_ENABLED: '1' }),
+    ).toEqual([]);
+    expect(collectEnvProblems({ ...hardened, APP_ENV: 'staging', ONLINE_PAYMENTS_ENABLED: 'true' })).toEqual([]);
+  });
+
   it('production without Flutterwave keys refuses to boot', () => {
     const p = collectEnvProblems({ ...hardened, NODE_ENV: 'production' });
     expect(p.join('\n')).toMatch(/FLUTTERWAVE_SECRET_KEY is required in production/);

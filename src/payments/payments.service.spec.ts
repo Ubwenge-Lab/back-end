@@ -234,6 +234,15 @@ describe('PaymentsService provider verification (Daybreak C3)', () => {
   });
 
   describe('initiatePayment', () => {
+    const prevFlag = process.env.ONLINE_PAYMENTS_ENABLED;
+    beforeEach(() => {
+      process.env.ONLINE_PAYMENTS_ENABLED = 'true';
+    });
+    afterEach(() => {
+      if (prevFlag === undefined) delete process.env.ONLINE_PAYMENTS_ENABLED;
+      else process.env.ONLINE_PAYMENTS_ENABLED = prevFlag;
+    });
+
     it('stores a random server-generated tx_ref before charging, and charges with the same one', async () => {
       const order = {
         id: 'order-9',

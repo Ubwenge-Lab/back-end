@@ -42,6 +42,7 @@ import { isPatientShareSettled } from '../common/utils/hospital-settlement.util'
 import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
 import { obsMetrics } from '../observability/metrics';
 import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
+import { assertOnlinePaymentAllowed } from './online-payments';
 
 /** True only for real production: staging runs NODE_ENV=production with APP_ENV=staging. */
 export function isRealProduction(
@@ -92,6 +93,9 @@ export class PaymentsService {
     if (order.status === 'CANCELLED') {
       throw new BadRequestException('Cannot pay for cancelled order');
     }
+
+    // Kill switch: no payment row and no provider call for an online method.
+    assertOnlinePaymentAllowed(order.paymentMethod);
 
     const existingPayment = await this.prisma.payment.findUnique({
       where: { orderId: order.id },
@@ -664,6 +668,8 @@ export class PaymentsService {
   }
 
   // PROCESS REFUND
+  // NOTE: dead code (no caller). Left as is; it is a refund of an earlier payment, not an initiation,
+  // so it is deliberately not behind ONLINE_PAYMENTS_ENABLED.
 
   async processRefund(orderId: string) {
     const payment = await this.prisma.payment.findFirst({
@@ -786,6 +792,8 @@ export class PaymentsService {
   // CHECKOUT (Create order + initiate payment in one step)
 
   async checkout(userId: string, dto: CheckoutDto) {
+    // Kill switch first, so no order is created for a payment that cannot start.
+    assertOnlinePaymentAllowed(dto.paymentMethod);
     if (
       (dto.paymentMethod === 'MTN_MOMO' ||
         dto.paymentMethod === 'AIRTEL_MONEY') &&
@@ -1107,6 +1115,7 @@ export class PaymentsService {
     dto: CreateCheckoutSessionDto,
     actor: { userId: string; role: string },
   ) {
+    assertOnlinePaymentAllowed(dto.method);
     return await this.prisma.$transaction(async (tx) => {
       const hospitalInvoice = await tx.hospitalInvoice.findUnique({
         where: { id: dto.invoiceId },
