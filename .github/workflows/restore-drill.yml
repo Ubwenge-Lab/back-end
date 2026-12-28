@@ -4,6 +4,8 @@ name: Restore drill (manual)
 # throwaway Postgres service container that exists only for this run.
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/restore-drill-manual]
 
 permissions:
   contents: read
