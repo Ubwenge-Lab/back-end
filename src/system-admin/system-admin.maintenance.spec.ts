@@ -146,6 +146,11 @@ describe('SystemAdminMaintenanceService', () => {
     expect(b64.push).toEqual({ configured: true });
   });
 
+  it('setup-check reports onlinePaymentsEnabled (default false)', () => {
+    expect(svc().getSetupCheck({}).flags.onlinePaymentsEnabled).toBe(false);
+    expect(svc().getSetupCheck({ ONLINE_PAYMENTS_ENABLED: 'true' }).flags.onlinePaymentsEnabled).toBe(true);
+  });
+
   it('setup-check reports gameDayEnabled only outside production', () => {
     expect(svc().getSetupCheck({}).flags.gameDayEnabled).toBe(false);
     expect(svc().getSetupCheck({ GAME_DAY_ENABLED: 'true', APP_ENV: 'staging' }).flags.gameDayEnabled).toBe(true);

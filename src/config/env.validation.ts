@@ -1,6 +1,8 @@
 // Boot-time environment validation. Collects EVERY problem and throws once.
 // Messages name variables and rules only; they never contain secret values.
 
+import { ONLINE_PAYMENT_REQUIRED_ENV } from '../payments/online-payments';
+
 export type AppEnv = 'development' | 'test' | 'staging' | 'production';
 
 const APP_ENVS: AppEnv[] = ['development', 'test', 'staging', 'production'];
@@ -124,6 +126,18 @@ export function collectEnvProblems(env: Env): string[] {
   const redisUrl = str(env, 'REDIS_URL');
   if (redisUrl && !/^rediss?:\/\//i.test(redisUrl)) {
     problems.push('REDIS_URL must start with redis:// or rediss://');
+  }
+
+  // Online payments are off unless ONLINE_PAYMENTS_ENABLED is true/1 (cash only). Turning them on in
+  // production names the provider variables that are missing (the checks below validate their values).
+  if (
+    appEnv === 'production' &&
+    ['true', '1'].includes(str(env, 'ONLINE_PAYMENTS_ENABLED').toLowerCase())
+  ) {
+    const missing = ONLINE_PAYMENT_REQUIRED_ENV.filter((k) => !str(env, k));
+    if (missing.length > 0) {
+      problems.push(`ONLINE_PAYMENTS_ENABLED=true in production requires ${missing.join(', ')}`);
+    }
   }
 
   if (appEnv === 'production') {

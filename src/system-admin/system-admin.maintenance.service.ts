@@ -9,6 +9,7 @@ import { REQUEST_ID_PATTERN } from '../observability/request-id';
 import { buildGrafanaLinks } from '../observability/grafana-links';
 import { enforceVerificationDocs } from '../verification/verification.config';
 import { isPushConfigured } from '../notifications/push-config';
+import { onlinePaymentsEnabled } from '../payments/online-payments';
 
 type Env = Record<string, string | undefined>;
 
@@ -194,6 +195,8 @@ export class SystemAdminMaintenanceService {
         geminiConfigured: set(env, 'GEMINI_API_KEY'),
         // Training failure triggers are on (staging only). Turn off after the exercise.
         gameDayEnabled: gameDayEnabled(env),
+        // Online payments (MoMo/Airtel/card) are off unless ONLINE_PAYMENTS_ENABLED=true. Cash always works.
+        onlinePaymentsEnabled: onlinePaymentsEnabled(env),
       },
     };
   }
