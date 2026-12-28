@@ -140,7 +140,12 @@ export function collectEnvProblems(env: Env): string[] {
     }
   }
 
-  if (appEnv === 'production') {
+  // Flutterwave variables are required (and validated) in production only when online payments are on.
+  // Cash-only production (switch off) may omit them entirely.
+  if (
+    appEnv === 'production' &&
+    ['true', '1'].includes(str(env, 'ONLINE_PAYMENTS_ENABLED').toLowerCase())
+  ) {
     const secret = str(env, 'FLUTTERWAVE_SECRET_KEY');
     const pub = str(env, 'FLUTTERWAVE_PUBLIC_KEY');
     const enc = str(env, 'FLUTTERWAVE_ENCRYPTION_KEY');

@@ -109,18 +109,24 @@ describe('collectEnvProblems', () => {
     expect(collectEnvProblems({ ...hardened, APP_ENV: 'staging', ONLINE_PAYMENTS_ENABLED: 'true' })).toEqual([]);
   });
 
-  it('production without Flutterwave keys refuses to boot', () => {
-    const p = collectEnvProblems({ ...hardened, NODE_ENV: 'production' });
+  it('production with the switch off (cash only) boots without any Flutterwave variable', () => {
+    expect(collectEnvProblems({ ...hardened, NODE_ENV: 'production' })).toEqual([]);
+    expect(collectEnvProblems({ ...hardened, APP_ENV: 'production', ONLINE_PAYMENTS_ENABLED: 'false' })).toEqual([]);
+  });
+
+  it('production with the switch on and missing keys refuses to boot, naming variables only', () => {
+    const p = collectEnvProblems({ ...hardened, NODE_ENV: 'production', ONLINE_PAYMENTS_ENABLED: 'true' });
     expect(p.join('\n')).toMatch(/FLUTTERWAVE_SECRET_KEY is required in production/);
     expect(p.join('\n')).toMatch(/FLUTTERWAVE_PUBLIC_KEY is required in production/);
     expect(p.join('\n')).toMatch(/FLUTTERWAVE_TEST_MODE must be explicitly set/);
   });
 
-  it('production rejects placeholder Flutterwave keys', () => {
+  it('production with the switch on rejects placeholder Flutterwave keys', () => {
     const p = collectEnvProblems({
       ...hardened,
       APP_ENV: 'production',
       ...prodPay,
+      ONLINE_PAYMENTS_ENABLED: 'true',
       FLUTTERWAVE_SECRET_KEY: 'FLWSECK_TEST-your-secret-key',
       FLUTTERWAVE_PUBLIC_KEY: 'FLWPUBK_TEST-dummy',
     });
@@ -128,12 +134,12 @@ describe('collectEnvProblems', () => {
     expect(p.join('\n')).toMatch(/FLUTTERWAVE_PUBLIC_KEY must be a real/);
   });
 
-  it('production accepts real-looking test-mode keys and live keys with TEST_MODE=false', () => {
-    expect(collectEnvProblems({ ...hardened, APP_ENV: 'production', ...prodPay })).toEqual([]);
+  it('production with the switch on and all keys present boots (test keys, and live keys with TEST_MODE=false)', () => {
+    const on = { ...hardened, APP_ENV: 'production', ONLINE_PAYMENTS_ENABLED: 'true' };
+    expect(collectEnvProblems({ ...on, ...prodPay })).toEqual([]);
     expect(
       collectEnvProblems({
-        ...hardened,
-        APP_ENV: 'production',
+        ...on,
         FLUTTERWAVE_SECRET_KEY: ['FLWSECK', '-', 'x'.repeat(20)].join(''),
         FLUTTERWAVE_PUBLIC_KEY: ['FLWPUBK', '-', 'y'.repeat(20)].join(''),
         FLUTTERWAVE_ENCRYPTION_KEY: '4f3a2b1c0d9e8f7a6b5c4d3e',
@@ -144,7 +150,7 @@ describe('collectEnvProblems', () => {
 
   it('production rejects TEST_MODE mismatching key type', () => {
     expect(
-      collectEnvProblems({ ...hardened, APP_ENV: 'production', ...prodPay, FLUTTERWAVE_TEST_MODE: 'false' }).join(),
+      collectEnvProblems({ ...hardened, APP_ENV: 'production', ONLINE_PAYMENTS_ENABLED: 'true', ...prodPay, FLUTTERWAVE_TEST_MODE: 'false' }).join(),
     ).toMatch(/test keys/);
   });
 
@@ -155,7 +161,7 @@ describe('collectEnvProblems', () => {
 
   it('lists EVERY problem at once and never leaks values', () => {
     const secretish = 'my-very-private-value';
-    const env = { APP_ENV: 'production', JWT_SECRET: secretish, ENCRYPTION_KEY: secretish };
+    const env = { APP_ENV: 'production', ONLINE_PAYMENTS_ENABLED: 'true', JWT_SECRET: secretish, ENCRYPTION_KEY: secretish };
     let msg = '';
     try {
       validateEnv(env);
