@@ -1821,20 +1821,27 @@ export class HospitalsService {
 
   async getHospitalStaff(hospitalId: string, userId: string) {
     await this.validateHospitalReadAccess(hospitalId, userId);
-    return this.prisma.hospitalStaff.findMany({
+    const rows = await this.prisma.hospitalStaff.findMany({
       where: { hospitalId },
       select: {
         id: true,
+        userId: true,
         firstName: true,
         lastName: true,
         phone: true,
         department: true,
         status: true,
         createdAt: true,
+        // Read only to derive hasTempPassword; never returned.
+        tempPasswordHash: true,
         user: { select: { email: true, role: true } },
       },
       orderBy: [{ lastName: 'asc' }],
     });
+    return rows.map(({ tempPasswordHash, ...row }) => ({
+      ...row,
+      hasTempPassword: !!tempPasswordHash,
+    }));
   }
 
   // ========================================

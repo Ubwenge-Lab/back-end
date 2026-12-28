@@ -507,8 +507,36 @@ export class HospitalsController {
   @Roles(Role.HOSPITAL_ADMIN, Role.SUPER_ADMIN)
   @ApiOperation({
     summary: 'List all nurses and receptionists for this hospital',
+    description:
+      'Each item carries `id` (HospitalStaff id, used for resend-credentials), `userId` and `hasTempPassword` (true while the staff member has not yet set a permanent password, so credentials can be resent). No password or hash is ever returned.',
   })
   @ApiParam({ name: 'id', description: 'Hospital UUID' })
+  @ApiOkResponse({
+    schema: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'HospitalStaff id' },
+          userId: { type: 'string' },
+          firstName: { type: 'string' },
+          lastName: { type: 'string' },
+          phone: { type: 'string', nullable: true },
+          department: { type: 'string', nullable: true },
+          status: { type: 'string' },
+          createdAt: { type: 'string', format: 'date-time' },
+          hasTempPassword: { type: 'boolean' },
+          user: {
+            type: 'object',
+            properties: {
+              email: { type: 'string' },
+              role: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  })
   getHospitalStaff(@Param('id') id: string, @Req() req: any) {
     return this.hospitalsService.getHospitalStaff(id, req.user.sub);
   }

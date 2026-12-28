@@ -804,7 +804,7 @@ export class AuthService {
         },
       });
 
-      await tx.hospitalStaff.create({
+      const staff = await tx.hospitalStaff.create({
         data: {
           userId: user.id,
           hospitalId: hospital.id,
@@ -835,7 +835,7 @@ export class AuthService {
         });
       }
 
-      return { user };
+      return { user, staff };
     });
 
     let emailSent = false;
@@ -856,6 +856,7 @@ export class AuthService {
     return {
       message: `${dto.role === 'DOCTOR' ? 'Doctor' : 'Staff member'} onboarded successfully.`,
       userId: result.user.id,
+      staffId: result.staff.id,
       emailSent: emailSent === true,
     };
   }
