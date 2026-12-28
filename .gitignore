@@ -70,6 +70,7 @@ scripts/*
 !scripts/cleanup-staging.ts
 !scripts/backup-db.sh
 !scripts/restore-drill.sh
+!scripts/restore-drill.mjs
 !scripts/export-openapi.ts
 !scripts/openapi-env.ts
 !scripts/game-day.mjs
@@ -113,3 +114,6 @@ scratch.ts
 
 # load-testing: per-run output, not test source
 load-testing/memory-log.csv
+
+# Backup/restore drill output (dumps contain real data)
+drill-output/
