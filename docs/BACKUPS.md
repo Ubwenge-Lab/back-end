@@ -1,5 +1,7 @@
 # Backups and restore drill
 
+See also [BACKUP-AND-RESTORE.md](BACKUP-AND-RESTORE.md) (owner runbook and the `scripts/restore-drill.mjs` drill tool).
+
 Scope: the staging/production PostgreSQL database (Neon). Redis holds only cache and queues and is not backed up.
 
 ## What Neon gives us
