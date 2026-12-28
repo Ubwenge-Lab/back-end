@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
+import { onlinePaymentsEnabled } from './online-payments';
 
 @Injectable()
 export class FlutterwaveService implements OnModuleInit {
@@ -28,6 +29,8 @@ export class FlutterwaveService implements OnModuleInit {
   }
 
   onModuleInit() {
+    // Cash-only deployments (ONLINE_PAYMENTS_ENABLED off) need no provider keys: stay silent.
+    if (!onlinePaymentsEnabled()) return;
     this.verifyEnvKeys();
   }
 
