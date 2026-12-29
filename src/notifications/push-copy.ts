@@ -143,3 +143,27 @@ export function buildPushMessage(
   const c = entry[normalizeLocale(locale)];
   return { title: c.title, body: c.body(params) };
 }
+
+/** Generic copy for the SYSTEM_ADMIN push test. Not in PUSH_TYPES: never sent by a domain event. */
+const TEST_COPY: Record<PushLocale, { title: string; body: string }> = {
+  en: {
+    title: 'E-Vuze test notification',
+    body: 'If you can read this, push notifications work on this phone.',
+  },
+  fr: {
+    title: 'Notification de test E-Vuze',
+    body: 'Si vous lisez ceci, les notifications push fonctionnent sur ce téléphone.',
+  },
+  // rw: best effort, needs native review
+  rw: {
+    title: 'Ubutumwa bw’igerageza bwa E-Vuze',
+    body: 'Niba usoma ibi, ubutumwa bugera kuri iyi telefoni.',
+  },
+};
+
+export function buildTestPushMessage(locale?: string | null): {
+  title: string;
+  body: string;
+} {
+  return TEST_COPY[normalizeLocale(locale)];
+}

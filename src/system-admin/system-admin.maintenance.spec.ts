@@ -12,6 +12,7 @@ import { SystemAdminService } from './system-admin.service';
 import { SystemAdminMaintenanceService } from './system-admin.maintenance.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AppointmentRemindersCron } from '../appointments/appointment-reminders.cron';
+import { PushService } from '../notifications/push.service';
 import { AuditService } from '../audit/audit.service';
 import { TrackJob, JobRunService, truncateJobError } from './job-run';
 
@@ -57,6 +58,7 @@ describe('system-admin maintenance routes (HTTP)', () => {
         { provide: SystemAdminMaintenanceService, useValue: maint },
         { provide: AppointmentRemindersCron, useValue: cron },
         { provide: AuditService, useValue: audit },
+        { provide: PushService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -133,28 +135,49 @@ describe('SystemAdminMaintenanceService', () => {
       client_email: `svc@p.example.test`,
       private_key: privateKey,
     });
-    expect(svc().getSetupCheck({}).push).toEqual({ configured: false });
+    expect(svc().getSetupCheck({}).push).toEqual({
+      configured: false,
+      misconfigured: false,
+      firebaseInit: 'skipped',
+    });
     expect(
       svc().getSetupCheck({ FIREBASE_SERVICE_ACCOUNT_JSON: 'nope' }).push,
-    ).toEqual({ configured: false });
+    ).toEqual({
+      configured: false,
+      misconfigured: true,
+      firebaseInit: 'skipped',
+    });
     const on = svc().getSetupCheck({ FIREBASE_SERVICE_ACCOUNT_JSON: sa });
-    expect(on.push).toEqual({ configured: true });
+    expect(on.push).toMatchObject({
+      configured: true,
+      misconfigured: false,
+      projectId: JSON.parse(sa).project_id,
+    });
     expect(JSON.stringify(on)).not.toContain('PRIVATE KEY');
     const b64 = svc().getSetupCheck({
       FIREBASE_SERVICE_ACCOUNT_B64: Buffer.from(sa).toString('base64'),
     });
-    expect(b64.push).toEqual({ configured: true });
+    expect(b64.push.configured).toBe(true);
   });
 
   it('setup-check reports onlinePaymentsEnabled (default false)', () => {
     expect(svc().getSetupCheck({}).flags.onlinePaymentsEnabled).toBe(false);
-    expect(svc().getSetupCheck({ ONLINE_PAYMENTS_ENABLED: 'true' }).flags.onlinePaymentsEnabled).toBe(true);
+    expect(
+      svc().getSetupCheck({ ONLINE_PAYMENTS_ENABLED: 'true' }).flags
+        .onlinePaymentsEnabled,
+    ).toBe(true);
   });
 
   it('setup-check reports gameDayEnabled only outside production', () => {
     expect(svc().getSetupCheck({}).flags.gameDayEnabled).toBe(false);
-    expect(svc().getSetupCheck({ GAME_DAY_ENABLED: 'true', APP_ENV: 'staging' }).flags.gameDayEnabled).toBe(true);
-    expect(svc().getSetupCheck({ GAME_DAY_ENABLED: 'true', APP_ENV: 'production' }).flags.gameDayEnabled).toBe(false);
+    expect(
+      svc().getSetupCheck({ GAME_DAY_ENABLED: 'true', APP_ENV: 'staging' })
+        .flags.gameDayEnabled,
+    ).toBe(true);
+    expect(
+      svc().getSetupCheck({ GAME_DAY_ENABLED: 'true', APP_ENV: 'production' })
+        .flags.gameDayEnabled,
+    ).toBe(false);
   });
 
   it('setup-check returns only booleans/non-secret flags and no secret values', () => {
@@ -244,7 +267,9 @@ describe('SystemAdminMaintenanceService', () => {
       GRAFANA_TEMPO_UID: 'tempo1',
       OTEL_EXPORTER_OTLP_HEADERS: 'Authorization=Basic SHOULD_NOT_APPEAR',
     });
-    expect(withEnv.grafanaLogsUrl).toContain('https://example.grafana.net/explore?');
+    expect(withEnv.grafanaLogsUrl).toContain(
+      'https://example.grafana.net/explore?',
+    );
     expect(withEnv.grafanaTraceUrl).toContain('/explore?');
     expect(JSON.stringify(withEnv)).not.toContain('SHOULD_NOT_APPEAR');
   });
@@ -338,6 +363,7 @@ describe('POST /system-admin/jobs/appointment-reminders/run', () => {
         { provide: SystemAdminMaintenanceService, useValue: {} },
         { provide: AppointmentRemindersCron, useValue: cron },
         { provide: AuditService, useValue: audit },
+        { provide: PushService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -392,5 +418,119 @@ describe('POST /system-admin/jobs/appointment-reminders/run', () => {
         metadata: { considered: 4, sent: 3 },
       }),
     );
+  });
+});
+
+describe('POST /system-admin/push/test', () => {
+  let app: INestApplication;
+  const diagnosis = {
+    configured: true,
+    misconfigured: false,
+    firebaseInit: 'ok',
+    devices: { active: 1, revoked: 0 },
+    prefs: {
+      pushEnabled: true,
+      appointmentReminders: true,
+      medicationReminders: true,
+      quietHoursActiveNow: false,
+    },
+    send: {
+      attempted: true,
+      sent: 0,
+      failed: 1,
+      errorCodes: ['messaging/mismatched-credential'],
+    },
+    hint: 'x',
+  };
+  const push = {
+    diagnose: jest.fn().mockResolvedValue({ userId: 'target-1', diagnosis }),
+  };
+  const audit = { log: jest.fn().mockResolvedValue(undefined) };
+  beforeAll(async () => {
+    const mod = await Test.createTestingModule({
+      controllers: [SystemAdminController],
+      providers: [
+        { provide: SystemAdminService, useValue: {} },
+        { provide: SystemAdminMaintenanceService, useValue: {} },
+        { provide: AppointmentRemindersCron, useValue: {} },
+        { provide: AuditService, useValue: audit },
+        { provide: PushService, useValue: push },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useClass(FakeJwtGuard)
+      .compile();
+    app = mod.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }),
+    );
+    await app.init();
+  });
+  afterAll(async () => app?.close());
+  beforeEach(() => {
+    push.diagnose.mockClear();
+    audit.log.mockClear();
+  });
+  const url = '/system-admin/push/test';
+
+  it('403 for every non-SYSTEM_ADMIN role: nothing runs, nothing audited', async () => {
+    for (const role of [
+      'SUPER_ADMIN',
+      'HOSPITAL_ADMIN',
+      'DOCTOR',
+      'PATIENT',
+      'PHARMACIST',
+    ]) {
+      await request(app.getHttpServer())
+        .post(url)
+        .set('Authorization', role)
+        .send({ email: 'a@b.co' })
+        .expect(403);
+    }
+    expect(push.diagnose).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it('rejects a bad body', async () => {
+    await request(app.getHttpServer())
+      .post(url)
+      .set('Authorization', 'SYSTEM_ADMIN')
+      .send({ email: 'nope' })
+      .expect(400);
+    await request(app.getHttpServer())
+      .post(url)
+      .set('Authorization', 'SYSTEM_ADMIN')
+      .send({ email: 'a@b.co', send: 'yes' })
+      .expect(400);
+  });
+
+  it('SYSTEM_ADMIN: diagnosis only by default, no-store, audited PUSH_TEST without the e-mail', async () => {
+    const res = await request(app.getHttpServer())
+      .post(url)
+      .set('Authorization', 'SYSTEM_ADMIN')
+      .send({ email: 'a@b.co' })
+      .expect(200);
+    expect(res.body).toEqual(diagnosis);
+    expect(res.headers['cache-control']).toContain('no-store');
+    expect(push.diagnose).toHaveBeenCalledWith('a@b.co', { send: false });
+    expect(audit.log).toHaveBeenCalledTimes(1);
+    const entry = audit.log.mock.calls[0][0];
+    expect(entry).toMatchObject({
+      actorId: 'u1',
+      action: 'PUSH_TEST',
+      targetType: 'USER',
+      targetId: 'target-1',
+    });
+    expect(JSON.stringify(entry)).not.toContain('a@b.co');
+  });
+
+  it('send: true is passed through', async () => {
+    await request(app.getHttpServer())
+      .post(url)
+      .set('Authorization', 'SYSTEM_ADMIN')
+      .send({ email: 'a@b.co', send: true })
+      .expect(200);
+    expect(push.diagnose).toHaveBeenCalledWith('a@b.co', { send: true });
+    expect(audit.log.mock.calls[0][0].metadata.send).toBe(true);
   });
 });

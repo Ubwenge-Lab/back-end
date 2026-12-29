@@ -129,6 +129,48 @@ The server schedules nothing. `GET /api/prescription-requests` and `/:id` return
 7. Log out (`DELETE /notifications/devices/:token`) and confirm no push arrives afterwards. Uninstall the app, trigger an event, and confirm the token ends up revoked.
 8. Watch the Render logs: no tokens, no key material, no repeated warnings.
 
+## Troubleshooting: Push is not arriving
+
+Run `POST /system-admin/push/test` (SYSTEM_ADMIN only, 5 per minute, audited as `PUSH_TEST`, `Cache-Control: no-store`):
+
+```json
+{ "email": "owner@example.com", "send": false }
+```
+
+`send` defaults to `false` (diagnosis only, nothing is sent). With `"send": true` it sends **one** generic, localised test push ("E-Vuze test notification") to the account's active devices. The response never contains a token or a credential:
+
+```json
+{
+  "configured": true, "misconfigured": false,
+  "firebaseInit": "ok", "firebaseProjectId": "e-vuze-5521a",
+  "devices": { "active": 1, "revoked": 0, "platforms": ["android"], "lastRegisteredAt": "...", "lastSeen": "..." },
+  "prefs": { "pushEnabled": true, "appointmentReminders": true, "medicationReminders": true, "quietHoursActiveNow": false },
+  "send": { "attempted": true, "sent": 0, "failed": 1, "errorCodes": ["messaging/mismatched-credential"] },
+  "hint": "The service account on the server belongs to a different Firebase project than the app's google-services.json. Expected project e-vuze-5521a (staging): ..."
+}
+```
+
+How to read it:
+
+| Where it stops | What it means | Fix |
+| --- | --- | --- |
+| `configured: false`, `misconfigured: false` | No service-account variable on the server | Set `FIREBASE_SERVICE_ACCOUNT_JSON` or `_B64` and redeploy |
+| `misconfigured: true` | Variable set but not a valid key | Re-paste the whole JSON |
+| `firebaseInit: "failed"` | The SDK rejected the key (see `app/...` code in the hint) | New key for project `e-vuze-5521a` |
+| `devices.active: 0` | The app never registered a token (or FCM revoked it) | On the phone: sign in, allow notifications, check Profile > push setup in the app |
+| `send.skippedBecause: "prefs"` / `"quiet-hours"` | Account has push off, or quiet hours (Kigali time) are active now | Change the preference |
+| `errorCodes` contains `messaging/registration-token-not-registered` | Stale token (reinstall, data cleared) | Open the app while signed in to register a new token |
+| `messaging/mismatched-credential` or `messaging/sender-id-mismatch` | The server's service account and the app's `google-services.json` are from different Firebase projects (expected `e-vuze-5521a` on staging) | Use one project for both |
+| `messaging/third-party-auth-error` | Platform auth problem (APNs key on iOS; FCM API disabled on Android) | Fix in the Firebase console |
+| `messaging/internal-error`, `server-unavailable` | Temporary FCM failure | Retry later |
+
+Notes:
+
+- The test does **not** revoke dead tokens (a diagnosis has no side effects); the normal send path still revokes tokens that FCM reports as not registered or invalid.
+- `GET /system-admin/setup-check` shows `push: { configured, misconfigured, firebaseInit, projectId? }`. `firebaseInit` is cached state: `not-initialised-yet` until the first push or test, because reading the check never initialises Firebase. Only `project_id` (not secret) is shown.
+- The server logs one warning per process per reason (not configured, push off, quiet hours, no device, each FCM error code, Firebase init failure), so the Render log shows why push is silent without a line per message.
+- If the test is accepted by FCM but nothing shows on the phone, the cause is on the device (notification channel disabled, battery optimisation, Do Not Disturb, or an app build for another Firebase project).
+
 ## What is not covered
 
 Real FCM delivery cannot be proven without the key; the code paths are covered by tests with `firebase-admin` mocked. iOS also needs the APNs key in Firebase. Topics, web push and server-side medication scheduling are intentionally not built.

@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Header,
@@ -29,6 +30,8 @@ import { SystemAdminMaintenanceService } from './system-admin.maintenance.servic
 import { RequestLookupQueryDto } from './dto-request-lookup';
 import { AppointmentRemindersCron } from '../appointments/appointment-reminders.cron';
 import { AuditService } from '../audit/audit.service';
+import { PushService } from '../notifications/push.service';
+import { PushTestDto } from './dto-push-test';
 
 @ApiTags('System Admin')
 @Controller('system-admin')
@@ -41,6 +44,7 @@ export class SystemAdminController {
     private readonly maintenance: SystemAdminMaintenanceService,
     private readonly remindersCron: AppointmentRemindersCron,
     private readonly audit: AuditService,
+    private readonly push: PushService,
   ) {}
 
   // Super admin sees the same platform stats; the user list below stays system-admin only.
@@ -123,6 +127,43 @@ export class SystemAdminController {
     return { job: 'appointment-reminders', ...result };
   }
 
+  // ---- Push diagnostics ----
+
+  /**
+   * "Push is not arriving": explains why for one account. Diagnosis only unless `send: true`,
+   * which sends ONE generic test push. The response never contains a token or a credential.
+   */
+  @Post('push/test')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'Diagnose push for an account and optionally send one test push (SYSTEM_ADMIN only, 5/min, audited as PUSH_TEST). Never returns tokens or credentials; error codes only. The test does not revoke dead tokens.',
+  })
+  async pushTest(@Req() req: any, @Body() dto: PushTestDto) {
+    const { userId, diagnosis } = await this.push.diagnose(dto.email, {
+      send: dto.send === true,
+    });
+    await this.audit.log({
+      actorId: req.user?.sub ?? req.user?.id,
+      actorRole: req.user?.role,
+      action: 'PUSH_TEST',
+      targetType: 'USER',
+      targetId: userId,
+      metadata: {
+        send: dto.send === true,
+        configured: diagnosis.configured,
+        devicesActive: diagnosis.devices.active,
+        skippedBecause: diagnosis.send.skippedBecause ?? null,
+        sent: diagnosis.send.sent,
+        failed: diagnosis.send.failed,
+        errorCodes: diagnosis.send.errorCodes,
+      },
+    });
+    return diagnosis;
+  }
+
   // ---- Audit logs (SYSTEM_ADMIN only: SUPER_ADMIN is excluded by the class-level @Roles) ----
 
   @Get('audit-logs')
@@ -130,13 +171,34 @@ export class SystemAdminController {
     summary:
       'Audit log browser (newest first). Plain array body; X-Total-Count and X-Next-Cursor headers describe paging. Actor e-mail, IP and user agent are not returned and metadata is redacted. Cache-Control: private, no-store',
   })
-  @ApiQuery({ name: 'limit', required: false, description: `Max rows (default ${DEFAULT_LIST_LIMIT}, max ${MAX_LIST_LIMIT})` })
-  @ApiQuery({ name: 'cursor', required: false, description: 'Value of the previous response X-Next-Cursor header' })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: `Max rows (default ${DEFAULT_LIST_LIMIT}, max ${MAX_LIST_LIMIT})`,
+  })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'Value of the previous response X-Next-Cursor header',
+  })
   @ApiQuery({ name: 'action', required: false, example: 'LOGIN_SUCCESS' })
   @ApiQuery({ name: 'actorId', required: false })
-  @ApiQuery({ name: 'entity', required: false, description: 'Target type, e.g. User, APPOINTMENT', example: 'APPOINTMENT' })
-  @ApiQuery({ name: 'from', required: false, description: 'ISO instant, or YYYY-MM-DD (start of that Kigali day)' })
-  @ApiQuery({ name: 'to', required: false, description: 'ISO instant, or YYYY-MM-DD (end of that Kigali day)' })
+  @ApiQuery({
+    name: 'entity',
+    required: false,
+    description: 'Target type, e.g. User, APPOINTMENT',
+    example: 'APPOINTMENT',
+  })
+  @ApiQuery({
+    name: 'from',
+    required: false,
+    description: 'ISO instant, or YYYY-MM-DD (start of that Kigali day)',
+  })
+  @ApiQuery({
+    name: 'to',
+    required: false,
+    description: 'ISO instant, or YYYY-MM-DD (end of that Kigali day)',
+  })
   async getAuditLogs(
     @Res({ passthrough: true }) res: Response,
     @Query('limit') limit?: string,

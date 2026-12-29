@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AuditController } from './audit.controller';
 import { AuditService } from './audit.service';
+import { PushService } from '../notifications/push.service';
 import { toAuditLogView, redactMetadata } from './audit-view';
 import { SystemAdminController } from '../system-admin/system-admin.controller';
 import { SystemAdminService } from '../system-admin/system-admin.service';
@@ -117,6 +118,7 @@ describe('audit routes: role matrix (HTTP)', () => {
         { provide: SystemAdminMaintenanceService, useValue: {} },
         { provide: AppointmentRemindersCron, useValue: {} },
         { provide: AuditService, useValue: audit },
+        { provide: PushService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)

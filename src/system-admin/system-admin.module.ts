@@ -5,9 +5,10 @@ import { SystemAdminMaintenanceService } from './system-admin.maintenance.servic
 import { JobRunService } from './job-run';
 import { AppointmentsModule } from '../appointments/appointments.module';
 import { AuditModule } from '../audit/audit.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [AppointmentsModule, AuditModule],
+  imports: [AppointmentsModule, AuditModule, NotificationsModule],
   controllers: [SystemAdminController],
   providers: [SystemAdminService, SystemAdminMaintenanceService, JobRunService],
   exports: [JobRunService],
