@@ -139,6 +139,11 @@ export class AuthController {
       properties: {
         message: { type: 'string' },
         userId: { type: 'string' },
+        staffId: {
+          type: 'string',
+          description:
+            'HospitalStaff id; use it for POST /auth/hospital-staff/{staffId}/resend-credentials',
+        },
         emailSent: { type: 'boolean' },
       },
     },

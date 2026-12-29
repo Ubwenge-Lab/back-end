@@ -5213,6 +5213,10 @@
                     "message": {
                       "type": "string"
                     },
+                    "staffId": {
+                      "description": "HospitalStaff id; use it for POST /auth/hospital-staff/{staffId}/resend-credentials",
+                      "type": "string"
+                    },
                     "userId": {
                       "type": "string"
                     }
@@ -8610,6 +8614,7 @@
     },
     "/api/hospitals/{id}/staff": {
       "get": {
+        "description": "Each item carries `id` (HospitalStaff id, used for resend-credentials), `userId` and `hasTempPassword` (true while the staff member has not yet set a permanent password, so credentials can be resent). No password or hash is ever returned.",
         "operationId": "HospitalsController_getHospitalStaff",
         "parameters": [
           {
@@ -8624,6 +8629,60 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "properties": {
+                      "createdAt": {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "department": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "firstName": {
+                        "type": "string"
+                      },
+                      "hasTempPassword": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "description": "HospitalStaff id",
+                        "type": "string"
+                      },
+                      "lastName": {
+                        "type": "string"
+                      },
+                      "phone": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "user": {
+                        "properties": {
+                          "email": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "userId": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
             "description": ""
           }
         },

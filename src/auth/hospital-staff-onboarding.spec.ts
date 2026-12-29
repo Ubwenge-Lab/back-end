@@ -16,7 +16,7 @@ const dto: any = {
 function build(opts: { sendResult?: boolean | Error; staff?: any } = {}) {
   const tx: any = {
     user: { create: jest.fn().mockResolvedValue({ id: 'u-new' }) },
-    hospitalStaff: { create: jest.fn().mockResolvedValue({}) },
+    hospitalStaff: { create: jest.fn().mockResolvedValue({ id: 's-new' }) },
     doctor: { create: jest.fn() },
   };
   const prisma: any = {
@@ -73,6 +73,7 @@ describe('onboardHospitalStaff', () => {
     expect(res).toEqual({
       message: 'Staff member onboarded successfully.',
       userId: 'u-new',
+      staffId: 's-new',
       emailSent: true,
     });
   });
