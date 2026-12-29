@@ -2128,6 +2128,24 @@
         ],
         "type": "object"
       },
+      "PushTestDto": {
+        "properties": {
+          "email": {
+            "description": "E-mail of the account to test (the caller or any user). Not echoed back.",
+            "example": "patient@example.com",
+            "type": "string"
+          },
+          "send": {
+            "default": false,
+            "description": "true: send ONE generic test push to the account's active devices. false/omitted: diagnosis only, nothing is sent.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
       "QuietHoursDto": {
         "properties": {
           "end": {
@@ -15390,6 +15408,36 @@
           }
         ],
         "summary": "Run the appointment-reminder job now (SYSTEM_ADMIN only, idempotent, audited)",
+        "tags": [
+          "System Admin"
+        ]
+      }
+    },
+    "/api/system-admin/push/test": {
+      "post": {
+        "operationId": "SystemAdminController_pushTest",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushTestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Diagnose push for an account and optionally send one test push (SYSTEM_ADMIN only, 5/min, audited as PUSH_TEST). Never returns tokens or credentials; error codes only. The test does not revoke dead tokens.",
         "tags": [
           "System Admin"
         ]

@@ -8,7 +8,12 @@ import { looksLikePlaceholder, resolveAppEnv } from '../config/env.validation';
 import { REQUEST_ID_PATTERN } from '../observability/request-id';
 import { buildGrafanaLinks } from '../observability/grafana-links';
 import { enforceVerificationDocs } from '../verification/verification.config';
-import { isPushConfigured } from '../notifications/push-config';
+import {
+  isPushConfigured,
+  isPushMisconfigured,
+  loadServiceAccount,
+} from '../notifications/push-config';
+import { pushRuntimeState } from '../notifications/push-diagnosis';
 import { onlinePaymentsEnabled } from '../payments/online-payments';
 
 type Env = Record<string, string | undefined>;
@@ -180,7 +185,21 @@ export class SystemAdminMaintenanceService {
             : true;
         return { name: requested, configured };
       })(),
-      push: { configured: isPushConfigured(env) },
+      // Cached state only: reading the setup check never initialises Firebase.
+      push: (() => {
+        const configured = isPushConfigured(env);
+        const projectId = configured
+          ? loadServiceAccount(env)?.project_id
+          : undefined;
+        return {
+          configured,
+          misconfigured: isPushMisconfigured(env),
+          firebaseInit: configured
+            ? pushRuntimeState.firebaseInit
+            : ('skipped' as const),
+          ...(projectId ? { projectId } : {}),
+        };
+      })(),
       jwt: {
         accessSecretOk: jwtOk('JWT_SECRET'),
         refreshSecretOk: jwtOk('JWT_REFRESH_SECRET'),

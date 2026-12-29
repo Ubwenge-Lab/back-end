@@ -54,7 +54,7 @@ describe('PushService', () => {
     process.env = saved;
   });
 
-  it('is inert without credentials: no SDK, no DB, one debug line, no warn', async () => {
+  it('is inert without credentials: no SDK, no DB, one warning per process', async () => {
     const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation();
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     const { svc, prisma } = build();
@@ -68,8 +68,8 @@ describe('PushService', () => {
     }
     expect(imports).not.toHaveBeenCalled();
     expect(prisma.deviceToken.findMany).not.toHaveBeenCalled();
-    expect(debug).toHaveBeenCalledTimes(1);
-    expect(warn).not.toHaveBeenCalled();
+    expect(debug).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('sends localized data+notification messages (account language wins)', async () => {
