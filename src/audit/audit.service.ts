@@ -5,6 +5,7 @@ import { DiscordService } from "../notifications/discord.service";
 import { ListPage, toListPage } from "../common/utils/pagination";
 import { redactMetadata, toAuditLogView } from "./audit-view";
 import { fromKigaliWallClock } from "../common/time/kigali";
+import { reportSilentFailure } from '../observability/silent-failure';
 export interface WriteAuditParams {
     actorId?: string;
     actorRole?: string;
@@ -46,6 +47,7 @@ export class AuditService {
             // Low-urgency feed: the Discord service applies an allow-list and throttles (no personal data).
             this.discord.notifyAudit({ action: params.action, outcome: params.outcome, metadata: params.metadata })
         } catch (error) {
+            reportSilentFailure('audit', 'write', error)
             this.logger.error(`AuditService: failed to write log [action=${params.action}]`, error instanceof Error ? error.stack : String(error),)
         }
     }
@@ -64,6 +66,7 @@ export class AuditService {
             }
             return count
         } catch (error) {
+            reportSilentFailure('audit', 'cleanup', error)
             this.logger.error('AuditService: failed to delete old logs', error instanceof Error ? error.stack : String(error));
             return 0
         }

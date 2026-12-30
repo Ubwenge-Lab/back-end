@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { detectVerificationFileType, VerificationFileType } from './file-type.util';
 import { maxFileBytes, OPTIONAL_SLOTS, REQUIRED_SLOTS } from './verification.config';
 import { VerificationService } from './verification.service';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 /**
  * Legacy sign-up document fields -> verification slots. DEPRECATED fields: clients should
@@ -183,9 +184,11 @@ export class SignupDocumentsService {
         this.logger.warn(
           `sign-up document for ${type} ${subjectId} (${f.docType}) could not be stored; keeping the legacy column (${(e as Error)?.name ?? 'error'})`,
         );
-        await this.fallbackToColumn(type, subjectId, f).catch(() =>
-          this.logger.error(`sign-up document fallback failed for ${type} ${subjectId}`),
-        );
+        reportSilentFailure('storage', 'signup-document', e);
+        await this.fallbackToColumn(type, subjectId, f).catch((fe) => {
+          this.logger.error(`sign-up document fallback failed for ${type} ${subjectId}`);
+          reportSilentFailure('storage', 'signup-document-fallback', fe);
+        });
       }
     }
     return stored;

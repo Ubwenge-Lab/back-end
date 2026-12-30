@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
 import { generateIcsString } from '../utils/ics.util';
 import { formatKigali, formatKigaliDateTime } from '../common/time/kigali';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class EmailService {
@@ -20,6 +21,8 @@ export class EmailService {
 
     if (!apiKey) {
       this.logger.warn('RESEND_API_KEY is not set - emails will not be sent');
+      // In production a missing key silently drops every email: say so once (deduped per process).
+      if (process.env.NODE_ENV === 'production') reportSilentFailure('email', 'unconfigured', 'NotConfigured');
       return;
     }
 
@@ -29,7 +32,7 @@ export class EmailService {
 
   async sendCustomEmail(to: string, subject: string, message: string) {
     if (!this.resend) {
-      this.logger.debug(`Email skipped (not configured): ${subject}`);
+      this.logger.warn(`Email skipped (not configured): ${subject}`);
       return;
     }
     try {
@@ -41,6 +44,7 @@ export class EmailService {
       });
     } catch (error) {
       this.logger.error(`Failed to send email to ${to}`, error);
+      reportSilentFailure('email', 'sendCustomEmail', error);
     }
   }
 
@@ -96,7 +100,7 @@ export class EmailService {
 
   async sendVerificationEmail(email: string, code: string) {
     if (!this.resend) {
-      this.logger.debug('Email skipped: Resend not configured');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -129,6 +133,7 @@ export class EmailService {
       this.logger.debug(` Verification email sent to ${email}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendVerificationEmail', error);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send verification email',
@@ -143,7 +148,7 @@ export class EmailService {
 
   async sendPasswordResetEmail(email: string, resetCode: string) {
     if (!this.resend) {
-      this.logger.debug('Email skipped: Resend not configured');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -176,6 +181,7 @@ export class EmailService {
       this.logger.debug(`Password reset email sent to ${email}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendPasswordResetEmail', error);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send password reset email',
@@ -220,6 +226,7 @@ export class EmailService {
       return true;
     } catch (error) {
       this.logger.error(`Consent code email failed: ${(error as Error).name}`);
+      reportSilentFailure('email', 'sendPatientConsentCode', error);
       return false;
     }
   }
@@ -236,7 +243,7 @@ export class EmailService {
     message: string;
   }) {
     if (!this.resend) {
-      this.logger.debug('Email skipped: Resend not configured');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -288,6 +295,7 @@ export class EmailService {
       this.logger.debug(`Order notification sent to ${data.email}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendOrderNotification', error);
     }
   }
 
@@ -350,6 +358,7 @@ export class EmailService {
       this.logger.debug(`Pharmacy approval email sent to ${email}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendPharmacyApproval', error);
     }
   }
 
@@ -406,6 +415,7 @@ export class EmailService {
       this.logger.debug(`Pharmacy update notification sent to ${email}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendPharmacyUpdateNotification', error);
     }
   }
 
@@ -419,7 +429,7 @@ export class EmailService {
     pharmacyName: string,
   ) {
     if (!this.resend) {
-      this.logger.debug('Email skipped: Resend not configured');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -468,6 +478,7 @@ export class EmailService {
       this.logger.debug(`Branch credentials email sent to ${email}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendBranchCredentials', error);
     }
   }
 
@@ -520,6 +531,7 @@ export class EmailService {
       });
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendBranchApproval', error);
     }
   }
 
@@ -535,7 +547,7 @@ export class EmailService {
     role: string,
   ) {
     if (!this.resend) {
-      this.logger.debug('Email skipped: Resend not configured');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -609,6 +621,7 @@ export class EmailService {
       this.logger.debug(`Staff credentials email sent to ${email}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendStaffCredentials', error);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send staff credentials email',
@@ -641,7 +654,7 @@ export class EmailService {
     const emoji = roleEmojis[role.toUpperCase()] ?? '🏥';
 
     if (!this.resend) {
-      this.logger.debug('Email skipped: Resend not configured');
+      this.logger.warn('Email skipped: Resend not configured');
       return false;
     }
 
@@ -700,6 +713,7 @@ export class EmailService {
       return true;
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendHospitalStaffCredentials', error);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send credentials email',
@@ -817,7 +831,7 @@ export class EmailService {
     `);
 
     if (!this.resend) {
-      this.logger.debug('Email skipped: Resend not configured');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -849,6 +863,7 @@ export class EmailService {
       this.logger.debug(`Appointment confirmation sent to ${data.email}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendAppointmentConfirmation', error);
     }
   }
 
@@ -868,7 +883,7 @@ export class EmailService {
     prescriptionPdfBuffer: Buffer | null;
   }) {
     if (!this.resend) {
-      this.logger.debug('Email skipped: Resend not configured');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -956,6 +971,7 @@ export class EmailService {
       this.logger.debug(`Invoice PDF email sent to ${data.to}`);
     } catch (error) {
       this.logger.error('Resend error sending invoice PDF:', error.message);
+      reportSilentFailure('email', 'sendInvoicePdf', error);
     }
   }
 
@@ -1007,6 +1023,7 @@ export class EmailService {
       );
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendSuperAdminAlert', error);
     }
   }
 
@@ -1040,6 +1057,7 @@ export class EmailService {
       this.logger.debug(`Stock alert email sent to ${email} for ${itemName}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendStockAlertEmail', error);
     }
   }
 
@@ -1074,6 +1092,7 @@ export class EmailService {
       this.logger.debug(`Expiry alert email sent to ${email} for ${itemName}`);
     } catch (error) {
       this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendExpiryAlertEmail', error);
     }
   }
 }

@@ -18,6 +18,7 @@ import {
   captureServerError,
   shouldReportToSentry,
 } from '../../observability/sentry-context';
+import { reportSilentFailure } from '../../observability/silent-failure';
 
 @Catch()
 export class GlobalExceptionFilter extends BaseExceptionFilter {
@@ -119,6 +120,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
           : 'No stack trace available.',
       }).catch((err) => {
         this.logger.warn(`Failed to send email alert: ${err.message}`);
+        reportSilentFailure('email', 'error-alert', err);
       });
     }
 

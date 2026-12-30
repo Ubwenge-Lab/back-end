@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { ScanStorageService } from '../scans/scan-storage.service';
 import { purgeScanObjects, SCAN_PURGE_BATCH } from '../scans/scan-purge.util';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 /** Soft-deleted scans younger than this are left to the request that deleted them. */
 export const SCAN_PURGE_GRACE_MS = 10 * 60 * 1000;
@@ -44,6 +45,8 @@ export class GrowthCleanupService {
   }> {
     let idempotencyKeys = 0;
     let expiredSessions = 0;
+    let stepFailures = 0;
+    let lastError: unknown;
     const cutoff = new Date(now.getTime() - IDEMPOTENCY_KEY_TTL_MS);
     // One try/catch per table: a failing step never blocks the others.
     const steps: [string, () => Promise<{ count: number }>][] = [
@@ -56,6 +59,8 @@ export class GrowthCleanupService {
         idempotencyKeys += (await del()).count;
       } catch (e) {
         this.logger.error(`${table} cleanup failed: ${(e as Error).name}`);
+        stepFailures++;
+        lastError = e;
       }
     }
     try {
@@ -65,6 +70,8 @@ export class GrowthCleanupService {
       expiredSessions = r.count;
     } catch (e) {
       this.logger.error(`auth_sessions cleanup failed: ${(e as Error).name}`);
+      stepFailures++;
+      lastError = e;
     }
     try {
       if (this.scanStorage.isConfigured()) {
@@ -82,7 +89,11 @@ export class GrowthCleanupService {
       }
     } catch (e) {
       this.logger.error(`scan purge retry failed: ${(e as Error).name}`);
+      stepFailures++;
+      lastError = e;
     }
+    // One report per run with the number of failed steps (never one per table).
+    if (stepFailures > 0) reportSilentFailure('job', 'growth-table-cleanup', lastError, { count: stepFailures });
     this.logger.log(
       `growth cleanup: deleted ${idempotencyKeys} idempotency keys, ${expiredSessions} expired sessions`,
     );

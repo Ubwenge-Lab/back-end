@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 const PLATFORM_SUBSCRIPTION_FEE = 50;
 
 import { SentryCron } from '@sentry/nestjs';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class PlatformBillingService {
@@ -29,6 +30,7 @@ export class PlatformBillingService {
 
     let processed = 0;
     let failed = 0;
+    let lastError: unknown;
 
     for (const hospital of hospitals) {
       try {
@@ -55,8 +57,11 @@ export class PlatformBillingService {
         this.logger.error(
           `Failed to bill hospital ${hospital.id}: ${message}`,
         );
+        lastError = err;
       }
     }
+    // One report per run with the failure count (never one per hospital).
+    if (failed > 0) reportSilentFailure('job', 'platform-monthly-subscription', lastError, { count: failed });
 
     this.logger.log(
       `Monthly billing complete — processed: ${processed}, failed: ${failed}`,

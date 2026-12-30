@@ -24,6 +24,7 @@ import {
   buildScanKey,
   detectScanMime,
 } from './scan.util';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 type Caller = { sub: string; role: string };
 type UploadedBuf = { buffer: Buffer; size: number };
@@ -299,7 +300,8 @@ export class ScansService {
     });
     try {
       await this.storage.remove(scan.objectKey);
-    } catch {
+    } catch (e) {
+      reportSilentFailure('storage', 'scan-remove', e);
       this.logger.warn(`Scan ${scan.id} soft-deleted but object removal failed`);
     }
     return { message: 'Scan deleted' };

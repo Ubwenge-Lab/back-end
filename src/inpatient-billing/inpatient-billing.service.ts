@@ -14,6 +14,7 @@ import { insuredInvoiceFields } from '../common/utils/insurance-coverage.util';
 import { refreshPendingClaimAmount } from '../claims/claim-amount.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { LogSupplyDto } from './dto/log-supply.dto';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class InpatientBillingService {
@@ -60,6 +61,7 @@ export class InpatientBillingService {
           error instanceof Error ? error.message : 'unknown error'
         }`,
       );
+      reportSilentFailure('payment', 'insurance-claim-dispatch', error);
     }
   }
 
@@ -120,6 +122,8 @@ export class InpatientBillingService {
       select: { id: true },
     });
 
+    let wardChargeFailed = 0;
+    let wardChargeLastError: unknown;
     for (const candidate of activeAdmissions) {
       let newInsuredInvoiceId: string | null = null;
       try {
@@ -208,9 +212,15 @@ export class InpatientBillingService {
         this.logger.error(
           `Failed to charge bed fee for admission ${candidate.id}: ${message}`,
         );
+        wardChargeFailed++;
+        wardChargeLastError = error;
       }
     }
 
+    // One report per run with the failure count (never one per admission).
+    if (wardChargeFailed > 0) {
+      reportSilentFailure('job', 'inpatient-daily-ward-charges', wardChargeLastError, { count: wardChargeFailed });
+    }
     this.logger.log('Finished daily ward charge aggregation.');
   }
 

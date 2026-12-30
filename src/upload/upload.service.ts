@@ -23,6 +23,7 @@ import {
   uploadStorageEnabled,
   verifyDocRef,
 } from '../common/legacy-documents/document-ref';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 /** Lifetime of the signed read URL handed back with an upload. */
 export const UPLOAD_PREVIEW_TTL_SECONDS = 300;
@@ -255,7 +256,7 @@ export class UploadService {
     }
     const s = getLegacyDocumentStorage();
     if (!s.isConfigured()) return { deleted: false };
-    await s.delete(key).catch(() => undefined);
+    await s.delete(key).catch((e) => reportSilentFailure('storage', 'upload-delete', e));
     return { deleted: true };
   }
 

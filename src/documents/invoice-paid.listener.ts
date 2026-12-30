@@ -9,6 +9,7 @@ import {
 } from './pdf.service';
 import { EmailService } from '../notifications/email.service';
 import { InvoicePaidEvent } from './invoice-paid.event';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class InvoicePaidListener {
@@ -29,6 +30,7 @@ export class InvoicePaidListener {
       this.logger.error(
         `Failed to process invoice.paid for ${event.invoiceId}: ${msg}`,
       );
+      reportSilentFailure('email', 'invoice-paid', err);
     }
   }
 

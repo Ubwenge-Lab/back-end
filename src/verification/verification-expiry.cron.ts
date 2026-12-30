@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { SentryCron } from '@sentry/nestjs';
 import { VerificationReviewService } from './verification-review.service';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class VerificationExpiryCron {
@@ -20,6 +21,7 @@ export class VerificationExpiryCron {
       await this.review.sweepExpired();
     } catch (e) {
       this.logger.error(`Verification expiry sweep failed: ${(e as Error).name}`);
+      reportSilentFailure('job', 'verification-expiry-job', e);
     }
   }
 }

@@ -11,6 +11,7 @@ import {
   formatKigali,
   storedShiftMs,
 } from '../common/time/kigali';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 /** reminder_log.kind: 'H24' (1440 min), 'H1' (60 min), otherwise 'M<minutes>' (e.g. 'M10'). */
 export type ReminderKind = string;
@@ -216,6 +217,8 @@ export class AppointmentRemindersService {
 
     let considered = 0;
     let sent = 0;
+    let failed = 0;
+    let claimLost = 0;
     for (const appt of due) {
       const recipients = [
         ...new Set([appt.patient?.userId, appt.doctor?.userId].filter(Boolean)),
@@ -267,15 +270,21 @@ export class AppointmentRemindersService {
           sent++;
         } else {
           // Creation failed: release the claim so the next run (still inside the window) retries.
+          failed++;
           await this.prisma.reminderLog
             .deleteMany({ where: { appointmentId: appt.id, userId, kind } })
-            .catch(() => undefined);
+            .catch(() => {
+              claimLost++; // this reminder will not be retried
+            });
         }
       }
     }
     if (considered > 0) {
       this.logger.log(`Reminders ${kind}: ${sent} sent of ${considered} due`);
     }
+    // One report per kind per run with the counts (never one per appointment).
+    if (failed > 0) reportSilentFailure('reminder', 'create-failed', 'ReminderNotCreated', { count: failed });
+    if (claimLost > 0) reportSilentFailure('reminder', 'claim-not-released', 'ReminderClaimStuck', { count: claimLost });
     return { considered, sent };
   }
 }
