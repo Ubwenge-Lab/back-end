@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { redactString } from '../observability/redact';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 const ERROR_MAX = 300;
 const RETENTION_DAYS = 30;
@@ -36,6 +37,8 @@ export function TrackJob(jobName: string): MethodDecorator {
         return result;
       } catch (err) {
         await active?.finish(id, err);
+        // One report per failed run (not per item); the job still fails exactly as before.
+        reportSilentFailure('job', jobName, err);
         throw err;
       }
     };
@@ -67,7 +70,8 @@ export class JobRunService implements OnModuleInit, JobRunSink {
       });
       return row.id;
     } catch (e) {
-      this.logger.debug(`job_runs start not recorded: ${(e as Error).name}`);
+      this.logger.warn(`job_runs start not recorded: ${(e as Error).name}`);
+      reportSilentFailure('job', 'record-run', e);
       return null;
     }
   }
@@ -85,7 +89,8 @@ export class JobRunService implements OnModuleInit, JobRunSink {
       });
       await this.trim();
     } catch (e) {
-      this.logger.debug(`job_runs finish not recorded: ${(e as Error).name}`);
+      this.logger.warn(`job_runs finish not recorded: ${(e as Error).name}`);
+      reportSilentFailure('job', 'record-run', e);
     }
   }
 

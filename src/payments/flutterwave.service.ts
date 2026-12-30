@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { onlinePaymentsEnabled } from './online-payments';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class FlutterwaveService implements OnModuleInit {
@@ -109,6 +110,7 @@ export class FlutterwaveService implements OnModuleInit {
 
       return response.data;
     } catch (error) {
+      reportProviderFailure('init', error);
       throw new BadRequestException(
         `Payment initialization failed: ${error.response?.data?.message || error.message}`,
       );
@@ -162,6 +164,7 @@ export class FlutterwaveService implements OnModuleInit {
 
       return response.data;
     } catch (error) {
+      reportProviderFailure('verify', error);
       throw new BadRequestException(
         `Payment verification failed: ${error.response?.data?.message || error.message}`,
       );
@@ -223,6 +226,7 @@ export class FlutterwaveService implements OnModuleInit {
 
       return response.data;
     } catch (error) {
+      reportProviderFailure('mobile-money-charge', error);
       throw new BadRequestException(
         `Mobile money charge failed: ${error.response?.data?.message || error.message}`,
       );
@@ -268,6 +272,7 @@ export class FlutterwaveService implements OnModuleInit {
 
       return response.data;
     } catch (error) {
+      reportProviderFailure('otp-validate', error);
       throw new BadRequestException(
         `OTP validation failed: ${error.response?.data?.message || error.message}`,
       );
@@ -328,6 +333,7 @@ export class FlutterwaveService implements OnModuleInit {
 
       return response.data;
     } catch (error) {
+      reportProviderFailure('card-charge', error);
       throw new BadRequestException(
         `Card charge failed: ${error.response?.data?.message || error.message}`,
       );
@@ -361,6 +367,7 @@ export class FlutterwaveService implements OnModuleInit {
 
       return response.data;
     } catch (error) {
+      reportProviderFailure('refund', error);
       throw new BadRequestException(
         `Refund failed: ${error.response?.data?.message || error.message}`,
       );
@@ -383,4 +390,15 @@ export class FlutterwaveService implements OnModuleInit {
         return 'card,mobilemoneyrwanda';
     }
   }
+}
+
+/**
+ * The provider's own 4xx answers (declined card, bad OTP) are expected and stay invisible to
+ * Sentry. An outage, timeout, 5xx, or a 401/403 (bad or expired API key) means payments are
+ * failing for everyone, so those are reported (deduped, no provider message or payload).
+ */
+function reportProviderFailure(operation: string, error: unknown): void {
+  const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
+  if (typeof status === 'number' && status < 500 && status !== 401 && status !== 403) return;
+  reportSilentFailure('payment', `provider-${operation}`, typeof status === 'number' ? `HTTP${status}` : error);
 }

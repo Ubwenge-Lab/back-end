@@ -15,6 +15,7 @@ import { ChatService } from './chat.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '@prisma/client';
 import { PrincipalValidator } from '../auth/principal-validator.service';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 export const CHAT_RATE_MAX = 20;
 export const CHAT_RATE_WINDOW_MS = 10_000;
@@ -181,6 +182,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
     } catch (err) {
       this.logger.warn(`Chat notification skipped: ${(err as Error).name}`);
+      reportSilentFailure('notification', 'chat', err);
     }
     return { message, created };
   }

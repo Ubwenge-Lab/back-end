@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ScanStorageService } from './scan-storage.service';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 export const SCAN_PURGE_BATCH = 200;
 
@@ -18,6 +19,7 @@ export async function purgeScanObjects(
 ): Promise<{ removed: number; failed: number }> {
   let removed = 0;
   let failed = 0;
+  let lastError: unknown;
   const errorNames = new Set<string>();
   for (const scan of scans) {
     try {
@@ -26,6 +28,7 @@ export async function purgeScanObjects(
       removed++;
     } catch (e) {
       failed++;
+      lastError = e;
       errorNames.add((e as Error)?.name ?? 'Error');
     }
   }
@@ -34,5 +37,7 @@ export async function purgeScanObjects(
       `scan purge: ${removed} removed, ${failed} failed (retry by maintenance job): ${[...errorNames].join(',')}`,
     );
   }
+  // One report per purge run with the count (objects stay soft-deleted and are retried by the daily job).
+  if (failed > 0) reportSilentFailure('storage', 'scan-purge', lastError, { count: failed });
   return { removed, failed };
 }

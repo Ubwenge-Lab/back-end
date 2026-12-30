@@ -22,6 +22,7 @@ import {
   StructuredResultEntryDto,
 } from './dto';
 import { DiagnosticStatus, DiagnosticType, NotificationType, TechnicianSpecialization } from '@prisma/client';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 type MulterFile = {
   fieldname: string;
@@ -182,8 +183,9 @@ export class LabResultsService {
           contentType: OPAQUE_CONTENT_TYPE,
         });
         fileColumns = { fileUrl: null, fileUrlStorageKey: key };
-      } catch {
-        // keep the legacy column
+      } catch (e) {
+        // keep the legacy column, but make the storage failure visible
+        reportSilentFailure('storage', 'lab-result-upload', e);
       }
     }
 

@@ -17,6 +17,7 @@ import { ListPage, toListPage, ListPageParams } from '../common/utils/pagination
 import { AuthUser, cleanText, VerificationService } from './verification.service';
 import { documentCompleteness, DocumentCompleteness, effectiveDocStatus } from './verification-status.util';
 import { enforceVerificationDocs, signedUrlTtlSeconds } from './verification.config';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 type Meta = { ip?: string; userAgent?: string };
 
@@ -334,6 +335,7 @@ export class VerificationReviewService {
       await this.notifications.create({ userId, type: 'VERIFICATION_UPDATE', title, message });
     } catch (e) {
       this.logger.warn(`Verification notification failed: ${(e as Error).name}`);
+      reportSilentFailure('notification', 'verification-review', e);
     }
   }
 

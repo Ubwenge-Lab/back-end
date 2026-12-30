@@ -34,6 +34,7 @@ import {
 import { deriveSubjectStatus, latestPerSlot, effectiveDocStatus } from './verification-status.util';
 import { BRANCH_INHERITS_FROM_PHARMACY } from './verification.config';
 import { UploadDocumentDto } from './dto/upload-document.dto';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 export interface AuthUser {
   sub: string;
@@ -385,6 +386,7 @@ export class VerificationService {
       await this.storage.delete(key);
     } catch (e) {
       this.logger.warn(`Could not delete a stored document object: ${(e as Error).name}`);
+      reportSilentFailure('storage', 'verification-delete', e);
     }
   }
 }

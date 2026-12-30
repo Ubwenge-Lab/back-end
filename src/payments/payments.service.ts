@@ -43,6 +43,7 @@ import { CreateCheckoutSessionDto, MockWebhookDto } from './dto/payments.dto';
 import { obsMetrics } from '../observability/metrics';
 import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
 import { assertOnlinePaymentAllowed } from './online-payments';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 /** True only for real production: staging runs NODE_ENV=production with APP_ENV=staging. */
 export function isRealProduction(
@@ -402,6 +403,7 @@ export class PaymentsService {
       this.logger.error(
         `SECURITY ALERT: amount mismatch on MTN callback for payment ${payment.id}`,
       );
+      reportSilentFailure('webhook', 'mtn-amount-mismatch', 'AmountMismatch');
       return { status: 'failed', message: 'Amount mismatch' };
     }
     if (data.currency !== 'RWF') {
@@ -580,6 +582,7 @@ export class PaymentsService {
         this.mockEchoFor(payment),
       );
     } catch (error) {
+      reportSilentFailure('payment', 'verify-provider', error);
       throw new BadRequestException(
         'Failed to reach payment provider. It may still be processing.',
       );
@@ -1061,6 +1064,7 @@ export class PaymentsService {
           this.logger.error(
             `SECURITY ALERT: amount mismatch on hospital payment callback for invoice ${invoice.id}`,
           );
+          reportSilentFailure('webhook', 'hospital-amount-mismatch', 'AmountMismatch');
           return { status: 'failed', message: 'Amount mismatch' };
         }
         if (dto.currency !== 'RWF') {

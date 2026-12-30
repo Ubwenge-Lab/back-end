@@ -19,6 +19,7 @@ import { GrantConsentDto } from './dto/grant-consent.dto';
 import { ScanStorageService } from '../scans/scan-storage.service';
 import { purgeScanObjects } from '../scans/scan-purge.util';
 import { PUBLIC_PHARMACY_SELECT } from '../common/constants/public-selects';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class PatientsService {
@@ -445,6 +446,7 @@ You must return a JSON object with this exact structure:
         );
       } catch (e) {
         this.logger.warn(`scan purge errored: ${(e as Error)?.name}`);
+        reportSilentFailure('storage', 'scan-purge', e);
       }
     }
 

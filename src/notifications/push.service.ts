@@ -20,6 +20,7 @@ import {
   setFirebaseInitState,
 } from './push-diagnosis';
 import { DEFAULT_PREFS, inQuietHours } from './notification-prefs.service';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 /** FCM allows 500 tokens per multicast. */
 export const PUSH_BATCH_SIZE = 500;
@@ -143,6 +144,7 @@ export class PushService {
         } catch (e) {
           const code = sanitizeFcmCode((e as { code?: unknown }).code);
           setFirebaseInitState('failed', code);
+          reportSilentFailure('push', 'init', code);
           this.warnOnce(
             'init-failed',
             `Push disabled: Firebase failed to initialise (${(e as Error).name}, ${code})`,
@@ -162,6 +164,11 @@ export class PushService {
   ): Promise<PushResult> {
     try {
       if (!this.isConfigured()) {
+        reportSilentFailure(
+          'push',
+          isPushMisconfigured() ? 'misconfigured' : 'unconfigured',
+          'NotConfigured',
+        );
         this.warnOnce(
           'unconfigured',
           isPushMisconfigured()
@@ -246,6 +253,7 @@ export class PushService {
       }
       return { sent };
     } catch (e) {
+      reportSilentFailure('push', 'send', e);
       this.warnOnce(
         `failed:${(e as Error).name}`,
         `Push failed: ${(e as Error).name} (logged once per process)`,
@@ -422,6 +430,8 @@ export class PushService {
       );
       if (code && DEAD_TOKEN_CODES.has(code)) dead.push(tokens[i]);
       else if (code && TRANSIENT_CODES.has(code)) retry.push(tokens[i]);
+      // A dead token is routine; anything else (auth, quota, sender mismatch) means pushes are failing.
+      else reportSilentFailure('push', 'send-rejected', sanitizeFcmCode(code));
     });
     if (dead.length) {
       await this.prisma.deviceToken.updateMany({

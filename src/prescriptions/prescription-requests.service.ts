@@ -16,6 +16,7 @@ import {
 } from './prescription-validity';
 import type { Origin } from './prescription-origin';
 import { CreatePrescriptionRequestDto } from './dto/create-prescription-request.dto';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 class ScanAlreadyAttached extends Error {}
 
@@ -398,6 +399,7 @@ export class PrescriptionRequestsService {
       this.logger.warn(
         `Failed to notify branch staff of prescription request: ${(err as Error).message}`,
       );
+      reportSilentFailure('notification', 'prescription-request', err);
     }
   }
 

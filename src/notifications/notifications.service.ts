@@ -16,6 +16,7 @@ import {
   ListPageParams,
   toListPage,
 } from '../common/utils/pagination';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 export interface CreateNotificationInput {
   userId?: string | null;
@@ -150,11 +151,12 @@ export class NotificationsService {
             prescriptionId: data.prescriptionId,
             params: data.pushParams,
           })
-          .catch(() => undefined);
+          .catch((e) => reportSilentFailure('push', 'dispatch', e));
       }
       return first;
     } catch (err) {
       this.logger.error(`Notification create failed: ${(err as Error).name}`);
+      reportSilentFailure('notification', 'create', err);
       return null;
     }
   }

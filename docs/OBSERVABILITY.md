@@ -243,6 +243,51 @@ In Grafana directly: Loki `{service_name="evuze-api"} | correlationId="<id>"` (a
 - The request logging interceptors log only method, route template, status, duration and opaque ids. Query strings are never logged.
 - `OTP_DEV_LOG=true` is rejected at boot in staging and production (`src/config/env.validation.ts`).
 
+## Silent failures: what is reported and how to read it
+
+Some failures are swallowed on purpose because the caller must not fail (a push, an email, a
+reminder, an upload, a scheduled job). They used to leave only a log line, which Sentry never saw
+(only `console.error` is captured, not the Nest logger). `reportSilentFailure(area, operation,
+error, { count? })` in `src/observability/silent-failure.ts` reports them without adding noise.
+
+What an event looks like:
+- Message `Silent failure: <area>.<operation>` (fixed text, never the raw error message or stack).
+- Tags `area`, `operation` (`<area>.<operation>`) and `error_code` (a short code such as an FCM or
+  Prisma code, else the error class name).
+- Fingerprint `[area, operation, error code]`, so one problem is one Sentry issue.
+- Optional context `silent_failure`: `count` (failures in that run) and `suppressedSincePrevious`.
+- Never user data, tokens, emails, phone numbers, request bodies or URLs.
+
+Noise control: each fingerprint is reported at most once per 15 minutes per process, at most 30
+events per hour per process, nothing without `SENTRY_DSN`, and it never throws. 4xx errors and
+`prisma:query` stay dropped by the existing filters. Scheduled jobs report once per run (with a
+failure count), never once per item.
+
+Areas reported (build alert rules on the `operation` tag, e.g. `operation:push.*` or `area:job`):
+- `push`: `init`, `unconfigured`, `misconfigured`, `send` (unexpected error), `send-rejected`
+  (provider refused: auth, quota, sender; dead tokens are routine and not reported), `dispatch`.
+- `notification`: `create`, `chat`, `prescription-request`, `verification-review`.
+- `email`: one operation per template method (`sendVerificationEmail`, ...), `invoice-paid`,
+  `error-alert`, `unconfigured` (production only).
+- `reminder`: `create-failed`, `claim-not-released` (with `count`).
+- `job`: the job name (any `@TrackJob` job that fails, `verification-expiry-job`,
+  `growth-table-cleanup`, `platform-monthly-subscription`, `inpatient-daily-ward-charges`) and
+  `record-run` (the `job_runs` row could not be written).
+- `audit`: `write`, `cleanup`.
+- `storage`: `scan-purge`, `scan-remove`, `upload-delete`, `lab-result-upload`, `signup-document`,
+  `signup-document-fallback`, `verification-delete`.
+- `payment`: `verify-provider`, `insurance-claim-dispatch`, `provider-*` (outage, 5xx, 401/403 only).
+- `webhook`: `mtn-amount-mismatch`, `hospital-amount-mismatch`.
+- `orders`: `moh-surveillance`.
+
+Deliberately not reported: expected 4xx, dead push tokens, cache/optional-value parse fallbacks,
+Discord feed errors, socket auth rejections, health probes (they already report their own state),
+and `console.error` sites (already captured and rate limited by the existing console integration).
+The `RESEND_API_KEY`/`GEMINI_API_KEY` messages stay filtered as before.
+
+To add a site: call `reportSilentFailure('<area>', '<fixed operation>', error)` in the catch and keep
+the swallow. Use fixed strings for area and operation, never ids or user input.
+
 ## Local check
 
 Run any HTTP server on port 4318 that accepts `POST /v1/traces` and `/v1/metrics`, then start the API with
