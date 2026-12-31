@@ -31,6 +31,7 @@ const ROUTES = [
   '/system-admin/health',
   '/system-admin/setup-check',
   '/system-admin/usage',
+  '/system-admin/time-mode',
   '/system-admin/errors/lookup?requestId=abcdef123456',
 ];
 
@@ -40,6 +41,7 @@ describe('system-admin maintenance routes (HTTP)', () => {
     getHealth: jest.fn().mockResolvedValue({ ok: 1 }),
     getSetupCheck: jest.fn().mockReturnValue({ ok: 1 }),
     getUsage: jest.fn().mockResolvedValue({ ok: 1 }),
+    getTimeMode: jest.fn().mockResolvedValue({ ok: 1 }),
     lookupRequest: jest.fn().mockResolvedValue({
       requestId: 'abcdef123456',
       sentryUrl: null,

@@ -82,6 +82,16 @@ export class SystemAdminController {
     return this.maintenance.getSetupCheck();
   }
 
+  @Get('time-mode')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary:
+      'Time-zone switch check: deployment mode vs the data state, next appointments as times only (read-only)',
+  })
+  getTimeMode() {
+    return this.maintenance.getTimeMode();
+  }
+
   @Get('usage')
   @Header('Cache-Control', 'private, no-store')
   @ApiOperation({ summary: 'Aggregate platform usage counts' })

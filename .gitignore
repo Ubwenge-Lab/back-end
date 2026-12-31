@@ -73,6 +73,7 @@ scripts/*
 !scripts/restore-drill.mjs
 !scripts/export-openapi.ts
 !scripts/openapi-env.ts
+!scripts/redate-appointments.ts
 !scripts/game-day.mjs
 !scripts/migrate-legacy-documents.ts
 !scripts/reset-admin-password.ts

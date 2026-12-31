@@ -184,7 +184,15 @@ d('APPOINTMENT_TIME_MODE flip rehearsal (real Postgres)', () => {
       redate('--apply', '--confirm-host=not-this-host'),
     ).toThrow();
     expect(await stored()).toEqual(original);
+    // a rollback before any apply is refused (marker says the data is still WALL_AS_UTC)
+    expect(redate('--direction', 'to-wall-as-utc')).toMatch(/REFUSED/);
+    expect(() =>
+      redate('--direction', 'to-wall-as-utc', '--apply', '--confirm-host=localhost'),
+    ).toThrow();
+    expect(await stored()).toEqual(original);
     redate('--apply', '--confirm-host=localhost');
+    // a second apply is refused and moves nothing
+    expect(() => redate('--apply', '--confirm-host=localhost')).toThrow();
     const flipped = await stored();
     for (const id of ids.appts) {
       expect(new Date(flipped[id]).getTime()).toBe(
@@ -216,15 +224,19 @@ d('APPOINTMENT_TIME_MODE flip rehearsal (real Postgres)', () => {
     expect((await s.slots.calculateSlots(ids.doctor, DAY)).slots).not.toContain(
       '11:00',
     );
-    // a legacy Z booking now means the real instant: 11:30Z is 13:30 Kigali, outside the shift
-    await expect(
-      s.appts.book(ids.users[1], {
-        doctorId: ids.doctor,
-        date: `${DAY}T11:30:00.000Z`,
-        reason: 'legacy',
-        type: 'IN_PERSON',
-      } as any),
-    ).rejects.toThrow(/not one of the doctor's slots/);
+    // installed betas still send the slot digits with Z: that is still the 11:30 Kigali slot (kept, not shifted)
+    const legacy: any = await s.appts.book(ids.users[1], {
+      doctorId: ids.doctor,
+      date: `${DAY}T11:30:00.000Z`,
+      reason: 'legacy',
+      type: 'IN_PERSON',
+    } as any);
+    expect(legacy.appointment).toMatchObject({
+      localDate: DAY,
+      localTime: '11:30',
+      startsAt: `${DAY}T09:30:00.000Z`,
+    });
+    await prisma.appointment.delete({ where: { id: legacy.appointment.id } });
     ids.appts.push(booked.appointment.id);
 
     // 5. rollback: script back, mode unset, same observations (plus the new 11:00)
@@ -235,5 +247,9 @@ d('APPOINTMENT_TIME_MODE flip rehearsal (real Postgres)', () => {
     for (const id of ids.appts.slice(0, 3)) expect(restored[id]).toBe(original[id]);
     expect(restored[booked.appointment.id]).toBe(`${DAY}T11:00:00.000Z`);
     expect(await observe()).toEqual(withBooking);
+    // and the rollback cannot be repeated either
+    expect(() =>
+      redate('--direction', 'to-wall-as-utc', '--apply', '--confirm-host=localhost'),
+    ).toThrow();
   }, 180_000);
 });

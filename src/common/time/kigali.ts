@@ -242,7 +242,10 @@ export function storedFromWall(
  * Booking input -> value to store.
  *  - no offset ("2026-05-20T09:00")  = Kigali wall clock
  *  - explicit non-Z offset ("...+02:00") = that real instant (mode independent: preferred for clients)
- *  - "Z" = legacy: stored as given (in WALL_AS_UTC the digits are the Kigali wall clock)
+ *  - "Z" = legacy label used by installed betas: the digits are the Kigali slot. In WALL_AS_UTC that is
+ *    stored as given; in TRUE_UTC it is converted to the real instant too, so old clients keep booking the
+ *    slot they picked after the flip. Set APPOINTMENT_Z_BOOKING=INSTANT to read Z as a real UTC instant
+ *    (only once no installed client sends the legacy form any more).
  */
 export function parseBookingDate(
   input: string,
@@ -257,12 +260,35 @@ export function parseBookingDate(
   const [, d, t, zone] = m;
   if (!zone) return storedFromInstant(fromKigaliWallClock(d, t), env);
   // A zero offset is the same thing as Z (legacy label), however it is written.
-  if (zone.toUpperCase() === 'Z' || /^[+-]00:?00$/.test(zone))
-    return new Date(s);
+  if (zone.toUpperCase() === 'Z' || /^[+-]00:?00$/.test(zone)) {
+    if (zBookingIsInstant(env)) return new Date(s);
+    return storedFromInstant(fromKigaliWallClock(d, t), env);
+  }
   const instant = new Date(s);
   return Number.isNaN(instant.getTime())
     ? instant
     : storedFromInstant(instant, env);
+}
+
+/** `APPOINTMENT_Z_BOOKING=INSTANT`: a "Z" booking is a real UTC instant (default: the legacy Kigali slot digits). */
+export function zBookingIsInstant(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return env.APPOINTMENT_Z_BOOKING?.trim().toUpperCase() === 'INSTANT';
+}
+
+/**
+ * `APPOINTMENT_LEGACY_DATE_FIELD=true` (TRUE_UTC only): keep SERVING `date` as the legacy Kigali wall clock
+ * labelled Z, so installed clients that print the UTC digits of `date` still show the right hour. The true
+ * instant is always in `startsAt`. Storage stays TRUE_UTC. Turn off once old clients are gone.
+ */
+export function legacyDateFieldOn(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    appointmentTimeMode(env) === 'TRUE_UTC' &&
+    env.APPOINTMENT_LEGACY_DATE_FIELD?.trim().toLowerCase() === 'true'
+  );
 }
 
 /** Additive response helper: unambiguous start + Kigali wall clock of an appointment row. */
@@ -287,6 +313,23 @@ export function withAppointmentTime<T extends { date?: Date | string | null }>(
   if (!appt || !appt.date) return appt;
   const d = new Date(appt.date);
   if (Number.isNaN(d.getTime())) return appt;
+  if (legacyDateFieldOn(env)) {
+    // Idempotent: a row that already went through here keeps its startsAt, `date` is then the legacy value.
+    const startsAt = (appt as { startsAt?: unknown }).startsAt;
+    const known =
+      typeof startsAt === 'string'
+        ? new Date(startsAt)
+        : appointmentInstant(d, env);
+    const fields = appointmentTimeFields(known, {
+      ...env,
+      APPOINTMENT_TIME_MODE: 'TRUE_UTC',
+    });
+    return {
+      ...appt,
+      ...fields,
+      date: new Date(known.getTime() + KIGALI_OFFSET_MS).toISOString(),
+    } as unknown as T & ReturnType<typeof appointmentTimeFields>;
+  }
   return { ...appt, ...appointmentTimeFields(d, env) };
 }
 
@@ -302,7 +345,11 @@ export function withAppointmentTimes<T extends { date?: Date | string | null }>(
 export function withNestedAppointmentTime<
   T extends Record<string, any>,
   K extends string = 'appointment',
->(row: T, key: K = 'appointment' as K, env: NodeJS.ProcessEnv = process.env): T {
+>(
+  row: T,
+  key: K = 'appointment' as K,
+  env: NodeJS.ProcessEnv = process.env,
+): T {
   const inner = row?.[key];
   if (!inner || typeof inner !== 'object' || !inner.date) return row;
   return { ...row, [key]: withAppointmentTime(inner, env) };
@@ -320,4 +367,16 @@ export function storedKigaliDay(
   const { date } = toKigaliParts(now);
   const start = storedFromWall(date, '00:00', env);
   return { start, end: new Date(start.getTime() + 24 * 3_600_000) };
+}
+
+/**
+ * A leave range bound (a date typed by a person, sent as `...Z`: the digits are the Kigali calendar day)
+ * as a value comparable with `appointments.date` in the current storage mode. Unchanged in WALL_AS_UTC;
+ * 2 h earlier in TRUE_UTC (Kigali midnight is 22:00Z of the day before).
+ */
+export function leaveBoundToStored(
+  bound: Date,
+  env: NodeJS.ProcessEnv = process.env,
+): Date {
+  return new Date(bound.getTime() - (KIGALI_OFFSET_MS - storedShiftMs(env)));
 }

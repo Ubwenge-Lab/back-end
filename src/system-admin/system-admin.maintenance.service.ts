@@ -15,6 +15,13 @@ import {
 } from '../notifications/push-config';
 import { pushRuntimeState } from '../notifications/push-diagnosis';
 import { onlinePaymentsEnabled } from '../payments/online-payments';
+import { checkTimeMode } from '../common/time/data-mode';
+import {
+  appointmentTimeFields,
+  appointmentTimeMode,
+  legacyDateFieldOn,
+  zBookingIsInstant,
+} from '../common/time/kigali';
 
 type Env = Record<string, string | undefined>;
 
@@ -144,6 +151,51 @@ export class SystemAdminMaintenanceService {
               }
             : null,
           nextRunAt: next[jobName] ?? null,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Read-only check for the time-zone switch (docs/TIMEZONE-SWITCH.md): the mode of this deployment, the data
+   * state recorded by the re-date script, whether they agree, the compatibility switches, and the next three
+   * upcoming appointments as times only (no ids, names or contacts).
+   */
+  async getTimeMode(env: Env = process.env) {
+    const check = await checkTimeMode(this.prisma as any, env);
+    const mode = appointmentTimeMode(env);
+    const now = new Date();
+    const shift = mode === 'WALL_AS_UTC' ? 2 * 3_600_000 : 0;
+    const rows = await this.prisma.appointment.findMany({
+      where: {
+        status: 'SCHEDULED',
+        date: { gt: new Date(now.getTime() + shift) },
+      },
+      orderBy: { date: 'asc' },
+      take: 3,
+      select: { date: true },
+    });
+    return {
+      envMode: mode,
+      dataMode: check?.dataMode ?? null,
+      markerPresent: check?.markerPresent ?? false,
+      match: check ? check.match : null,
+      verdict: !check
+        ? 'unknown: the marker table is missing (run prisma migrate deploy)'
+        : check.match
+          ? 'ok: the deployment mode matches the data'
+          : 'MISMATCH: reminders are paused and times will be 2 h off until the mode and the data agree',
+      compatibility: {
+        legacyDateField: legacyDateFieldOn(env),
+        zBookingAsInstant: zBookingIsInstant(env),
+      },
+      nextAppointments: rows.map((r) => {
+        const f = appointmentTimeFields(r.date, env);
+        return {
+          storedDate: r.date.toISOString(),
+          startsAt: f.startsAt,
+          localDate: f.localDate,
+          localTime: f.localTime,
         };
       }),
     };
