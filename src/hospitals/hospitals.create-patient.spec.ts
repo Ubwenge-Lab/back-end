@@ -151,4 +151,44 @@ describe('front-desk patient creation', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
+
+  describe('insurance coverage is admin-only', () => {
+    const receptionist = { userId: 'rec', role: 'RECEPTIONIST' };
+    const asStaff = () => {
+      const b = build();
+      b.prisma.hospitalStaff.findFirst.mockResolvedValue({ id: 'hs1', hospitalId: 'h1' });
+      return b;
+    };
+
+    it('refuses a receptionist who sets a coverage percentage', async () => {
+      const { svc, prisma } = asStaff();
+      await expect(
+        svc.createHospitalPatient('h1', receptionist, { ...baseDto, insuranceCoverage: 80 } as any),
+      ).rejects.toMatchObject({ response: { code: 'INSURANCE_COVERAGE_ADMIN_ONLY' } });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('lets a receptionist record insurer, policy and member id without coverage terms', async () => {
+      const { svc, prisma } = asStaff();
+      const { insuranceCoverage: _omit, ...noCoverage } = baseDto;
+      await svc.createHospitalPatient('h1', receptionist, {
+        ...noCoverage,
+        insurancePolicy: 'P-1',
+        insuranceMemberId: 'M-1',
+      } as any);
+      const created = prisma.user.create.mock.calls[0][0].data.patient.create;
+      expect(created).toMatchObject({
+        insuranceProvider: 'RSSB',
+        insurancePolicy: 'P-1',
+        insuranceMemberId: 'M-1',
+        insuranceCoverage: 0,
+      });
+    });
+
+    it('still lets the hospital administrator set coverage', async () => {
+      const { svc, prisma } = build();
+      await svc.createHospitalPatient('h1', caller, { ...baseDto, insuranceCoverage: 60 } as any);
+      expect(prisma.user.create.mock.calls[0][0].data.patient.create.insuranceCoverage).toBe(60);
+    });
+  });
 });

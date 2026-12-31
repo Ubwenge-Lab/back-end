@@ -355,6 +355,8 @@ model Pharmacy {
   locationVerifiedAt   DateTime?
   isActive             Boolean        @default(true)
   logoUrl              String?
+  // Largest counter discount (percent of the sale subtotal) staff may give without manager approval.
+  posDiscountCapPercent Decimal      @default(10) @db.Decimal(5, 2)
   branches             Branch[]
   cartItems            CartItem[]
   medications          Medication[]
@@ -2003,6 +2005,13 @@ model PosSale {
   change         Decimal       @default(0) @db.Decimal(12, 2)
   prescriptionId String? // Optional — if a prescription was presented
   notes          String?
+  // Discount audit (additive): percent of subtotal, mandatory reason, who approved (may be the seller).
+  discountPercent      Decimal? @db.Decimal(5, 2)
+  discountReason       String?
+  discountApprovedById String?
+  // Prescription-only items: how the sale was cleared ('PRESCRIPTION' or 'PHARMACIST') and by whom.
+  rxBasis        String?
+  rxConfirmedById String?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 

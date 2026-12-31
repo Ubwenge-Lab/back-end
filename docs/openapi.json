@@ -971,9 +971,23 @@
             "description": "Amount received from customer",
             "type": "number"
           },
+          "approval": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PosApprovalDto"
+              }
+            ],
+            "description": "Approver sign-in. Needed when the discount is above the pharmacy cap and the seller is not a branch manager, or when a prescription-only item is sold without a prescription and the seller is not a pharmacist."
+          },
           "discount": {
             "description": "Optional discount amount",
             "type": "number"
+          },
+          "discountReason": {
+            "description": "Reason for the discount. Required whenever discount is above 0 (3 to 200 characters).",
+            "maxLength": 200,
+            "minLength": 3,
+            "type": "string"
           },
           "items": {
             "items": {
@@ -1007,6 +1021,10 @@
               "CASH"
             ],
             "type": "string"
+          },
+          "pharmacistConfirmed": {
+            "description": "A pharmacist (the seller, or the approver) confirms the prescription-only items without a prescription on file.",
+            "type": "boolean"
           },
           "prescriptionId": {
             "description": "Linked prescription ID (if patient presents one)",
@@ -2058,6 +2076,23 @@
           "revenueByBranch",
           "inventoryDistribution",
           "alerts"
+        ],
+        "type": "object"
+      },
+      "PosApprovalDto": {
+        "properties": {
+          "email": {
+            "description": "Approver sign-in email",
+            "type": "string"
+          },
+          "password": {
+            "description": "Approver sign-in password (verified, never stored or logged)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
         ],
         "type": "object"
       },
@@ -3439,6 +3474,20 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "UpdatePosSettingsDto": {
+        "properties": {
+          "discountCapPercent": {
+            "description": "Largest discount, in percent of the sale subtotal, that staff may give without manager approval (0 to 100, at most 2 decimals).",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "discountCapPercent"
+        ],
         "type": "object"
       },
       "UpdatePrescriptionStatusDto": {
@@ -12710,6 +12759,54 @@
           }
         ],
         "summary": "Get a POS sale by ID",
+        "tags": [
+          "POS"
+        ]
+      }
+    },
+    "/api/pos/settings": {
+      "get": {
+        "operationId": "PosController_getSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get POS settings (discount cap) for my pharmacy",
+        "tags": [
+          "POS"
+        ]
+      },
+      "put": {
+        "operationId": "PosController_updateSettings",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePosSettingsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Set the POS discount cap (owner or manager only)",
         "tags": [
           "POS"
         ]

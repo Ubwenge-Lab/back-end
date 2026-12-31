@@ -5,15 +5,47 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
+import * as bcrypt from 'bcrypt';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreatePosSaleDto } from './dto/create-pos-sale.dto';
+import { CreatePosSaleDto, PosApprovalDto } from './dto/create-pos-sale.dto';
+import { UpdatePosSettingsDto } from './dto/update-pos-settings.dto';
 import { StaffService } from '../staff/staff.service';
 import { AuditService } from '../audit/audit.service';
 import { ConfigService } from '@nestjs/config';
 
 type Tx = Prisma.TransactionClient;
+
+/** Cap used when a pharmacy has never set one (matches the column default). */
+export const DEFAULT_POS_DISCOUNT_CAP_PERCENT = 10;
+const APPROVAL_LOCK_MAX_FAILURES = 5;
+const APPROVAL_LOCK_WINDOW_MS = 10 * 60 * 1000;
+const DISCOUNT_REASON_MIN = 3;
+
+/** Error with a stable machine-readable `code` (the global filter passes it through). */
+function coded(
+  Ex: new (body: Record<string, unknown>) => HttpException,
+  code: string,
+  message: string,
+  extra: Record<string, unknown> = {},
+) {
+  return new Ex({ message, code, ...extra });
+}
+
+type ApproverPurpose = 'DISCOUNT' | 'RX';
+
+interface DiscountAudit {
+  percent: Prisma.Decimal;
+  reason: string;
+  approvedById: string;
+}
+interface RxAudit {
+  basis: 'PRESCRIPTION' | 'PHARMACIST';
+  confirmedById: string;
+}
 
 @Injectable()
 export class PosService {
@@ -45,7 +77,11 @@ export class PosService {
   // ──────────────────────────────────────────
   // Process a walk-in POS sale
   // ──────────────────────────────────────────
-  async createSale(staffUserId: string, dto: CreatePosSaleDto) {
+  async createSale(
+    staffUserId: string,
+    dto: CreatePosSaleDto,
+    callerRole?: string,
+  ) {
     const branchId = await this.resolveBranchId(staffUserId);
 
     // Optional: validate prescription if supplied
@@ -70,6 +106,7 @@ export class PosService {
     // Process inside a transaction: check stock, deduct atomically, create sale
     const sale = await this.prisma.$transaction(async (tx: Tx) => {
       let subtotal = new Prisma.Decimal(0);
+      const rxItemNames: string[] = [];
       const saleItems: {
         medicationId: string;
         name: string;
@@ -104,6 +141,8 @@ export class PosService {
           );
         }
 
+        if (med.requiresPrescription) rxItemNames.push(med.name);
+
         const unitPrice = new Prisma.Decimal(med.price);
         const lineTotal = unitPrice.mul(item.quantity);
         subtotal = subtotal.add(lineTotal);
@@ -127,6 +166,25 @@ export class PosService {
         subtotal.sub(discount),
         new Prisma.Decimal(0),
       );
+
+      // Discount rules: mandatory reason, per-pharmacy cap, manager approval above the cap.
+      const discountAudit = await this.checkDiscount({
+        staffUserId,
+        callerRole,
+        branchId,
+        dto,
+        subtotal,
+        discount,
+      });
+      // Prescription-only items need a prescription or a pharmacist confirmation.
+      const rxAudit = await this.checkPrescriptionOnly({
+        staffUserId,
+        callerRole,
+        branchId,
+        dto,
+        rxItemNames,
+      });
+
       const amountReceived = new Prisma.Decimal(dto.amountReceived);
       const change = Prisma.Decimal.max(
         amountReceived.sub(total),
@@ -166,6 +224,8 @@ export class PosService {
             total,
             change,
             saleItems,
+            discountAudit,
+            rxAudit,
           });
         } catch (e) {
           // Unique violation on saleNumber (P2002) — retry with next sequence
@@ -198,6 +258,22 @@ export class PosService {
           saleNumber: sale.saleNumber,
           total: sale.total.toString(),
           paymentMethod: sale.paymentMethod,
+          ...(sale.discountReason != null && {
+            discount: {
+              amount: sale.discount.toString(),
+              percent: sale.discountPercent?.toString(),
+              reason: sale.discountReason,
+              approvedById: sale.discountApprovedById,
+              selfApproved: sale.discountApprovedById === staffUserId,
+            },
+          }),
+          ...(sale.rxBasis != null && {
+            prescriptionOnly: {
+              basis: sale.rxBasis,
+              confirmedById: sale.rxConfirmedById,
+              prescriptionId: sale.prescriptionId,
+            },
+          }),
           items: sale.items.map((i) => ({
             medicationId: i.medicationId,
             name: i.name,
@@ -208,10 +284,291 @@ export class PosService {
       })
       .catch(() => undefined);
 
+    if (sale.discountReason != null) {
+      // Dedicated, easy-to-filter record of every discount given.
+      await this.auditService
+        .log({
+          actorId: staffUserId,
+          actorRole: callerRole,
+          action: 'POS_DISCOUNT',
+          targetType: 'PosSale',
+          targetId: sale.id,
+          outcome: 'SUCCESS',
+          metadata: {
+            saleNumber: sale.saleNumber,
+            amount: sale.discount.toString(),
+            percent: sale.discountPercent?.toString(),
+            reason: sale.discountReason,
+            approvedById: sale.discountApprovedById,
+            selfApproved: sale.discountApprovedById === staffUserId,
+          },
+        })
+        .catch(() => undefined);
+    }
+
     return {
       ...sale,
       receipt: this.buildReceipt(sale),
     };
+  }
+
+  // ──────────────────────────────────────────
+  // Discount rules
+  // ──────────────────────────────────────────
+  private async checkDiscount(args: {
+    staffUserId: string;
+    callerRole?: string;
+    branchId: string;
+    dto: CreatePosSaleDto;
+    subtotal: Prisma.Decimal;
+    discount: Prisma.Decimal;
+  }): Promise<DiscountAudit | null> {
+    const { discount, subtotal, dto } = args;
+    if (!discount.gt(0)) return null;
+
+    const reason = (dto.discountReason ?? '').trim();
+    if (reason.length < DISCOUNT_REASON_MIN) {
+      throw coded(
+        BadRequestException,
+        'DISCOUNT_REASON_REQUIRED',
+        'A reason is required for every discount',
+      );
+    }
+
+    const ctx = await this.getBranchContext(args.branchId);
+    const cap = new Prisma.Decimal(
+      ctx.pharmacy.posDiscountCapPercent ?? DEFAULT_POS_DISCOUNT_CAP_PERCENT,
+    );
+    // Exact decimal comparison: discount / subtotal > cap / 100
+    const overCap = discount.mul(100).gt(subtotal.mul(cap));
+    const percent = discount
+      .mul(100)
+      .div(subtotal)
+      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+
+    let approvedById = args.staffUserId;
+    if (overCap && args.callerRole !== 'BRANCH_MANAGER') {
+      if (!dto.approval) {
+        throw coded(
+          ForbiddenException,
+          'DISCOUNT_APPROVAL_REQUIRED',
+          `A discount above ${cap.toString()}% needs manager approval`,
+          {
+            capPercent: Number(cap),
+            requestedPercent: Number(percent),
+          },
+        );
+      }
+      approvedById = await this.verifyApprover(
+        args.staffUserId,
+        args.branchId,
+        dto.approval,
+        'DISCOUNT',
+        ctx,
+      );
+    }
+    return { percent, reason, approvedById };
+  }
+
+  // ──────────────────────────────────────────
+  // Prescription-only rules
+  // ──────────────────────────────────────────
+  private async checkPrescriptionOnly(args: {
+    staffUserId: string;
+    callerRole?: string;
+    branchId: string;
+    dto: CreatePosSaleDto;
+    rxItemNames: string[];
+  }): Promise<RxAudit | null> {
+    const { dto } = args;
+    if (args.rxItemNames.length === 0) return null;
+
+    // A valid, approved prescription (checked at the top of createSale) is the preferred reference.
+    if (dto.prescriptionId) {
+      return { basis: 'PRESCRIPTION', confirmedById: args.staffUserId };
+    }
+
+    if (dto.pharmacistConfirmed === true) {
+      if (
+        args.callerRole === 'PHARMACIST' ||
+        args.callerRole === 'BRANCH_MANAGER'
+      ) {
+        return { basis: 'PHARMACIST', confirmedById: args.staffUserId };
+      }
+      if (dto.approval) {
+        const confirmedById = await this.verifyApprover(
+          args.staffUserId,
+          args.branchId,
+          dto.approval,
+          'RX',
+        );
+        return { basis: 'PHARMACIST', confirmedById };
+      }
+    }
+
+    throw coded(
+      BadRequestException,
+      'RX_REQUIRED',
+      `Prescription required for: ${args.rxItemNames.join(', ')}. Add an approved prescription, or have a pharmacist confirm.`,
+      { items: args.rxItemNames },
+    );
+  }
+
+  // ──────────────────────────────────────────
+  // Approver sign-in check (manager override at the counter)
+  // ──────────────────────────────────────────
+  private dummyHash?: string;
+
+  private async verifyApprover(
+    actorId: string,
+    branchId: string,
+    approval: PosApprovalDto,
+    purpose: ApproverPurpose,
+    ctx?: Awaited<ReturnType<PosService['getBranchContext']>>,
+  ): Promise<string> {
+    const since = new Date(Date.now() - APPROVAL_LOCK_WINDOW_MS);
+    const failures = await this.prisma.auditLog.count({
+      where: {
+        actorId,
+        action: 'POS_APPROVAL_FAILED',
+        createdAt: { gte: since },
+      },
+    });
+    if (failures >= APPROVAL_LOCK_MAX_FAILURES) {
+      throw new HttpException(
+        {
+          message: 'Too many failed approvals. Try again in a few minutes.',
+          code: 'APPROVAL_LOCKED',
+          retryAfterSeconds: 600,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const branch = ctx ?? (await this.getBranchContext(branchId));
+    const email = approval.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true, role: true, password: true, isActive: true },
+    });
+
+    // Always run one bcrypt comparison so timing does not reveal whether the email exists.
+    this.dummyHash ??= bcrypt.hashSync('pos-approval-placeholder', 10);
+    const passwordOk = await bcrypt.compare(
+      approval.password,
+      user?.password ?? this.dummyHash,
+    );
+
+    let allowed = false;
+    if (user && user.isActive !== false && passwordOk) {
+      if (user.role === 'BRANCH_MANAGER') {
+        allowed = branch.managerId === user.id;
+      } else if (user.role === 'PHARMACY' && purpose === 'DISCOUNT') {
+        allowed = branch.pharmacy.userId === user.id;
+      } else if (user.role === 'PHARMACIST' && purpose === 'RX') {
+        const staff = await this.prisma.staff.findUnique({
+          where: { userId: user.id },
+          select: { branchId: true },
+        });
+        allowed = staff?.branchId === branchId;
+      }
+    }
+
+    if (!allowed || !user) {
+      await this.auditService
+        .log({
+          actorId,
+          action: 'POS_APPROVAL_FAILED',
+          targetType: 'Branch',
+          targetId: branchId,
+          outcome: 'FAILURE',
+          metadata: { purpose },
+        })
+        .catch(() => undefined);
+      throw coded(
+        ForbiddenException,
+        'APPROVAL_INVALID',
+        'The approval could not be confirmed. Check the sign-in and that the approver has the right role at this branch.',
+      );
+    }
+    return user.id;
+  }
+
+  private async getBranchContext(branchId: string) {
+    const branch = await this.prisma.branch.findUnique({
+      where: { id: branchId },
+      select: {
+        managerId: true,
+        pharmacyId: true,
+        pharmacy: { select: { userId: true, posDiscountCapPercent: true } },
+      },
+    });
+    if (!branch) throw new NotFoundException('Branch not found');
+    return branch;
+  }
+
+  // ──────────────────────────────────────────
+  // Per-pharmacy POS settings (discount cap)
+  // ──────────────────────────────────────────
+  private async resolvePharmacy(userId: string, role?: string) {
+    if (role === 'PHARMACY') {
+      const pharmacy = await this.prisma.pharmacy.findUnique({
+        where: { userId },
+        select: { id: true, posDiscountCapPercent: true },
+      });
+      if (!pharmacy) throw new ForbiddenException('No pharmacy for this account');
+      return pharmacy;
+    }
+    const branchId = await this.resolveBranchId(userId);
+    const ctx = await this.getBranchContext(branchId);
+    return {
+      id: ctx.pharmacyId,
+      posDiscountCapPercent: ctx.pharmacy.posDiscountCapPercent,
+    };
+  }
+
+  async getSettings(userId: string, role?: string) {
+    const pharmacy = await this.resolvePharmacy(userId, role);
+    return {
+      discountCapPercent: Number(
+        pharmacy.posDiscountCapPercent ?? DEFAULT_POS_DISCOUNT_CAP_PERCENT,
+      ),
+      canEdit: role === 'PHARMACY' || role === 'BRANCH_MANAGER',
+    };
+  }
+
+  async updateSettings(
+    userId: string,
+    role: string | undefined,
+    dto: UpdatePosSettingsDto,
+  ) {
+    if (role !== 'PHARMACY' && role !== 'BRANCH_MANAGER') {
+      throw new ForbiddenException(
+        'Only the pharmacy owner or a branch manager can change POS settings',
+      );
+    }
+    const pharmacy = await this.resolvePharmacy(userId, role);
+    const previous = Number(
+      pharmacy.posDiscountCapPercent ?? DEFAULT_POS_DISCOUNT_CAP_PERCENT,
+    );
+    await this.prisma.pharmacy.update({
+      where: { id: pharmacy.id },
+      data: { posDiscountCapPercent: new Prisma.Decimal(dto.discountCapPercent) },
+    });
+    await this.auditService
+      .log({
+        actorId: userId,
+        actorRole: role,
+        action: 'POS_SETTINGS_UPDATED',
+        targetType: 'Pharmacy',
+        targetId: pharmacy.id,
+        outcome: 'SUCCESS',
+        metadata: {
+          discountCapPercent: { from: previous, to: dto.discountCapPercent },
+        },
+      })
+      .catch(() => undefined);
+    return { discountCapPercent: dto.discountCapPercent, canEdit: true };
   }
 
   private async createSaleRecord(
@@ -225,6 +582,8 @@ export class PosService {
       discount: Prisma.Decimal;
       total: Prisma.Decimal;
       change: Prisma.Decimal;
+      discountAudit: DiscountAudit | null;
+      rxAudit: RxAudit | null;
       saleItems: {
         medicationId: string;
         name: string;
@@ -250,6 +609,11 @@ export class PosService {
         paymentMethod: args.dto.paymentMethod,
         amountReceived: args.dto.amountReceived,
         change: args.change,
+        discountPercent: args.discountAudit?.percent ?? null,
+        discountReason: args.discountAudit?.reason ?? null,
+        discountApprovedById: args.discountAudit?.approvedById ?? null,
+        rxBasis: args.rxAudit?.basis ?? null,
+        rxConfirmedById: args.rxAudit?.confirmedById ?? null,
         items: {
           create: args.saleItems,
         },
