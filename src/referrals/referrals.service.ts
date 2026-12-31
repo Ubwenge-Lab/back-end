@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
+import { appointmentTimeFields } from '../common/time/kigali';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { PrismaService } from '../prisma/prisma.service';
@@ -139,6 +140,7 @@ export class ReferralsService {
       clinicalHistory: {
         appointments: appointments.map((a) => ({
           date: a.date,
+          ...appointmentTimeFields(a.date),
           reason: a.reason,
           diagnosisSummary: a.diagnosisSummary,
           doctorRecommendations: a.doctorRecommendations,

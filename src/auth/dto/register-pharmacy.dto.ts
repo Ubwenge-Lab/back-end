@@ -10,7 +10,7 @@ import {
   Max,
   IsOptional,
 } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class RegisterPharmacyDto {
   @ApiProperty()
@@ -71,18 +71,30 @@ export class RegisterPharmacyDto {
   @IsDateString()
   dateOfIncorporation: string;
 
-  @ApiProperty({ description: 'RDB (Rwanda Development Board) certificate' })
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'DEPRECATED. Optional. Stored as the RDB_CERTIFICATE document when it is a PDF/JPEG/PNG/WebP (data URL or base64, max 5 MB) and document storage is configured. Prefer uploading the document after sign-up via the `verification.uploadPath` in the response.',
+  })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  rdbCertificate: string;
+  rdbCertificate?: string;
 
-  @ApiProperty({ description: 'Pharmacy license number/certificate' })
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'DEPRECATED. Optional. Stored as the SECTOR_LICENCE document (same rules as rdbCertificate). Prefer the verification upload endpoints.',
+  })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  pharmacyLicense: string;
+  pharmacyLicense?: string;
 
-  @ApiProperty({ description: 'Business registration certificate/number' })
+  @ApiPropertyOptional({
+    deprecated: true,
+    description:
+      'DEPRECATED. Optional. Stored as the RDB_FULL_REGISTRATION document (same rules as rdbCertificate). Prefer the verification upload endpoints.',
+  })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  businessRegistration: string;
+  businessRegistration?: string;
 }

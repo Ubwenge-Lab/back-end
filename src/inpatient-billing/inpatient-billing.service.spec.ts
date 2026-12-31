@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AdmissionStatus, HospitalBillingStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InpatientBillingService } from './inpatient-billing.service';
 
 describe('InpatientBillingService', () => {
@@ -21,10 +22,14 @@ describe('InpatientBillingService', () => {
       update: jest.fn(),
     },
     hospitalInvoiceItem: { findFirst: jest.fn(), create: jest.fn() },
+    patient: { findUnique: jest.fn() },
+    insuranceClaim: { updateMany: jest.fn() },
   };
+  const emitter = { emitAsync: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
+    emitter.emitAsync.mockResolvedValue([]);
     prisma.$transaction.mockImplementation(
       (callback: (tx: typeof prisma) => unknown) => callback(prisma),
     );
@@ -33,6 +38,7 @@ describe('InpatientBillingService', () => {
       providers: [
         InpatientBillingService,
         { provide: PrismaService, useValue: prisma },
+        { provide: EventEmitter2, useValue: emitter },
       ],
     }).compile();
     service = module.get(InpatientBillingService);
@@ -186,5 +192,136 @@ describe('InpatientBillingService', () => {
 
     expect(prisma.hospitalInvoiceItem.create).not.toHaveBeenCalled();
     expect(prisma.hospitalInvoice.update).not.toHaveBeenCalled();
+  });
+
+  describe('insurance claims for inpatient invoices', () => {
+    const insuredPatient = { insuranceProvider: 'RSSB', insuranceCoverage: 80 };
+    const admission = (invoice: unknown = null) => ({
+      id: 'adm-1',
+      patientId: 'patient-1',
+      hospitalId: 'h-1',
+      status: AdmissionStatus.ACTIVE,
+      hospitalInvoice: invoice,
+      bed: { number: '101', ward: { name: 'General', baseBedCharge: 10000 } },
+    });
+
+    it('insured supply charge creates an INSURANCE_PENDING invoice and emits invoice.created once', async () => {
+      mockDoctor();
+      prisma.inpatientAdmission.findUnique.mockResolvedValue(admission());
+      prisma.patient.findUnique.mockResolvedValue(insuredPatient);
+      prisma.hospitalInvoice.create.mockResolvedValue({
+        id: 'invoice-1',
+        insuranceCovered: true,
+      });
+
+      await service.logSupplyConsumption('adm-1', supplyDto, 'doc-1', 'DOCTOR');
+
+      expect(prisma.hospitalInvoice.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          insuranceCovered: true,
+          paymentStatus: 'INSURANCE_PENDING',
+        }),
+      });
+      expect(emitter.emitAsync).toHaveBeenCalledTimes(1);
+      expect(emitter.emitAsync).toHaveBeenCalledWith('invoice.created', {
+        invoiceId: 'invoice-1',
+      });
+    });
+
+    it('cash patient: UNPAID invoice and no claim event', async () => {
+      mockDoctor();
+      prisma.inpatientAdmission.findUnique.mockResolvedValue(admission());
+      prisma.patient.findUnique.mockResolvedValue({
+        insuranceProvider: null,
+        insuranceCoverage: 0,
+      });
+      prisma.hospitalInvoice.create.mockResolvedValue({
+        id: 'invoice-1',
+        insuranceCovered: false,
+      });
+
+      await service.logSupplyConsumption('adm-1', supplyDto, 'doc-1', 'DOCTOR');
+
+      expect(prisma.hospitalInvoice.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          insuranceCovered: false,
+          paymentStatus: 'UNPAID',
+        }),
+      });
+      expect(emitter.emitAsync).not.toHaveBeenCalled();
+    });
+
+    it('a later charge on an existing insured invoice does not emit again but refreshes the open claim amount', async () => {
+      mockDoctor();
+      prisma.inpatientAdmission.findUnique.mockResolvedValue(
+        admission({ id: 'invoice-1', paymentStatus: 'INSURANCE_PENDING' }),
+      );
+      prisma.hospitalInvoice.findUnique.mockResolvedValue({
+        totalAmount: 20000,
+        insuranceCovered: true,
+        patient: { insuranceCoverage: 80 },
+        insuranceClaim: { id: 'claim-1', status: 'PENDING' },
+      });
+
+      await service.logSupplyConsumption('adm-1', supplyDto, 'doc-1', 'DOCTOR');
+
+      expect(emitter.emitAsync).not.toHaveBeenCalled();
+      expect(prisma.insuranceClaim.updateMany).toHaveBeenCalledWith({
+        where: { id: 'claim-1', status: 'PENDING' },
+        data: { claimAmount: 16000 },
+      });
+    });
+
+    it('a settled claim is never rewritten', async () => {
+      mockDoctor();
+      prisma.inpatientAdmission.findUnique.mockResolvedValue(
+        admission({ id: 'invoice-1', paymentStatus: 'PARTIAL' }),
+      );
+      prisma.hospitalInvoice.findUnique.mockResolvedValue({
+        totalAmount: 20000,
+        insuranceCovered: true,
+        patient: { insuranceCoverage: 80 },
+        insuranceClaim: { id: 'claim-1', status: 'PAID' },
+      });
+
+      await service.logSupplyConsumption('adm-1', supplyDto, 'doc-1', 'DOCTOR');
+
+      expect(prisma.insuranceClaim.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a claim dispatch failure never fails the charge', async () => {
+      mockDoctor();
+      prisma.inpatientAdmission.findUnique.mockResolvedValue(admission());
+      prisma.patient.findUnique.mockResolvedValue(insuredPatient);
+      prisma.hospitalInvoice.create.mockResolvedValue({
+        id: 'invoice-1',
+        insuranceCovered: true,
+      });
+      emitter.emitAsync.mockRejectedValue(new Error('boom'));
+
+      await expect(
+        service.logSupplyConsumption('adm-1', supplyDto, 'doc-1', 'DOCTOR'),
+      ).resolves.toEqual({
+        message: 'Supply consumption logged and invoice updated',
+      });
+    });
+
+    it('the first daily bed charge of an insured admission emits invoice.created', async () => {
+      prisma.inpatientAdmission.findMany.mockResolvedValue([{ id: 'adm-1' }]);
+      prisma.inpatientAdmission.findUnique.mockResolvedValue(admission());
+      prisma.patient.findUnique.mockResolvedValue(insuredPatient);
+      prisma.hospitalInvoice.create.mockResolvedValue({
+        id: 'invoice-1',
+        insuranceCovered: true,
+      });
+      prisma.hospitalInvoiceItem.findFirst.mockResolvedValue(null);
+
+      await service.handleDailyWardCharges();
+
+      expect(emitter.emitAsync).toHaveBeenCalledTimes(1);
+      expect(emitter.emitAsync).toHaveBeenCalledWith('invoice.created', {
+        invoiceId: 'invoice-1',
+      });
+    });
   });
 });

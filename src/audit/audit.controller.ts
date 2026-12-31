@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards, ParseIntPipe, DefaultValuePipe } from "@nestjs/common";
+import { Controller, Get, Header, Query, UseGuards, ParseIntPipe, DefaultValuePipe } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from "@nestjs/swagger";
 import { AuditService } from "./audit.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -10,12 +10,20 @@ import { Role } from "../common/constants/role.enum"
 @ApiBearerAuth()
 @Controller('audit')
 @UseGuards(JwtAuthGuard, RolesGuard)
+// DEPRECATED: audit logs belong to the SYSTEM_ADMIN (GET /system-admin/audit-logs). SUPER_ADMIN keeps
+// read access to this old route for ONE release so the web can switch; it will then be removed.
 @Roles(Role.SUPER_ADMIN, Role.SYSTEM_ADMIN)
 export class AuditController {
     constructor(private readonly auditService: AuditService) { }
 
     @Get('logs')
-    @ApiOperation({ summary: 'Retrieve audit logs (SUPER_ADMIN only)' })
+    @Header('Deprecation', 'true')
+    @Header('Link', '</api/system-admin/audit-logs>; rel="successor-version"')
+    @Header('Cache-Control', 'private, no-store')
+    @ApiOperation({
+        deprecated: true,
+        summary: 'DEPRECATED: use GET /system-admin/audit-logs (SYSTEM_ADMIN only). Kept for SUPER_ADMIN and SYSTEM_ADMIN for one release, then removed.',
+    })
     @ApiQuery({ name: 'action', required: false, example: 'LOGIN_SUCCESS' })
     @ApiQuery({ name: 'actorRole', required: false, example: 'PHARMACY' })
     @ApiQuery({ name: 'targetType', required: false, example: 'User' })

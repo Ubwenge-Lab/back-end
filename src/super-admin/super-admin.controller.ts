@@ -10,8 +10,16 @@ import {
   Body,
   Query,
   UseGuards,
+  Res,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import type { Response } from 'express';
+import {
+  DEFAULT_LIST_LIMIT,
+  MAX_LIST_LIMIT,
+  parseListPageParams,
+  sendListPage,
+} from '../common/utils/pagination';
 import { SuperAdminService } from './super-admin.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -51,6 +59,22 @@ export class SuperAdminController {
   @ApiOperation({ summary: 'Get pending pharmacy applications' })
   getPendingPharmacies() {
     return this.superAdminService.getPendingPharmacies();
+  }
+
+  @Get('hospitals/pending')
+  @ApiOperation({
+    summary:
+      'Pending hospital applications (newest first), each with documentCompleteness. Body is a plain array; X-Total-Count and X-Next-Cursor headers describe paging. Cache-Control: private, no-store',
+  })
+  @ApiQuery({ name: 'limit', required: false, description: `Max rows (default ${DEFAULT_LIST_LIMIT}, max ${MAX_LIST_LIMIT})` })
+  @ApiQuery({ name: 'cursor', required: false, description: 'Value of the previous response X-Next-Cursor header' })
+  async getPendingHospitals(
+    @Res({ passthrough: true }) res: Response,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    const page = parseListPageParams(limit, cursor);
+    return sendListPage(res, await this.superAdminService.getPendingHospitals(page));
   }
 
   @Get('pharmacies')

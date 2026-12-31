@@ -1,10 +1,31 @@
 import * as crypto from 'crypto';
+import { isHardenedEnv, resolveAppEnv } from '../../config/env.validation';
 
 const ALGORITHM = 'aes-256-cbc';
-// Ensure key is exactly 32 bytes (256 bits) long. If not set, generate a fallback.
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY 
-  ? Buffer.from(process.env.ENCRYPTION_KEY.padEnd(32, '0').slice(0, 32)) 
-  : Buffer.alloc(32, 'fallback_encryption_key_123456');
+
+// Ensure key is exactly 32 bytes (256 bits) long.
+// The hardcoded dev fallback is only allowed in development/test. In
+// staging/production a missing or short key is fatal (also enforced at boot
+// by validateEnv).
+function loadEncryptionKey(): Buffer {
+  const raw = process.env.ENCRYPTION_KEY;
+  if (isHardenedEnv(resolveAppEnv(process.env))) {
+    if (!raw || raw.length < 32) {
+      throw new Error(
+        'ENCRYPTION_KEY must be set (>= 32 characters) in staging/production; the development fallback key is disabled',
+      );
+    }
+  }
+  return raw
+    ? Buffer.from(raw.padEnd(32, '0').slice(0, 32))
+    : Buffer.alloc(32, 'fallback_encryption_key_123456');
+}
+// Resolved lazily so that boot-time validateEnv (which reports ALL problems at
+// once) runs before this can throw; first use still fails closed.
+let cachedKey: Buffer | undefined;
+function getKey(): Buffer {
+  return (cachedKey ??= loadEncryptionKey());
+}
 const IV_LENGTH = 16;
 
 /**
@@ -16,7 +37,7 @@ export function encryptDeterministic(text: string): string {
   if (!text) return text;
   try {
     const iv = Buffer.alloc(IV_LENGTH, 0); 
-    const cipher = crypto.createCipheriv(ALGORITHM, ENCRYPTION_KEY, iv);
+    const cipher = crypto.createCipheriv(ALGORITHM, getKey(), iv);
     let encrypted = cipher.update(text, 'utf8');
     encrypted = Buffer.concat([encrypted, cipher.final()]);
     return encrypted.toString('hex');
@@ -30,7 +51,7 @@ export function decryptDeterministic(text: string): string {
   try {
     const iv = Buffer.alloc(IV_LENGTH, 0);
     const encryptedText = Buffer.from(text, 'hex');
-    const decipher = crypto.createDecipheriv(ALGORITHM, ENCRYPTION_KEY, iv);
+    const decipher = crypto.createDecipheriv(ALGORITHM, getKey(), iv);
     let decrypted = decipher.update(encryptedText);
     decrypted = Buffer.concat([decrypted, decipher.final()]);
     return decrypted.toString('utf8');
@@ -48,7 +69,7 @@ export function encryptNonDeterministic(text: string): string {
   if (!text) return text;
   try {
     const iv = crypto.randomBytes(IV_LENGTH);
-    const cipher = crypto.createCipheriv(ALGORITHM, ENCRYPTION_KEY, iv);
+    const cipher = crypto.createCipheriv(ALGORITHM, getKey(), iv);
     let encrypted = cipher.update(text, 'utf8');
     encrypted = Buffer.concat([encrypted, cipher.final()]);
     return iv.toString('hex') + ':' + encrypted.toString('hex');
@@ -65,7 +86,7 @@ export function decryptNonDeterministic(text: string): string {
     
     const iv = Buffer.from(textParts[0], 'hex');
     const encryptedText = Buffer.from(textParts[1], 'hex');
-    const decipher = crypto.createDecipheriv(ALGORITHM, ENCRYPTION_KEY, iv);
+    const decipher = crypto.createDecipheriv(ALGORITHM, getKey(), iv);
     let decrypted = decipher.update(encryptedText);
     decrypted = Buffer.concat([decrypted, decipher.final()]);
     return decrypted.toString('utf8');

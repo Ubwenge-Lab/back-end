@@ -13,6 +13,7 @@
 // removed by scripts/cleanup-staging.ts without touching real data or
 // core config (HospitalConfig, MedicationRegistry, etc.).
 
+import { toKigaliIso } from '../src/common/time/kigali';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -167,6 +168,16 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
         isAvailable: true,
       },
     });
+    // Booking needs a real slot (appointments.service): a shift on that weekday, on the 30-minute grid.
+    // The smoke doctor works every day so the test does not depend on what day CI runs.
+    await prisma.doctorSchedule.createMany({
+      data: [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+        doctorId: doctor.id,
+        dayOfWeek,
+        startTime: '00:00',
+        endTime: '23:59',
+      })),
+    });
 
     receptionistUser = await prisma.user.create({
       data: {
@@ -210,6 +221,16 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
         password: 'hashedpassword',
         role: UserRole.TECHNICIAN,
         isVerified: true,
+      },
+    });
+    // A technician is always hospital staff; diagnostics are scoped to that hospital.
+    await prisma.hospitalStaff.create({
+      data: {
+        userId: technicianUser.id,
+        hospitalId: hospital.id,
+        firstName: 'SmokeTest',
+        lastName: 'Technician',
+        department: 'Laboratory',
       },
     });
 
@@ -306,7 +327,8 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
         .set('Authorization', `Bearer ${patientToken}`)
         .send({
           doctorId: doctor.id,
-          date: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          // next 30-minute grid slot at least an hour from now
+          date: toKigaliIso(new Date(Math.ceil((Date.now() + 60 * 60 * 1000) / (30 * 60 * 1000)) * 30 * 60 * 1000)),
           reason: 'Smoke test consultation',
           type: 'IN_PERSON',
         })
@@ -438,17 +460,62 @@ describe('Hospital Smoke Journey (e2e): Queue → Consultation → Labs → Bill
   // STAGE 4: BILLING — Hospital invoice is settled
   // ==========================================================
   describe('4. Billing', () => {
-    it('settles the hospital invoice via the payment webhook', async () => {
-      const res = await request(app.getHttpServer())
+    it('rejects the payment webhook without the webhook secret', async () => {
+      await request(app.getHttpServer())
         .post('/payments/webhook/hospital')
         .send({
           invoiceId: journey.hospitalInvoiceId,
           status: 'SUCCESSFUL',
-          transactionRef: 'TEST-SMOKE-TXN-001',
         })
+        .expect(401);
+    });
+
+    it('settles the hospital invoice via the payment webhook', async () => {
+      const inv = await prisma.hospitalInvoice.findUnique({
+        where: { id: journey.hospitalInvoiceId },
+        include: { patient: { select: { insuranceCoverage: true } } },
+      });
+      const total = Number(inv?.totalAmount ?? 0);
+      const pct = Number(inv?.patient?.insuranceCoverage ?? 0);
+      const due = inv?.insuranceCovered
+        ? Math.round(total * (100 - pct)) / 100
+        : total;
+      const payload = {
+        invoiceId: journey.hospitalInvoiceId,
+        status: 'SUCCESSFUL',
+        transactionRef: 'TEST-SMOKE-TXN-001',
+        amount: due,
+        currency: 'RWF',
+      };
+
+      // A wrong amount settles nothing.
+      const wrong = await request(app.getHttpServer())
+        .post('/payments/webhook/hospital')
+        .set('X-Webhook-Secret', process.env.WEBHOOK_SECRET ?? '')
+        .send({ ...payload, amount: due + 1, transactionRef: 'TEST-SMOKE-TXN-000' })
+        .expect(201);
+      expect(wrong.body.status).toBe('failed');
+      const still = await prisma.hospitalInvoice.findUnique({
+        where: { id: journey.hospitalInvoiceId },
+      });
+      expect(still?.paymentStatus).not.toBe('PAID');
+
+      const res = await request(app.getHttpServer())
+        .post('/payments/webhook/hospital')
+        // Webhooks are authenticated (Daybreak C3); set WEBHOOK_SECRET to run.
+        .set('X-Webhook-Secret', process.env.WEBHOOK_SECRET ?? '')
+        .send(payload)
         .expect(201);
 
       expect(res.body.status).toBe('success');
+
+      // The same delivery again is acknowledged and changes nothing.
+      const replay = await request(app.getHttpServer())
+        .post('/payments/webhook/hospital')
+        .set('X-Webhook-Secret', process.env.WEBHOOK_SECRET ?? '')
+        .send(payload)
+        .expect(201);
+      expect(replay.body.status).toBe('success');
 
       const invoice = await prisma.hospitalInvoice.findUnique({
         where: { id: journey.hospitalInvoiceId },

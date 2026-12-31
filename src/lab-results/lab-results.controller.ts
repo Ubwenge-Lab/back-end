@@ -66,7 +66,10 @@ export class LabResultsController {
     summary: 'Upload (or correct) an encrypted lab result file, linked by patient MRN + appointment ID',
   })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_SIZE_BYTES } }))
+  @UseInterceptors(FileInterceptor('file', {
+      limits: { fileSize: MAX_FILE_SIZE_BYTES, files: 1, fields: 20, parts: 25 },
+    }),
+  )
   uploadResult(
     @Req() req: any,
     @UploadedFile() file: MulterFile,

@@ -1,17 +1,21 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsUUID, IsDateString, IsOptional, IsString } from 'class-validator';
+import { Matches, IsDateString, IsOptional, IsString } from 'class-validator';
+
+// Seeded ids can have version 0, so the strict RFC check of @IsUUID would refuse them.
+const LOOSE_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class CreateAppointmentDto {
   @ApiProperty({ example: 'uuid-of-doctor', description: 'Doctor UUID' })
-  @IsUUID()
+  @Matches(LOOSE_UUID, { message: 'doctorId must be a UUID' })
   doctorId: string;
 
   @ApiProperty({ example: 'uuid-of-patient', description: 'Patient UUID' })
-  @IsUUID()
+  @Matches(LOOSE_UUID, { message: 'patientId must be a UUID' })
   patientId: string;
 
   @ApiProperty({ example: 'uuid-of-hospital', description: 'Hospital UUID' })
-  @IsUUID()
+  @Matches(LOOSE_UUID, { message: 'hospitalId must be a UUID' })
   hospitalId: string;
 
   @ApiProperty({

@@ -93,16 +93,9 @@ export class TriangulationService {
     radius: number,
     userId?: string,
   ) {
-    if (userId) {
-      await this.prisma.patient
-        .updateMany({
-          where: { userId },
-          data: { lastLat: lat, lastLng: lng },
-        })
-        .catch((err) =>
-          console.error('Failed to update patient last location:', err),
-        );
-    }
+    // Location is NOT written here on purpose. A search is not consent: the
+    // patient's position is stored only through PATCH /availability/location,
+    // which requires an explicit consent flag in the request.
 
     const [pharmacies, branches] = await Promise.all([
       this.prisma.pharmacy.findMany({

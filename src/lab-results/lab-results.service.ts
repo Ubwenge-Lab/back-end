@@ -1,5 +1,6 @@
 // backend/src/lab-results/lab-results.service.ts
 
+import { withNestedAppointmentTime } from '../common/time/kigali';
 import {
   Injectable,
   NotFoundException,
@@ -9,6 +10,9 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
+import { buildUploadKey, uploadStorageEnabled } from '../common/legacy-documents/document-ref';
+import { OPAQUE_CONTENT_TYPE } from '../common/legacy-documents/legacy-document-columns';
+import { getLegacyDocumentStorage } from '../common/legacy-documents/legacy-document-store';
 import { encryptNonDeterministic, decryptDeterministic } from '../common/utils/encryption.util';
 import { isValidLabResultFile } from '../common/utils/file-signature.util';
 import {
@@ -18,6 +22,7 @@ import {
   StructuredResultEntryDto,
 } from './dto';
 import { DiagnosticStatus, DiagnosticType, NotificationType, TechnicianSpecialization } from '@prisma/client';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 type MulterFile = {
   fieldname: string;
@@ -104,7 +109,7 @@ export class LabResultsService {
     // The Prisma clinical-field encryption extension only auto-decrypts when the
     // root queried model is itself clinical; DiagnosticOrder isn't, so nested
     // patient.mrn comes back as ciphertext — decrypt it explicitly here.
-    return orders.map((order) => ({
+    return orders.map((order) => withNestedAppointmentTime({
       ...order,
       patient: order.patient
         ? { ...order.patient, mrn: order.patient.mrn ? decryptDeterministic(order.patient.mrn) : order.patient.mrn }
@@ -166,6 +171,24 @@ export class LabResultsService {
       `data:${file.mimetype};base64,${file.buffer.toString('base64')}`,
     );
 
+    // Document storage configured: keep the encrypted envelope as an opaque object and store only
+    // its key (reads rebuild the same envelope). If the write fails the old column is used.
+    let fileColumns: { fileUrl: string | null; fileUrlStorageKey?: string } = {
+      fileUrl: encryptedDataUri,
+    };
+    if (uploadStorageEnabled()) {
+      try {
+        const key = buildUploadKey('lab-result', OPAQUE_CONTENT_TYPE);
+        await getLegacyDocumentStorage().put(key, Buffer.from(encryptedDataUri, 'utf8'), {
+          contentType: OPAQUE_CONTENT_TYPE,
+        });
+        fileColumns = { fileUrl: null, fileUrlStorageKey: key };
+      } catch (e) {
+        // keep the legacy column, but make the storage failure visible
+        reportSilentFailure('storage', 'lab-result-upload', e);
+      }
+    }
+
     if (isCorrection) {
       await this.prisma.labResultRevision.create({
         data: {
@@ -185,7 +208,7 @@ export class LabResultsService {
     const updatedOrder = await this.prisma.diagnosticOrder.update({
       where: { id: order.id },
       data: {
-        fileUrl: encryptedDataUri,
+        ...fileColumns,
         fileName: file.originalname,
         fileType: file.mimetype,
         status: DiagnosticStatus.COMPLETED,

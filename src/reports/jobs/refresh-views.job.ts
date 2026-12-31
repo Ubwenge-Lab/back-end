@@ -1,3 +1,4 @@
+import { TrackJob } from '../../system-admin/job-run';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -8,7 +9,8 @@ export class ReportsRefreshJob {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { name: 'reporting-views-refresh' })
+  @TrackJob('reporting-views-refresh')
   async handleRefresh() {
     this.logger.log(
       'Starting nightly refresh of reporting materialized views...',

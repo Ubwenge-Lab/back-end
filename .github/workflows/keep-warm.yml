@@ -1,0 +1,28 @@
+name: keep-warm
+
+# The staging API runs on Render's free plan, which sleeps after ~15 minutes
+# without traffic and then takes about a minute to wake. This pings the cheap
+# liveness route (no database work) every 10 minutes so the first real user
+# does not pay the cold start. It never fails the repo's checks.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: github.repository == 'Ubwenge-Lab/back-end'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping /health/live
+        env:
+          URL: ${{ vars.KEEP_WARM_URL || 'https://evuze-api-staging.onrender.com/api/health/live' }}
+        run: |
+          code="$(curl -sS -o /dev/null -m 90 -w '%{http_code}' "${URL}" || true)"
+          echo "keep-warm: ${URL} -> HTTP ${code:-none}"
+          if [ "${code}" != "200" ]; then
+            echo "::warning::keep-warm ping did not return 200 (got ${code:-none})"
+          fi

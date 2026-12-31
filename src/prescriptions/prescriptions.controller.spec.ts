@@ -58,9 +58,14 @@ describe('PrescriptionsController', () => {
       const expectedResult = { message: 'Dispatched 1 item(s)', orders: [] };
       serviceMock.dispatchExternal.mockResolvedValue(expectedResult);
 
-      const result = await controller.dispatchExternal('presc-123');
+      const result = await controller.dispatchExternal('presc-123', {
+        user: { sub: 'u1', role: 'DOCTOR' },
+      } as any);
 
-      expect(serviceMock.dispatchExternal).toHaveBeenCalledWith('presc-123');
+      expect(serviceMock.dispatchExternal).toHaveBeenCalledWith('presc-123', {
+        sub: 'u1',
+        role: 'DOCTOR',
+      });
       expect(result).toBe(expectedResult);
     });
   });

@@ -1,6 +1,7 @@
 import { Injectable, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppointmentStatus } from '@prisma/client';
+import { storedKigaliDay } from '../common/time/kigali';
 
 @Injectable()
 export class NursesService {
@@ -17,11 +18,10 @@ export class NursesService {
     }
 
     // 2. Establish boundaries for "Today"
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
+    // Kigali calendar day, as stored appointment values (works in both storage modes)
+    const day = storedKigaliDay();
+    const todayStart = day.start;
+    const todayEnd = new Date(day.end.getTime() - 1);
 
     // 3. totalPatients: All valid appointments scheduled for today at this hospital
     const totalPatients = await this.prisma.appointment.count({

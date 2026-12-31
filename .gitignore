@@ -68,6 +68,15 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Test scripts
 scripts/*
 !scripts/cleanup-staging.ts
+!scripts/backup-db.sh
+!scripts/restore-drill.sh
+!scripts/restore-drill.mjs
+!scripts/export-openapi.ts
+!scripts/openapi-env.ts
+!scripts/redate-appointments.ts
+!scripts/game-day.mjs
+!scripts/migrate-legacy-documents.ts
+!scripts/reset-admin-password.ts
 scratch/
 src/prisma/backup-data.ts
 src/prisma/data-backup.json
@@ -103,3 +112,9 @@ prisma/patch-enum.ts
 prisma/restore-data.ts
 replace_ids.js
 scratch.ts
+
+# load-testing: per-run output, not test source
+load-testing/memory-log.csv
+
+# Backup/restore drill output (dumps contain real data)
+drill-output/

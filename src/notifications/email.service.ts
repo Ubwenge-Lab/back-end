@@ -1,24 +1,51 @@
 // backend/src/notifications/email.service.ts
 
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
 import { generateIcsString } from '../utils/ics.util';
+import { formatKigali, formatKigaliDateTime } from '../common/time/kigali';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class EmailService {
+  private readonly logger = new Logger(EmailService.name);
   private resend: Resend | null = null;
 
   constructor(private configService: ConfigService) {
     const apiKey = this.configService.get<string>('RESEND_API_KEY');
 
     if (!apiKey) {
-      console.warn('⚠️  RESEND_API_KEY is not set - emails will not be sent');
+      this.logger.warn('RESEND_API_KEY is not set - emails will not be sent');
+      // In production a missing key silently drops every email: say so once (deduped per process).
+      if (process.env.NODE_ENV === 'production') reportSilentFailure('email', 'unconfigured', 'NotConfigured');
       return;
     }
 
     this.resend = new Resend(apiKey);
-    console.log('✅ Resend initialized');
+    this.logger.log('Resend initialized');
+  }
+
+  async sendCustomEmail(to: string, subject: string, message: string) {
+    if (!this.resend) {
+      this.logger.warn(`Email skipped (not configured): ${subject}`);
+      return;
+    }
+    try {
+      await this.resend.emails.send({
+        from: this.getFrom(),
+        to,
+        subject,
+        html: this.baseTemplate(`<p>${message}</p>`),
+      });
+    } catch (error) {
+      this.logger.error(`Failed to send email to ${to}`, error);
+      reportSilentFailure('email', 'sendCustomEmail', error);
+    }
   }
 
   private getFrom(): string {
@@ -73,7 +100,7 @@ export class EmailService {
 
   async sendVerificationEmail(email: string, code: string) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping email');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -100,12 +127,13 @@ export class EmailService {
       await this.resend.emails.send({
         to: email,
         from: this.getFrom(),
-        subject: '🔐 Verify Your Evuze Account',
+        subject: ' Verify Your Evuze Account',
         html,
       });
-      console.log(`✅ Verification email sent to ${email}`);
+      this.logger.debug(` Verification email sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendVerificationEmail', error);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send verification email',
@@ -120,7 +148,7 @@ export class EmailService {
 
   async sendPasswordResetEmail(email: string, resetCode: string) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping email');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -150,14 +178,56 @@ export class EmailService {
         subject: '🔑 Reset Your Evuze Password',
         html,
       });
-      console.log(`✅ Password reset email sent to ${email}`);
+      this.logger.debug(`Password reset email sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendPasswordResetEmail', error);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send password reset email',
         );
       }
+    }
+  }
+
+  /**
+   * One-time consent code for the PATIENT (a hospital wants to register them). Never logged;
+   * never throws (delivery must not reveal anything to the requesting staff member).
+   */
+  async sendPatientConsentCode(
+    email: string,
+    data: { code: string; hospitalName: string; ttlMinutes: number },
+  ): Promise<boolean> {
+    if (!this.resend) return false;
+    const esc = (v: string) =>
+      String(v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const html = this.baseTemplate(`
+      <h2 style="margin:0 0 8px;color:#1a1a2e;font-size:22px;">A hospital asks to register you</h2>
+      <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
+        <strong>${esc(data.hospitalName)}</strong> asked to add you as a patient. If you are at the hospital and agree, read this code to the receptionist. Otherwise ignore this message.
+      </p>
+      <div style="background:#1a1a2e;border-radius:12px;padding:32px;text-align:center;margin:0 0 28px;">
+        <p style="margin:0 0 8px;color:rgba(255,255,255,0.6);font-size:13px;text-transform:uppercase;letter-spacing:2px;">Consent code</p>
+        <h1 style="margin:0;color:#ffffff;font-size:48px;font-weight:800;letter-spacing:12px;">${esc(data.code)}</h1>
+      </div>
+      <p style="margin:0;color:#999;font-size:13px;">This code expires in ${Number(data.ttlMinutes)} minutes. Never share it with anyone who is not in front of you at the hospital.</p>
+    `);
+    try {
+      await this.resend.emails.send({
+        to: email,
+        from: this.getFrom(),
+        subject: 'Your Evuze consent code',
+        html,
+      });
+      return true;
+    } catch (error) {
+      this.logger.error(`Consent code email failed: ${(error as Error).name}`);
+      reportSilentFailure('email', 'sendPatientConsentCode', error);
+      return false;
     }
   }
 
@@ -173,7 +243,7 @@ export class EmailService {
     message: string;
   }) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping email');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -222,9 +292,10 @@ export class EmailService {
         subject: `📦 Order #${data.orderNumber} — ${data.status}`,
         html,
       });
-      console.log(`✅ Order notification sent to ${data.email}`);
+      this.logger.debug(`Order notification sent to ${data.email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendOrderNotification', error);
     }
   }
 
@@ -284,9 +355,10 @@ export class EmailService {
           : '⚠️ Pharmacy Application Update — Evuze',
         html,
       });
-      console.log(`✅ Pharmacy approval email sent to ${email}`);
+      this.logger.debug(`Pharmacy approval email sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendPharmacyApproval', error);
     }
   }
 
@@ -340,9 +412,10 @@ export class EmailService {
           : '⚠️ Profile Update Needs Revision — Evuze',
         html,
       });
-      console.log(`✅ Pharmacy update notification sent to ${email}`);
+      this.logger.debug(`Pharmacy update notification sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendPharmacyUpdateNotification', error);
     }
   }
 
@@ -356,15 +429,11 @@ export class EmailService {
     pharmacyName: string,
   ) {
     if (!this.resend) {
-      console.warn('Resend not configured - skipping email');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
     const loginUrl = `${this.configService.get('FRONTEND_URL')}/login`;
-    console.log('==========================================');
-    console.log(`📧 EMAILING BRANCH MANAGER: ${email}`);
-    console.log(`🔑 TEMP PASSWORD: ${tempPassword}`);
-    console.log('==========================================');
 
     const html = this.baseTemplate(`
       <h2 style="margin:0 0 8px;color:#1a1a2e;font-size:22px;">Branch Manager Account Created 🏪</h2>
@@ -406,9 +475,10 @@ export class EmailService {
         subject: `🏪 Branch Manager Account — ${pharmacyName}`,
         html,
       });
-      console.log(`Branch credentials email sent to ${email}`);
+      this.logger.debug(`Branch credentials email sent to ${email}`);
     } catch (error) {
-      console.error('Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendBranchCredentials', error);
     }
   }
 
@@ -460,7 +530,8 @@ export class EmailService {
         html,
       });
     } catch (error) {
-      console.error('Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendBranchApproval', error);
     }
   }
 
@@ -476,7 +547,7 @@ export class EmailService {
     role: string,
   ) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping email');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -487,12 +558,6 @@ export class EmailService {
       BRANCH_MANAGER: '🏪',
     };
     const emoji = roleEmojis[role.toUpperCase()] || '👤';
-
-    console.log('==========================================');
-    console.log(`📧 EMAILING STAFF MEMBER: ${email}`);
-    console.log(`👤 ROLE: ${role}`);
-    console.log(`🔑 TEMP PASSWORD: ${tempPassword}`);
-    console.log('==========================================');
 
     const html = this.baseTemplate(`
       <h2 style="margin:0 0 8px;color:#1a1a2e;font-size:22px;">Welcome to ${pharmacyName}! ${emoji}</h2>
@@ -553,9 +618,10 @@ export class EmailService {
         subject: `${emoji} Your Staff Account — ${pharmacyName}`,
         html,
       });
-      console.log(`✅ Staff credentials email sent to ${email}`);
+      this.logger.debug(`Staff credentials email sent to ${email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendStaffCredentials', error);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send staff credentials email',
@@ -573,7 +639,7 @@ export class EmailService {
     tempPassword: string,
     hospitalName: string,
     role: string,
-  ) {
+  ): Promise<boolean> {
     const roleLabels: Record<string, string> = {
       DOCTOR: 'Doctor',
       NURSE: 'Nurse',
@@ -587,17 +653,9 @@ export class EmailService {
     const label = roleLabels[role.toUpperCase()] ?? role;
     const emoji = roleEmojis[role.toUpperCase()] ?? '🏥';
 
-    console.log('==========================================');
-    console.log(`📧 HOSPITAL STAFF CREDENTIALS`);
-    console.log(`👤 Email:    ${email}`);
-    console.log(`🏥 Hospital: ${hospitalName}`);
-    console.log(`💼 Role:     ${label}`);
-    console.log(`🔑 Password: ${tempPassword}`);
-    console.log('==========================================');
-
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - credentials logged above only');
-      return;
+      this.logger.warn('Email skipped: Resend not configured');
+      return false;
     }
 
     const baseUrl = (
@@ -651,14 +709,17 @@ export class EmailService {
         subject: `${emoji} Your ${label} Account — ${hospitalName}`,
         html,
       });
-      console.log(`✅ Hospital staff credentials email sent to ${email}`);
+      this.logger.debug(`Hospital staff credentials email sent to ${email}`);
+      return true;
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendHospitalStaffCredentials', error);
       if (this.configService.get('NODE_ENV') === 'production') {
         throw new InternalServerErrorException(
           'Failed to send credentials email',
         );
       }
+      return false;
     }
   }
 
@@ -679,16 +740,12 @@ export class EmailService {
     appointmentType: 'ONLINE' | 'IN_PERSON';
     hospitalAddress?: string;
   }) {
-    const dateStr = data.date.toLocaleDateString('en-GB', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-    const timeStr = data.date.toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    // `data.date` is the real start instant; the email always shows Kigali time.
+    const dateStr = formatKigaliDateTime(data.date).replace(
+      /, \d{2}:\d{2} \(Kigali time\)$/,
+      '',
+    );
+    const timeStr = formatKigali(data.date);
 
     const isPatient = data.role === 'PATIENT';
     const isOnline = data.appointmentType === 'ONLINE';
@@ -773,21 +830,8 @@ export class EmailService {
       </p>
     `);
 
-    console.log('==========================================');
-    console.log(`📅 APPOINTMENT CONFIRMED (${data.role})`);
-    console.log(`👤 Recipient: ${data.recipientName} (${data.email})`);
-    console.log(`🩺 Doctor:    ${data.doctorName}`);
-    console.log(`👤 Patient:   ${data.patientName}`);
-    console.log(`🏥 Hospital:  ${data.hospitalName}`);
-    console.log(`🕐 When:      ${dateStr} at ${timeStr}`);
-    console.log(`📋 Reason:    ${data.reason}`);
-    console.log(`🔗 Type:      ${data.appointmentType}`);
-    console.log('==========================================');
-
     if (!this.resend) {
-      console.warn(
-        '⚠️  Resend not configured - confirmation logged above only',
-      );
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -816,9 +860,10 @@ export class EmailService {
         html,
         ...(attachments.length > 0 && { attachments }),
       });
-      console.log(`✅ Appointment confirmation sent to ${data.email}`);
+      this.logger.debug(`Appointment confirmation sent to ${data.email}`);
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendAppointmentConfirmation', error);
     }
   }
 
@@ -838,7 +883,7 @@ export class EmailService {
     prescriptionPdfBuffer: Buffer | null;
   }) {
     if (!this.resend) {
-      console.warn('⚠️  Resend not configured - skipping invoice PDF email');
+      this.logger.warn('Email skipped: Resend not configured');
       return;
     }
 
@@ -923,9 +968,10 @@ export class EmailService {
         html,
         attachments,
       });
-      console.log(`✅ Invoice PDF email sent to ${data.to}`);
+      this.logger.debug(`Invoice PDF email sent to ${data.to}`);
     } catch (error) {
-      console.error('❌ Resend error sending invoice PDF:', error.message);
+      this.logger.error('Resend error sending invoice PDF:', error.message);
+      reportSilentFailure('email', 'sendInvoicePdf', error);
     }
   }
 
@@ -972,9 +1018,81 @@ export class EmailService {
         subject: `[Super Admin] ${title}`,
         html,
       });
-      console.log(`✅ Super Admin alert sent to ${superAdminEmail}: ${title}`);
+      this.logger.debug(
+        `Super Admin alert sent to ${superAdminEmail}: ${title}`,
+      );
     } catch (error) {
-      console.error('❌ Resend error:', error.message);
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendSuperAdminAlert', error);
+    }
+  }
+
+  async sendStockAlertEmail(
+    email: string,
+    itemName: string,
+    itemType: string,
+    currentQuantity: number,
+    threshold: number,
+    facilityName: string,
+  ) {
+    const html = this.baseTemplate(`
+      <div style="background:#fef2f2;border-radius:12px;padding:24px;text-align:center;margin:0 0 24px;border:1px solid #fecaca;">
+        <p style="margin:0 0 8px;color:#dc2626;font-size:14px;font-weight:700;">${itemName} (${itemType})</p>
+        <h1 style="margin:0;color:#dc2626;font-size:36px;font-weight:800;">${currentQuantity} Left</h1>
+        <p style="margin:8px 0 0;color:#ef4444;font-size:14px;">Critical Threshold: ${threshold}</p>
+      </div>
+      <p style="margin:0 0 24px;color:#475569;font-size:15px;line-height:1.6;">
+        Inventory levels for <strong>${itemName}</strong> have dropped below the safety threshold at <strong>${facilityName}</strong>. 
+        Please reorder immediately to avoid stockouts.
+      </p>
+    `);
+
+    try {
+      await this.resend.emails.send({
+        to: email,
+        from: this.getFrom(),
+        subject: `⚠️ Low Stock Alert: ${itemName}`,
+        html,
+      });
+      this.logger.debug(`Stock alert email sent to ${email} for ${itemName}`);
+    } catch (error) {
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendStockAlertEmail', error);
+    }
+  }
+
+  async sendExpiryAlertEmail(
+    email: string,
+    itemName: string,
+    itemType: string,
+    batchNumber: string | null,
+    daysLeft: number,
+    expiryDate: string,
+    facilityName: string,
+  ) {
+    const html = this.baseTemplate(`
+      <p style="margin:0 0 16px;color:#64748b;font-size:13px;text-transform:uppercase;letter-spacing:0.05em;font-weight:600;">
+        ${facilityName} - Expiry Alert
+      </p>
+      <div style="background:#fffbeb;border-radius:12px;padding:24px;text-align:center;margin:0 0 24px;border:1px solid #fde68a;">
+        <p style="margin:0 0 8px;color:#d97706;font-size:14px;font-weight:700;">${itemName} (${itemType})</p>
+        ${batchNumber ? `<p style="margin:0 0 8px;color:#b45309;font-size:13px;">Batch: ${batchNumber}</p>` : ''}
+        <h1 style="margin:0;color:#d97706;font-size:36px;font-weight:800;">Expires in ${daysLeft} Days</h1>
+        <p style="margin:8px 0 0;color:#b45309;font-size:14px;">Exact Date: ${expiryDate}</p>
+      </div>
+    `);
+
+    try {
+      await this.resend.emails.send({
+        to: email,
+        from: this.getFrom(),
+        subject: `⏳ Expiry Warning (${daysLeft} days): ${itemName}`,
+        html,
+      });
+      this.logger.debug(`Expiry alert email sent to ${email} for ${itemName}`);
+    } catch (error) {
+      this.logger.error('Resend error:', error.message);
+      reportSilentFailure('email', 'sendExpiryAlertEmail', error);
     }
   }
 }

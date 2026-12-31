@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { isStatutoryDisease, getDiseaseCategory } from './constants/icd10-statutory.constant';
+import { reportSilentFailure } from '../observability/silent-failure';
 
 @Injectable()
 export class MohSurveillanceListener {
@@ -46,6 +47,7 @@ export class MohSurveillanceListener {
         `Failed to process MOH surveillance for order ${payload.orderId}: ${error instanceof Error ? error.message : String(error)}`,
         error instanceof Error ? error.stack : undefined,
       );
+      reportSilentFailure('orders', 'moh-surveillance', error);
     }
   }
 }

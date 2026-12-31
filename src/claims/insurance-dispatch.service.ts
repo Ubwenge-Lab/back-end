@@ -1,7 +1,8 @@
+import { splitInsuredAmount } from '../common/utils/insurance-coverage.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
-import { ClaimStatus } from '@prisma/client';
+import { ClaimStatus, Prisma } from '@prisma/client';
 import { APP_EVENTS } from '../common/constants/events.constant';
 
 const MOCK_ICD10_CODES = ['J00', 'R50.9', 'I10'];
@@ -55,18 +56,32 @@ export class InsuranceDispatchService {
     this.logger.debug(`Serialized Claim Payload to ${invoice.patient.insuranceProvider}: ${JSON.stringify(serializedPayload)}`);
 
     // Calculate claim amount based on patient's specific coverage percentage
-    const coveragePercentage = invoice.patient.insuranceCoverage || 0;
-    const claimAmount = (Number(invoice.totalAmount) * coveragePercentage) / 100;
+    const claimAmount = splitInsuredAmount(
+      Number(invoice.totalAmount),
+      invoice.patient.insuranceCoverage,
+    ).covered;
 
     // Save InsuranceClaim record representing the submission
-    await this.prisma.insuranceClaim.create({
-      data: {
-        invoiceId: invoice.id,
-        provider: invoice.patient.insuranceProvider,
-        claimAmount,
-        status: ClaimStatus.PENDING, // Mocking an immediate successful submission to the mock endpoint
-      },
-    });
+    try {
+      await this.prisma.insuranceClaim.create({
+        data: {
+          invoiceId: invoice.id,
+          provider: invoice.patient.insuranceProvider,
+          claimAmount,
+          status: ClaimStatus.PENDING, // Mocking an immediate successful submission to the mock endpoint
+        },
+      });
+    } catch (error) {
+      // invoiceId is unique: a concurrent delivery of the same event lost the race.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        this.logger.warn(`Claim already exists for invoice ${invoice.id}. Skipping.`);
+        return;
+      }
+      throw error;
+    }
 
     this.logger.log(`InsuranceClaim successfully generated and submitted to ${invoice.patient.insuranceProvider} for ${claimAmount} RWF.`);
   }

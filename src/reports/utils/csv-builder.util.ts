@@ -8,26 +8,46 @@ export interface CsvColumn {
   key: string;
 }
 
-/**
- * Escape a single CSV field value according to RFC 4180:
- *  - If the value contains a comma, double-quote, or newline, wrap it in double-quotes.
- *  - Any embedded double-quotes are escaped by doubling them.
- */
-function escapeField(value: unknown): string {
-  if (value === null || value === undefined) return '';
+/** Characters that make a spreadsheet application treat a text cell as a formula. */
+const FORMULA_LEAD = /^[=+\-@\t\r\n]/;
 
-  let str: string;
-  if (value instanceof Date) {
-    str = value.toISOString();
-  } else if (typeof value === 'object') {
-    str = JSON.stringify(value);
-  } else {
-    str = String(value as string | number | boolean);
-  }
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+/**
+ * Neutralise a TEXT cell so spreadsheet software never evaluates it:
+ * a leading single quote makes the cell inert text.
+ */
+export function neutraliseFormula(text: string): string {
+  return FORMULA_LEAD.test(text) ? `'${text}` : text;
+}
+
+/**
+ * Quote a field per RFC 4180 (comma, double-quote, CR or LF force quoting;
+ * embedded quotes are doubled).
+ */
+export function quoteField(str: string): string {
+  if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+/**
+ * Encode one CSV cell. Real numbers/bigints/booleans/Dates are machine-
+ * generated and written as-is (so legitimate negative numbers survive);
+ * every text value, including JSON-encoded objects, is formula-neutralised.
+ */
+export function escapeField(value: unknown): string {
+  if (value === null || value === undefined) return '';
+
+  if (typeof value === 'number' || typeof value === 'bigint') {
+    return quoteField(String(value));
+  }
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (value instanceof Date) {
+    return quoteField(Number.isNaN(value.getTime()) ? '' : value.toISOString());
+  }
+  const text =
+    typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return quoteField(neutraliseFormula(text));
 }
 
 /**

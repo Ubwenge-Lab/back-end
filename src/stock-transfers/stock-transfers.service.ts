@@ -69,6 +69,19 @@ export class StockTransfersService {
       throw new BadRequestException('Invalid destination branch');
     }
 
+    // Defence in depth behind the DTO: every quantity must be a positive
+    // integer (a negative quantity would otherwise INCREASE stock on ship).
+    if (!Array.isArray(dto.items) || dto.items.length === 0) {
+      throw new BadRequestException('A transfer needs at least one item');
+    }
+    for (const item of dto.items) {
+      if (!Number.isInteger(item.quantity) || item.quantity < 1) {
+        throw new BadRequestException(
+          'Transfer item quantity must be a positive integer',
+        );
+      }
+    }
+
     // Validate stock availability atomically with creation. NOTE: no stock is
     // moved here — the sender's quantity is only deducted at SHIPPED (see
     // updateTransferStatus). This is the fix for "stock vanishes while a
@@ -178,6 +191,7 @@ export class StockTransfersService {
     // deducted (SHIPPED happened, or the row predates the stock-timing fix).
     if (next === 'REJECTED' || next === 'CANCELLED') {
       await this.prisma.$transaction(async (tx) => {
+        await this.claimTransition(tx, transferId, from, { status: next });
         if (transfer.stockDeducted) {
           for (const item of transfer.items) {
             await tx.medication.update({
@@ -186,10 +200,6 @@ export class StockTransfersService {
             });
           }
         }
-        await tx.stockTransfer.update({
-          where: { id: transferId },
-          data: { status: next },
-        });
       });
       return {
         message:
@@ -202,31 +212,34 @@ export class StockTransfersService {
     // SHIPPED: deduct the sender's stock now (atomic re-check + decrement).
     if (next === 'SHIPPED') {
       await this.prisma.$transaction(async (tx) => {
+        // Claim the APPROVED -> SHIPPED transition first so a concurrent
+        // duplicate request cannot deduct the same stock twice.
+        await this.claimTransition(tx, transferId, from, {
+          status: 'SHIPPED',
+          stockDeducted: true,
+        });
         for (const item of transfer.items) {
-          const med = await tx.medication.findUnique({
-            where: { id: item.medicationId },
-          });
-          if (!med || med.branchId !== transfer.fromBranchId) {
+          if (!Number.isInteger(item.quantity) || item.quantity < 1) {
             throw new BadRequestException(
-              `Medication ${item.medicationId} no longer exists in the sending branch`,
+              `Invalid quantity on transfer item ${item.medicationId}`,
             );
           }
-          if (med.quantity < item.quantity) {
-            throw new BadRequestException(
-              `Insufficient stock to ship: ${med.name}. Available: ${med.quantity}, Requested: ${item.quantity}`,
-            );
-          }
-        }
-        for (const item of transfer.items) {
-          await tx.medication.update({
-            where: { id: item.medicationId },
+          // Conditional, atomic decrement: stock can never go negative. A
+          // thrown error rolls back the whole transaction (incl. the claim).
+          const res = await tx.medication.updateMany({
+            where: {
+              id: item.medicationId,
+              branchId: transfer.fromBranchId,
+              quantity: { gte: item.quantity },
+            },
             data: { quantity: { decrement: item.quantity } },
           });
+          if (res.count !== 1) {
+            throw new BadRequestException(
+              `Insufficient stock to ship medication ${item.medicationId} (requested ${item.quantity})`,
+            );
+          }
         }
-        await tx.stockTransfer.update({
-          where: { id: transferId },
-          data: { status: 'SHIPPED', stockDeducted: true },
-        });
       });
       return { message: 'Transfer shipped and sender stock deducted' };
     }
@@ -235,6 +248,9 @@ export class StockTransfersService {
     // medication row if the branch doesn't carry this item yet).
     if (next === 'COMPLETED') {
       await this.prisma.$transaction(async (tx) => {
+        await this.claimTransition(tx, transferId, from, {
+          status: 'COMPLETED',
+        });
         for (const item of transfer.items) {
           const sendingMed = await tx.medication.findUnique({
             where: { id: item.medicationId },
@@ -278,20 +294,33 @@ export class StockTransfersService {
             });
           }
         }
-
-        await tx.stockTransfer.update({
-          where: { id: transferId },
-          data: { status: 'COMPLETED' },
-        });
       });
 
       return { message: 'Transfer completed and inventory updated' };
     }
 
     // APPROVED (and any other valid transition) — no stock movement here.
-    return this.prisma.stockTransfer.update({
-      where: { id: transferId },
-      data: { status: next },
+    await this.claimTransition(this.prisma, transferId, from, { status: next });
+    return this.prisma.stockTransfer.findUnique({ where: { id: transferId } });
+  }
+
+  // Conditional status transition: succeeds for exactly one caller. Any
+  // concurrent/duplicate request sees count 0 and is rejected, so stock side
+  // effects (ship / restore / receive) can only ever run once per transfer.
+  private async claimTransition(
+    client: any,
+    transferId: string,
+    from: TransferStatus,
+    data: Record<string, unknown>,
+  ) {
+    const res = await client.stockTransfer.updateMany({
+      where: { id: transferId, status: from },
+      data,
     });
+    if (res.count !== 1) {
+      throw new BadRequestException(
+        'Transfer status changed concurrently; reload and retry',
+      );
+    }
   }
 }
