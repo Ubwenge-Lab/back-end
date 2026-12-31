@@ -368,6 +368,16 @@ export class HospitalsService {
       throw new ForbiddenException('You do not have access to this hospital');
     await this.assertHospitalScope(hospitalId, caller);
 
+    // Coverage terms are set by an administrator only. The front desk records the insurer, policy
+    // and member id the patient presents; it does not decide how much the insurer pays.
+    if (caller.role === 'RECEPTIONIST' && (dto.insuranceCoverage ?? 0) > 0) {
+      throw new ForbiddenException({
+        message:
+          'Only a hospital administrator can set insurance coverage. Record the insurer, policy and member number only.',
+        code: 'INSURANCE_COVERAGE_ADMIN_ONLY',
+      });
+    }
+
     const clean = (v?: string | null) => (v ?? '').trim();
     const firstName = clean(dto.firstName);
     const lastName = clean(dto.lastName);

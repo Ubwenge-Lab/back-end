@@ -2042,7 +2042,8 @@ async function main() {
 
       const med = await prisma.medication.findUnique({ where: { id: medId } });
       if (med) {
-        const total = med.price;
+        // Same rule as OrdersService.create: total = items + delivery fee (pickup has no fee).
+        const itemsSubtotal = med.price;
         const status =
           i % 4 === 0
             ? OrderStatus.PENDING
@@ -2052,6 +2053,8 @@ async function main() {
                 ? OrderStatus.DELIVERED
                 : OrderStatus.CANCELLED;
         const type = i % 2 === 0 ? OrderType.DELIVERY : OrderType.PICKUP;
+        const deliveryFee = type === OrderType.DELIVERY ? 2000 : 0; // FLAT_DELIVERY_FEE_RWF
+        const total = itemsSubtotal + deliveryFee;
 
         const order = await prisma.order.create({
           data: {
@@ -2064,8 +2067,8 @@ async function main() {
             status: status,
             type: type,
             paymentMethod: PaymentMethod.MTN_MOMO,
-            subtotal: total,
-            deliveryFee: 1500,
+            subtotal: itemsSubtotal,
+            deliveryFee,
           },
         });
 
@@ -2085,7 +2088,7 @@ async function main() {
           await prisma.payment.create({
             data: {
               orderId: order.id,
-              amount: total + 1500,
+              amount: total,
               paymentMethod: PaymentMethod.MTN_MOMO,
               status: PaymentStatus.COMPLETED,
               transactionId: `TXN-F-${i.toString().padStart(4, '0')}`,

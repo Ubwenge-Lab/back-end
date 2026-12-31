@@ -11,6 +11,10 @@ import {
   ValidateNested,
   Min,
   IsInt,
+  IsBoolean,
+  IsEmail,
+  MaxLength,
+  MinLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -24,6 +28,20 @@ export class PosSaleItemDto {
   @IsInt()
   @Min(1)
   quantity: number;
+}
+
+/** A manager (or pharmacy owner / pharmacist) confirming a sale at the counter with their own sign-in. */
+export class PosApprovalDto {
+  @ApiProperty({ description: 'Approver sign-in email' })
+  @IsEmail()
+  @MaxLength(254)
+  email: string;
+
+  @ApiProperty({ description: 'Approver sign-in password (verified, never stored or logged)' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  password: string;
 }
 
 export class CreatePosSaleDto {
@@ -52,6 +70,35 @@ export class CreatePosSaleDto {
   @Min(0)
   @IsOptional()
   discount?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Reason for the discount. Required whenever discount is above 0 (3 to 200 characters).',
+    minLength: 3,
+    maxLength: 200,
+  })
+  @IsString()
+  @MaxLength(200)
+  @IsOptional()
+  discountReason?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Approver sign-in. Needed when the discount is above the pharmacy cap and the seller is not a branch manager, or when a prescription-only item is sold without a prescription and the seller is not a pharmacist.',
+    type: PosApprovalDto,
+  })
+  @ValidateNested()
+  @Type(() => PosApprovalDto)
+  @IsOptional()
+  approval?: PosApprovalDto;
+
+  @ApiPropertyOptional({
+    description:
+      'A pharmacist (the seller, or the approver) confirms the prescription-only items without a prescription on file.',
+  })
+  @IsBoolean()
+  @IsOptional()
+  pharmacistConfirmed?: boolean;
 
   @ApiPropertyOptional({
     description: 'Walk-in patient name (if unregistered)',
