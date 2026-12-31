@@ -26,6 +26,7 @@ import { ProfileModule } from './profile/profile.module';
 import { PaymentsModule } from './payments/payments.module';
 import { InsuranceModule } from './insurance/insurance.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { DoseEventsModule } from './dose-events/dose-events.module';
 import { SuperAdminModule } from './super-admin/super-admin.module';
 import { UploadModule } from './upload/upload.module';
 import { BranchesModule } from './branches/branches.module';
@@ -118,6 +119,7 @@ import { VerificationModule } from './verification/verification.module';
     PaymentsModule,
     InsuranceModule,
     NotificationsModule,
+    DoseEventsModule,
     SuperAdminModule,
     UploadModule,
     BranchesModule,

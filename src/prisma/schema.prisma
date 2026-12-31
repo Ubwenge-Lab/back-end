@@ -50,6 +50,7 @@ model User {
   phoneOtps                  PhoneOtp[]
   deviceTokens               DeviceToken[]
   notificationPref           NotificationPref?
+  doseEvents                 DoseEvent[]
 
   /// The E.164 number this user has proven control of via SMS OTP, and when.
   /// Deliberately separate from the profile `phone` fields on Patient /
@@ -2284,4 +2285,27 @@ model ReminderLog {
 
   @@unique([appointmentId, userId, kind])
   @@map("reminder_log")
+}
+
+enum DoseEventStatus {
+  TAKEN
+  SKIPPED
+}
+
+/// Privacy-minimal dose log for the patient's own on-device medicine reminders.
+/// Deliberately NO medicine name, dose or free text: reminderId is an opaque
+/// client-generated UUID and means nothing on the server.
+model DoseEvent {
+  id          String          @id @default(uuid())
+  userId      String
+  reminderId  String          @db.VarChar(36)
+  scheduledAt DateTime
+  status      DoseEventStatus
+  recordedAt  DateTime        @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, reminderId, scheduledAt])
+  @@index([userId, scheduledAt])
+  @@map("dose_events")
 }

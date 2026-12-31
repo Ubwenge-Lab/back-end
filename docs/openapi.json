@@ -2214,6 +2214,37 @@
         ],
         "type": "object"
       },
+      "RecordDoseEventDto": {
+        "properties": {
+          "recordedAt": {
+            "description": "When the person tapped Taken or Skip, if the call is a delayed offline retry. Defaults to now; cannot be in the future.",
+            "type": "string"
+          },
+          "reminderId": {
+            "description": "Opaque id the app generated for the reminder. It names no medicine; the server never learns what the reminder is for.",
+            "example": "3f0c6a52-6a1e-4c1f-9d5e-0a7b1d2c3e4f",
+            "type": "string"
+          },
+          "scheduledAt": {
+            "description": "The time the dose was due (ISO 8601 with offset or Z). Not older than 60 days, not more than 1 day ahead.",
+            "example": "2026-12-31T06:00:00.000Z",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "TAKEN",
+              "SKIPPED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reminderId",
+          "scheduledAt",
+          "status"
+        ],
+        "type": "object"
+      },
       "RecordPaymentDto": {
         "properties": {
           "amountReceived": {
@@ -6501,6 +6532,134 @@
         },
         "tags": [
           "Availability"
+        ]
+      }
+    },
+    "/api/dose-events": {
+      "get": {
+        "description": "Newest first by scheduled time. 'from' (inclusive) and 'to' (exclusive) are required ISO 8601 instants; the range may not exceed 62 days. The body is a plain array; X-Total-Count and X-Next-Cursor headers describe the rest.",
+        "operationId": "DoseEventsController_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max rows (default 100, max 200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value of the previous response X-Next-Cursor header",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List your dose events in a time range",
+        "tags": [
+          "Dose events"
+        ]
+      },
+      "post": {
+        "description": "Stores only your user id, an opaque reminder id, the scheduled time, the status and when it was recorded: no medicine name, dose or free text. Idempotent on (reminderId, scheduledAt): repeating the call (e.g. an offline retry) returns the same row, and a different status overwrites. Returns 404 while the feature is not enabled on the server.",
+        "operationId": "DoseEventsController_record",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordDoseEventDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Record that a medicine reminder dose was taken or skipped",
+        "tags": [
+          "Dose events"
+        ]
+      }
+    },
+    "/api/dose-events/summary": {
+      "get": {
+        "description": "Returns only what is stored. The number of doses that were due comes from the app's own schedule. Days are Kigali calendar days (Africa/Kigali); period=week covers 7 days starting at `date`.",
+        "operationId": "DoseEventsController_summary",
+        "parameters": [
+          {
+            "description": "YYYY-MM-DD, default today (Kigali)",
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "enum": [
+                "day",
+                "week"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Counts of taken and skipped doses for a day or a week",
+        "tags": [
+          "Dose events"
         ]
       }
     },
