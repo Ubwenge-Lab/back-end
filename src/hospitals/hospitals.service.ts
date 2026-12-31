@@ -43,6 +43,8 @@ import {
   appointmentInstant,
   appointmentWall,
   appointmentTimeFields,
+  leaveBoundToStored,
+  storedFromInstant,
   parseBookingDate,
   storedKigaliDay,
   storedFromWall,
@@ -1640,7 +1642,10 @@ export class HospitalsService {
     const affectedAppointments = await this.prisma.appointment.findMany({
       where: {
         doctorId: leave.doctor.id,
-        date: { gte: leave.startDate, lte: leave.endDate },
+        date: {
+          gte: leaveBoundToStored(leave.startDate),
+          lte: leaveBoundToStored(leave.endDate),
+        },
         status: { notIn: ['CANCELLED', 'COMPLETED'] },
       },
       include: {
@@ -2834,7 +2839,8 @@ export class HospitalsService {
         patientId: dto.patientId,
         doctorId,
         hospitalId,
-        date: new Date(),
+        // stored in the current storage mode (WALL_AS_UTC: Kigali wall clock labelled Z)
+        date: storedFromInstant(new Date()),
         status: 'ARRIVED',
         reason: dto.visitReason ?? 'Walk-in',
         type: 'IN_PERSON',

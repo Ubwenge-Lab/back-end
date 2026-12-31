@@ -17,7 +17,7 @@ The platform works in **Kigali time** (`Africa/Kigali`, UTC+2, no daylight savin
 ## Booking input (`date`)
 
 - `2026-05-20T09:00:00+02:00` or `2026-05-20T09:00` (no offset) = the 09:00 Kigali slot. **Preferred**: the same in both storage modes.
-- `2026-05-20T09:00:00.000Z` = legacy form used by the current web and mobile clients (they send the slot digits with `Z`). It still books the 09:00 slot while `APPOINTMENT_TIME_MODE` is `WALL_AS_UTC` (default). `+00:00` counts as `Z`.
+- `2026-05-20T09:00:00.000Z` = legacy form still sent by installed betas (mobile beta.7 and older send the slot digits with `Z`). It books the 09:00 slot in both modes (in `TRUE_UTC` the digits are converted too). `+00:00` counts as `Z`. `APPOINTMENT_Z_BOOKING=INSTANT` reads `Z` as a real instant instead.
 - Any other offset is converted to the real instant, then to the slot.
 
 ## Storage modes (`APPOINTMENT_TIME_MODE`)
@@ -57,7 +57,7 @@ Not routes with a time of their own (counts only): doctor, nurse and receptionis
 3. This back-end change deployed (every route above carries the fields).
 4. Maintenance window with the re-date script (runbook below).
 
-Anything still printing the UTC digits of `date`, or still sending a bare `...Z` slot, breaks after the flip: in `TRUE_UTC` a `Z` booking is a real instant (`09:00Z` is 11:00 Kigali). Old app versions that only send `Z` therefore need to be updated or the window announced.
+Anything still printing the UTC digits of `date` shows times 2 h early after the flip. A bare `...Z` slot still books the right slot (see above). For old betas set `APPOINTMENT_LEGACY_DATE_FIELD=true` (keeps serving `date` as the wall clock labelled Z) until they are updated. Full runbook, tool, and readiness table: `docs/TIMEZONE-SWITCH.md` (it supersedes the runbook below).
 
 ### Rehearsal (scratch database, 26 Dec)
 
@@ -66,12 +66,12 @@ Real Postgres 5433 in the `evuze-pg` container, a throw-away database (created, 
 1. Observes, in `WALL_AS_UTC`: receptionist day list, slots, reminder window (H1), telemedicine window.
 2. `redate-appointments.ts` dry run: nothing changes. `--apply` with a wrong `--confirm-host`: refused, nothing changes. `--apply --confirm-host=localhost`: every stored date moved by exactly -2 h.
 3. Switches the mode to `TRUE_UTC` and observes again: the lists, slot list, reminders and telemedicine window are identical to step 1 (same ids, same `startsAt`, `localDate`, `localTime`).
-4. Books `...T11:00:00+02:00` in `TRUE_UTC`: stored `09:00Z`, response `localTime 11:00`, the slot disappears from the slots list. A legacy `...T11:30:00.000Z` booking is now rejected (it is 13:30 Kigali, outside the shift): this is the intended consequence for clients that still send `Z`.
+4. Books `...T11:00:00+02:00` in `TRUE_UTC`: stored `09:00Z`, response `localTime 11:00`, the slot disappears from the slots list. A legacy `...T11:30:00.000Z` booking still books the 11:30 Kigali slot (the digits are the slot), so installed betas keep working.
 5. Rollback: script with `--direction to-wall-as-utc --apply`, mode unset: stored values are back to the original values (the new booking is 11:00Z) and the observations equal those of step 3.
 
 Result: passed. Not rehearsed: a real shared database, Render, the real clients.
 
-### Owner runbook (maintenance window)
+### Owner runbook (maintenance window) - superseded by docs/TIMEZONE-SWITCH.md (marker table, guard, time-mode check)
 
 Do this when web #281 and mobile beta.8 (or newer) are what people use. Run the commands in your own shell; export the variables there, never paste them in chat or files.
 

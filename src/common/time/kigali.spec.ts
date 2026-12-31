@@ -96,8 +96,8 @@ describe('Kigali time util', () => {
         const c = parseBookingDate('2026-05-20T07:00:00.000Z', env);
         expect(a).toEqual(b);
         expect(appointmentWall(a, env).time).toBe('09:00');
-        // a "Z" input is stored as given (legacy), so it only equals the slot in TRUE_UTC
-        expect(c.toISOString()).toBe('2026-05-20T07:00:00.000Z');
+        // a "Z" input is the legacy slot digits in both modes: 07:00Z is the 07:00 Kigali slot
+        expect(appointmentWall(c, env).time).toBe('07:00');
       }
       // legacy clients: 09:00Z is the 09:00 slot in WALL_AS_UTC
       expect(

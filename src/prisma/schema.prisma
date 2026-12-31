@@ -2318,3 +2318,15 @@ model DoseEvent {
   @@index([userId, scheduledAt])
   @@map("dose_events")
 }
+
+/// One row (id = 1): how appointments.date is stored in THIS database (see docs/TIMEZONE-SWITCH.md).
+/// No row = the legacy convention (WALL_AS_UTC). Written only by scripts/redate-appointments.ts.
+model AppointmentTimeState {
+  id        Int      @id @default(1)
+  mode      String
+  changedAt DateTime @default(now())
+  rowsMoved Int      @default(0)
+  history   Json     @default("[]")
+
+  @@map("appointment_time_state")
+}

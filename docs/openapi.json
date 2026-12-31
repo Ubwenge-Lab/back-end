@@ -15739,6 +15739,26 @@
         ]
       }
     },
+    "/api/system-admin/time-mode": {
+      "get": {
+        "operationId": "SystemAdminController_getTimeMode",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Time-zone switch check: deployment mode vs the data state, next appointments as times only (read-only)",
+        "tags": [
+          "System Admin"
+        ]
+      }
+    },
     "/api/system-admin/usage": {
       "get": {
         "operationId": "SystemAdminController_getUsage",

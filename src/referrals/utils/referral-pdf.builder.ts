@@ -26,6 +26,8 @@ export interface ReferralExportPayload {
   clinicalHistory: {
     appointments: Array<{
       date: Date;
+      /** Kigali calendar day `YYYY-MM-DD` (from appointmentTimeFields); the stored `date` may be a real instant. */
+      localDate?: string;
       reason: string | null;
       diagnosisSummary: string | null;
       doctorRecommendations: string | null;
@@ -197,7 +199,7 @@ export async function generateReferralPdf(
           .fontSize(9)
           .fillColor('#888888')
           .font('Helvetica')
-          .text(new Date(apt.date).toLocaleDateString('en-GB'), left, doc.y);
+          .text(appointmentDay(apt), left, doc.y);
         doc.y += 14;
         doc
           .fontSize(10)
@@ -310,4 +312,11 @@ export async function generateReferralPdf(
   });
 
   return filepath;
+}
+/** dd/mm/yyyy of the appointment's Kigali day (never the server's UTC day of a stored instant). */
+export function appointmentDay(apt: { date: Date; localDate?: string }): string {
+  const m = apt.localDate && /^(\d{4})-(\d{2})-(\d{2})$/.exec(apt.localDate);
+  return m
+    ? `${m[3]}/${m[2]}/${m[1]}`
+    : new Date(apt.date).toLocaleDateString('en-GB');
 }

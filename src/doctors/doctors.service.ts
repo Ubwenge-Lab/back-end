@@ -8,6 +8,7 @@ import {
 import {
   appointmentInstant,
   formatKigaliDateTime,
+  leaveBoundToStored,
   storedKigaliDay,
 } from '../common/time/kigali';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -448,7 +449,10 @@ export class DoctorsService {
     const affectedCount = await this.prisma.appointment.count({
       where: {
         doctorId: doctor.id,
-        date: { gte: start, lte: end },
+        date: {
+          gte: leaveBoundToStored(start),
+          lte: leaveBoundToStored(end),
+        },
         status: { notIn: ['CANCELLED', 'COMPLETED'] },
       },
     });

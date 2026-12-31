@@ -1,7 +1,7 @@
 // backend/src/patients/patients.service.ts
 
 import { isMissingTable } from '../dose-events/dose-events.service';
-import { withAppointmentTime } from '../common/time/kigali';
+import { storedFromInstant, withAppointmentTime } from '../common/time/kigali';
 import { purgeLegacyObjects } from '../common/legacy-documents/legacy-document-store';
 import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
 import {
@@ -427,7 +427,11 @@ You must return a JSON object with this exact structure:
         });
         await tx.cartItem.deleteMany({ where: { patientId } });
         await tx.appointment.updateMany({
-          where: { patientId, date: { gte: now }, status: 'SCHEDULED' },
+          where: {
+            patientId,
+            date: { gte: storedFromInstant(now) },
+            status: 'SCHEDULED',
+          },
           data: { status: 'CANCELLED' },
         });
         await tx.patient.update({

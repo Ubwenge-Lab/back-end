@@ -12,6 +12,7 @@ import {
   storedShiftMs,
 } from '../common/time/kigali';
 import { reportSilentFailure } from '../observability/silent-failure';
+import { checkTimeMode, timeGuardEnabled } from '../common/time/data-mode';
 
 /** reminder_log.kind: 'H24' (1440 min), 'H1' (60 min), otherwise 'M<minutes>' (e.g. 'M10'). */
 export type ReminderKind = string;
@@ -115,6 +116,22 @@ export class AppointmentRemindersService {
 
   /** Entry point of the cron job (and of the SYSTEM_ADMIN run endpoint). `now` is injectable for tests. */
   async run(now: Date = new Date()): Promise<RemindersRunResult> {
+    // Guard: if APPOINTMENT_TIME_MODE and the recorded data state disagree (the 2 h switch is half done),
+    // every reminder would be 2 h wrong. Send nothing and say so loudly; the next tick re-checks.
+    if (timeGuardEnabled()) {
+      const check = await checkTimeMode(this.prisma as any);
+      if (check && !check.match) {
+        this.logger.error(
+          `Reminders skipped: APPOINTMENT_TIME_MODE=${check.envMode} but the data is ${check.dataMode} (see docs/TIMEZONE-SWITCH.md)`,
+        );
+        reportSilentFailure(
+          'reminder',
+          'time-mode-mismatch',
+          'ReminderTimeModeMismatch',
+        );
+        return { considered: 0, sent: 0 };
+      }
+    }
     const due = await this.findDueAll(now);
     const byKind = new Map<ReminderKind, typeof due>();
     for (const d of due) {
@@ -283,8 +300,17 @@ export class AppointmentRemindersService {
       this.logger.log(`Reminders ${kind}: ${sent} sent of ${considered} due`);
     }
     // One report per kind per run with the counts (never one per appointment).
-    if (failed > 0) reportSilentFailure('reminder', 'create-failed', 'ReminderNotCreated', { count: failed });
-    if (claimLost > 0) reportSilentFailure('reminder', 'claim-not-released', 'ReminderClaimStuck', { count: claimLost });
+    if (failed > 0)
+      reportSilentFailure('reminder', 'create-failed', 'ReminderNotCreated', {
+        count: failed,
+      });
+    if (claimLost > 0)
+      reportSilentFailure(
+        'reminder',
+        'claim-not-released',
+        'ReminderClaimStuck',
+        { count: claimLost },
+      );
     return { considered, sent };
   }
 }
