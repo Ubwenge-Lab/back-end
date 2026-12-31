@@ -271,7 +271,7 @@ Areas reported (build alert rules on the `operation` tag, e.g. `operation:push.*
   `error-alert`, `unconfigured` (production only).
 - `reminder`: `create-failed`, `claim-not-released` (with `count`).
 - `job`: the job name (any `@TrackJob` job that fails, `verification-expiry-job`,
-  `growth-table-cleanup`, `platform-monthly-subscription`, `inpatient-daily-ward-charges`) and
+  `growth-table-cleanup`, `dose-event-purge`, `platform-monthly-subscription`, `inpatient-daily-ward-charges`) and
   `record-run` (the `job_runs` row could not be written).
 - `audit`: `write`, `cleanup`.
 - `storage`: `scan-purge`, `scan-remove`, `upload-delete`, `lab-result-upload`, `signup-document`,

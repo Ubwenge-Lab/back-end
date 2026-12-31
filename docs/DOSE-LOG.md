@@ -43,10 +43,28 @@ Before the migration `20261231100000_dose_events` is applied every endpoint
 answers `404 Dose log is not available yet`; export returns `doseEvents: []` and
 account deletion is unaffected. Clients treat the 404 as "keep local only".
 
+## Retention
+
+Dose events are kept 12 months, then purged (owner decision). The daily job
+`dose-event-purge` (03:30 UTC, `src/dose-events/dose-event-purge.cron.ts`) deletes rows whose
+`scheduledAt` is older than `DOSE_EVENT_RETENTION_DAYS` (default 365, minimum 30; a lower or invalid
+value falls back to 365 so a typo cannot wipe recent history). It deletes 1000 rows per batch, at most
+200 batches per run, so a large table never holds a long lock; the next run continues. It is idempotent
+(safe with several instances), logs one line with the deleted count only (no user ids), reports a
+failure once per run to Sentry (`area:job`, `operation:dose-event-purge`) and does nothing, with a quiet
+warning, if the `dose_events` table does not exist yet.
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `DOSE_EVENT_RETENTION_DAYS` | `365` | Age in days after which events are deleted (min 30). |
+| `DOSE_EVENT_PURGE_ENABLED` | on | `false` disables the job (no database access). |
+| `DOSE_EVENT_PURGE_CRON` | `30 3 * * *` | Cron expression (server time, normally UTC). |
+
+To change the retention, set `DOSE_EVENT_RETENTION_DAYS` and restart. Privacy note: the data is
+minimal (user id, reminder id, scheduled time, status, recorded time), is exported and erased with the
+account, and is no longer held beyond the retention window. Patients should be told "kept 12 months".
+
 ## Owner items
 
-- **Retention (decision needed).** Nothing expires today. Options: keep until the
-  account is deleted (current), or purge rows older than N days with a
-  maintenance job (for example 12 months). The write window already refuses
-  slots older than 60 days, so a purge would not affect new data.
+
 - Run `prisma migrate deploy` on each environment (additive: one enum, one table, two indexes, one foreign key).
