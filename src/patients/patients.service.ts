@@ -1,5 +1,6 @@
 // backend/src/patients/patients.service.ts
 
+import { isMissingTable } from '../dose-events/dose-events.service';
 import { withAppointmentTime } from '../common/time/kigali';
 import { purgeLegacyObjects } from '../common/legacy-documents/legacy-document-store';
 import { normalizeCoveragePct } from '../common/utils/insurance-coverage.util';
@@ -297,10 +298,29 @@ You must return a JSON object with this exact structure:
       },
     });
 
+    // Dose log (reminder id, scheduled time, status): tolerated if its table is not migrated yet.
+    let doseEvents: unknown[] = [];
+    try {
+      doseEvents = await this.prisma.doseEvent.findMany({
+        where: { userId },
+        orderBy: { scheduledAt: 'desc' },
+        take: 20000,
+        select: {
+          reminderId: true,
+          scheduledAt: true,
+          status: true,
+          recordedAt: true,
+        },
+      });
+    } catch (e) {
+      if (!isMissingTable(e)) throw e;
+    }
+
     return {
       exportedAt: new Date().toISOString(),
       formatVersion: 1,
       account,
+      doseEvents,
       profile: patient
         ? {
             ...patient,
@@ -430,6 +450,17 @@ You must return a JSON object with this exact structure:
         });
       }
     });
+
+    // Dose log rows are removed after commit so a not-yet-migrated database cannot
+    // abort the deletion; a repeat call retries any other failure.
+    try {
+      await this.prisma.doseEvent.deleteMany({ where: { userId: user.id } });
+    } catch (e) {
+      if (!isMissingTable(e)) {
+        this.logger.warn(`dose log purge errored: ${(e as Error)?.name}`);
+        reportSilentFailure('job', 'dose-events-purge', e);
+      }
+    }
 
     if (legacyObjectKeys.length > 0) {
       await purgeLegacyObjects(legacyObjectKeys);

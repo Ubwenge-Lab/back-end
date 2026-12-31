@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PatientsService } from './patients.service';
 import { InMemoryDocumentStorage } from '../verification/storage/in-memory-document-storage';
 import { setLegacyDocumentStorage } from '../common/legacy-documents/legacy-document-store';
@@ -8,9 +9,16 @@ function build(
   opts: {
     user?: any;
     patient?: any;
-    scans?: { id: string; patientId: string; objectKey: string; deletedAt: Date | null }[];
+    scans?: {
+      id: string;
+      patientId: string;
+      objectKey: string;
+      deletedAt: Date | null;
+    }[];
     removeImpl?: (key: string) => Promise<void>;
     legacyKeys?: { k: string }[];
+    doseRows?: any[];
+    doseError?: unknown;
   } = {},
 ) {
   const scans = opts.scans ?? [];
@@ -62,6 +70,13 @@ function build(
     order: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     cartItem: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     appointment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    doseEvent: {
+      findMany: jest.fn().mockResolvedValue(opts.doseRows ?? []),
+      deleteMany: jest.fn(async () => {
+        if (opts.doseError) throw opts.doseError;
+        return { count: 0 };
+      }),
+    },
     $transaction: jest.fn(async (cb: any) => cb(prisma)),
   };
   const storage = {
@@ -111,6 +126,76 @@ describe('patient data export', () => {
     await expect(svc.exportMyData('missing')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+});
+
+describe('patient data export: dose log', () => {
+  it('includes the dose events of the caller (no medicine data exists to include)', async () => {
+    const rows = [
+      {
+        reminderId: '3f0c6a52-6a1e-4c1f-9d5e-0a7b1d2c3e4f',
+        scheduledAt: new Date('2026-12-31T06:00:00Z'),
+        status: 'TAKEN',
+        recordedAt: new Date('2026-12-31T06:05:00Z'),
+      },
+    ];
+    const { svc, prisma } = build({
+      user: account,
+      patient: patientExport,
+      doseRows: rows,
+    });
+    const out: any = await svc.exportMyData('u1');
+    expect(out.doseEvents).toEqual(rows);
+    expect(prisma.doseEvent.findMany.mock.calls[0][0].where).toEqual({
+      userId: 'u1',
+    });
+  });
+
+  it('exports an empty list when the table is not migrated yet', async () => {
+    const { svc, prisma } = build({ user: account, patient: patientExport });
+    prisma.doseEvent.findMany.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('missing', {
+        code: 'P2021',
+        clientVersion: 'x',
+      }),
+    );
+    const out: any = await svc.exportMyData('u1');
+    expect(out.doseEvents).toEqual([]);
+  });
+});
+
+describe('patient account deletion: dose log', () => {
+  it('deletes the dose events of the caller', async () => {
+    const { svc, prisma } = build({
+      user: { id: 'u1', role: 'PATIENT', patient: { id: 'p1' } },
+    });
+    await svc.deleteMyAccount('u1');
+    expect(prisma.doseEvent.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'u1' },
+    });
+  });
+
+  it('still deletes the account when the table is not migrated yet', async () => {
+    const { svc } = build({
+      user: { id: 'u1', role: 'PATIENT', patient: { id: 'p1' } },
+      doseError: new Prisma.PrismaClientKnownRequestError('missing', {
+        code: 'P2021',
+        clientVersion: 'x',
+      }),
+    });
+    await expect(svc.deleteMyAccount('u1')).resolves.toMatchObject({
+      deleted: true,
+    });
+  });
+
+  it('still deletes the account when the dose purge fails for another reason', async () => {
+    const { svc } = build({
+      user: { id: 'u1', role: 'PATIENT', patient: { id: 'p1' } },
+      doseError: new Error('boom'),
+    });
+    await expect(svc.deleteMyAccount('u1')).resolves.toMatchObject({
+      deleted: true,
+    });
   });
 });
 
@@ -287,9 +372,15 @@ describe('patient account deletion: documents in object storage', () => {
   afterEach(() => setLegacyDocumentStorage(null));
   it('deletes the stored prescription and order objects after the commit', async () => {
     const mem = new InMemoryDocumentStorage();
-    await mem.put('legacy/prescriptions/a', Buffer.from('%PDF-1.4'), { contentType: 'application/pdf' });
-    await mem.put('legacy/orders/b', Buffer.from('%PDF-1.4'), { contentType: 'application/pdf' });
-    await mem.put('legacy/other/c', Buffer.from('%PDF-1.4'), { contentType: 'application/pdf' });
+    await mem.put('legacy/prescriptions/a', Buffer.from('%PDF-1.4'), {
+      contentType: 'application/pdf',
+    });
+    await mem.put('legacy/orders/b', Buffer.from('%PDF-1.4'), {
+      contentType: 'application/pdf',
+    });
+    await mem.put('legacy/other/c', Buffer.from('%PDF-1.4'), {
+      contentType: 'application/pdf',
+    });
     setLegacyDocumentStorage(mem);
     const { svc } = build({
       user: { id: 'u1', role: 'PATIENT', patient: { id: 'p1' } },
